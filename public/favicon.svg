@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="shieldBg" x1="8" y1="4" x2="56" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0F172A" />
+      <stop offset="55%" stop-color="#050811" />
+      <stop offset="100%" stop-color="#1E1B4B" />
+    </linearGradient>
+    <linearGradient id="goldEdge" x1="8" y1="4" x2="56" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FDE68A" />
+      <stop offset="50%" stop-color="#F59E0B" />
+      <stop offset="100%" stop-color="#D97706" />
+    </linearGradient>
+    <radialGradient id="ballGrad" cx="38%" cy="32%" r="65%">
+      <stop offset="0%" stop-color="#FB7185" />
+      <stop offset="45%" stop-color="#DC2626" />
+      <stop offset="100%" stop-color="#7F1D1D" />
+    </radialGradient>
+  </defs>
+  <!-- Stadium Shield -->
+  <path
+    d="M32 4L56 12V30C56 44.5 45.2 55.3 32 60C18.8 55.3 8 44.5 8 30V12L32 4Z"
+    fill="url(#shieldBg)"
+    stroke="url(#goldEdge)"
+    stroke-width="2.75"
+  />
+  <!-- Inner Floodlight Arc -->
+  <path
+    d="M14 16L32 10L50 16"
+    stroke="#38BDF8"
+    stroke-opacity="0.45"
+    stroke-width="1.5"
+    stroke-linecap="round"
+  />
+  <!-- Cricket Ball -->
+  <circle cx="32" cy="30" r="14" fill="url(#ballGrad)" stroke="#FBBF24" stroke-width="1.4" />
+  <!-- Gold Cricket Seam -->
+  <path
+    d="M23.5 19.5C29 25 29 35 23.5 40.5"
+    stroke="#FEF3C7"
+    stroke-width="1.8"
+    stroke-linecap="round"
+    stroke-dasharray="2.4 2.2"
+  />
+  <path
+    d="M40.5 19.5C35 25 35 35 40.5 40.5"
+    stroke="#FEF3C7"
+    stroke-width="1.8"
+    stroke-linecap="round"
+    stroke-dasharray="2.4 2.2"
+  />
+  <!-- 2027 Banner -->
+  <rect x="16" y="45" width="32" height="9" rx="3" fill="#0F172A" stroke="#F59E0B" stroke-width="1.2" />
+  <text
+    x="32"
+    y="51.6"
+    text-anchor="middle"
+    fill="#FDE68A"
+    font-family="ui-sans-serif, system-ui, sans-serif"
+    font-size="6.5"
+    font-weight="900"
+    letter-spacing="0.8"
+  >
+    IPL 27
+  </text>
+</svg>
