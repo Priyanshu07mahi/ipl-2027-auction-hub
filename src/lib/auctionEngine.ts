@@ -2,6 +2,7 @@ import {
   collection,
   doc,
   Firestore,
+  getDoc,
   getDocs,
   runTransaction,
   setDoc,
@@ -20,6 +21,27 @@ import { formatRupeesFromLakh } from "@/lib/formatters";
 import { seedInitialTeamsAndState } from "@/lib/seedData";
 
 /**
+ * Official IPL bid increment ladder (in Lakhs):
+ * - < 100L (< ₹1 Cr): +5L
+ * - 100L..199L (₹1 Cr to < ₹2 Cr): +10L
+ * - 200L..999L (₹2 Cr to < ₹10 Cr): +20L
+ * - >= 1000L (₹10 Cr+): +25L
+ */
+export function getBidIncrementLakh(currentBidLakh: number): number {
+  const bid = Math.round(Number(currentBidLakh) || 0);
+  if (bid < 100) {
+    return 5;
+  }
+  if (bid >= 100 && bid < 200) {
+    return 10;
+  }
+  if (bid >= 200 && bid < 1000) {
+    return 20;
+  }
+  return 25;
+}
+
+/**
  * Computes the next valid IPL auction bid in Lakhs.
  */
 export function getNextBidLakh(
@@ -27,19 +49,12 @@ export function getNextBidLakh(
   basePriceLakh: number,
   hasAnyBidYet: boolean
 ): number {
+  const safeBase = Math.round(Number(basePriceLakh) || 0);
+  const safeCurrent = Math.round(Number(currentBidLakh) || 0);
   if (!hasAnyBidYet) {
-    return basePriceLakh;
+    return safeBase;
   }
-  if (currentBidLakh < 100) {
-    return currentBidLakh + 5;
-  }
-  if (currentBidLakh < 200) {
-    return currentBidLakh + 10;
-  }
-  if (currentBidLakh < 1000) {
-    return currentBidLakh + 20;
-  }
-  return currentBidLakh + 25;
+  return safeCurrent + getBidIncrementLakh(safeCurrent);
 }
 
 /**
@@ -85,6 +100,12 @@ export async function putPlayerUnderHammer(
     const liveData = liveSnap.exists()
       ? (liveSnap.data() as LiveAuctionDoc)
       : null;
+
+    if (liveData?.status === "ENDED") {
+      throw new Error(
+        "Auction has ENDED. Use Restart Auction for Next Year before putting players on the block."
+      );
+    }
 
     if (
       liveData?.status === "LIVE" &&
@@ -165,10 +186,11 @@ export async function placeTeamBid(
 
     const isOverride =
       typeof overrideIncrementLakh === "number" && overrideIncrementLakh > 0;
+    const safeCurrentBid = Math.round(Number(live.currentBidLakh) || 0);
 
     const nextBidLakh = isOverride
-      ? live.currentBidLakh + Math.round(overrideIncrementLakh)
-      : getNextBidLakh(live.currentBidLakh, live.basePriceLakh, hasAnyBidYet);
+      ? safeCurrentBid + Math.round(overrideIncrementLakh)
+      : getNextBidLakh(safeCurrentBid, live.basePriceLakh, hasAnyBidYet);
 
     const eligibility = canTeamBid(
       team,
@@ -387,6 +409,12 @@ export async function reAuctionUnsoldPlayer(
       ? (liveSnap.data() as LiveAuctionDoc)
       : null;
 
+    if (liveData?.status === "ENDED") {
+      throw new Error(
+        "Auction has ENDED. Use Restart Auction for Next Year before putting players on the block."
+      );
+    }
+
     if (
       liveData?.status === "LIVE" &&
       liveData.playerId &&
@@ -581,6 +609,13 @@ export async function resumeAuctionFromBreak(db: Firestore): Promise<void> {
 export async function resetAllTestAuctionData(
   db: Firestore
 ): Promise<{ resetCount: number }> {
+  const liveSnap = await getDoc(doc(db, "auction_state", "live"));
+  if (liveSnap.exists() && (liveSnap.data() as LiveAuctionDoc).status === "ENDED") {
+    throw new Error(
+      "Cannot reset test bids while auction status is ENDED. Completed results are protected."
+    );
+  }
+
   const playersSnap = await getDocs(collection(db, "players"));
   const docsToReset = playersSnap.docs.filter((d) => {
     const p = d.data() as AuctionPlayer;
@@ -800,6 +835,12 @@ export async function addCustomOrAcceleratedPlayer(
       ? (liveSnap.data() as LiveAuctionDoc)
       : null;
 
+    if (liveData?.status === "ENDED") {
+      throw new Error(
+        "Auction has ENDED. Use Restart Auction for Next Year before putting players on the block."
+      );
+    }
+
     if (params.putOnBlockNow && liveData?.status === "LIVE" && liveData.playerId) {
       if ((liveData.bidHistory?.length ?? 0) > 0) {
         throw new Error(
@@ -859,5 +900,97 @@ export async function addCustomOrAcceleratedPlayer(
     }
 
     return newPlayer;
+  });
+}
+
+/**
+ * Transitions the auction lifecycle to ENDED.
+ * Safely returns any unresolved LIVE player back to UPCOMING and clears active
+ * bidding state without deleting finalized team squads, player assignments,
+ * or match schedule records.
+ */
+export async function endAuctionLifecycle(db: Firestore): Promise<void> {
+  await runTransaction(db, async (tx) => {
+    const liveRef = doc(db, "auction_state", "live");
+    const liveSnap = await tx.get(liveRef);
+    const live = liveSnap.exists()
+      ? (liveSnap.data() as LiveAuctionDoc)
+      : null;
+
+    if (live?.playerId) {
+      const playerRef = doc(db, "players", live.playerId);
+      const playerSnap = await tx.get(playerRef);
+      if (playerSnap.exists()) {
+        const pData = playerSnap.data() as AuctionPlayer;
+        if (pData.status === "LIVE" && pData.optedIn) {
+          tx.update(playerRef, {
+            status: "UPCOMING",
+            soldTo: null,
+            soldPriceLakh: null,
+          });
+        }
+      }
+    }
+
+    const now = Date.now();
+    const endedState: LiveAuctionDoc = {
+      status: "ENDED",
+      playerId: null,
+      playerName: null,
+      role: null,
+      country: null,
+      overseas: false,
+      imageUrl: null,
+      basePriceLakh: 0,
+      currentBidLakh: 0,
+      leadingTeam: null,
+      bidHistory: [],
+      breakInfo: null,
+      auctionPhase: live?.auctionPhase ?? "NORMAL",
+      acceleratedStartedAt: live?.acceleratedStartedAt ?? null,
+      auctionStartedAt: live?.auctionStartedAt ?? null,
+      trumpetCue: live?.trumpetCue ?? null,
+      updatedAt: now,
+    };
+
+    tx.set(liveRef, endedState);
+  });
+}
+
+/**
+ * Restarts the auction lifecycle for a fresh upcoming season cycle:
+ * exits ENDED status back to WAITING (NORMAL phase), re-enabling the
+ * live auction stage and auction widgets on /.
+ */
+export async function restartAuctionForNextYear(db: Firestore): Promise<void> {
+  await runTransaction(db, async (tx) => {
+    const liveRef = doc(db, "auction_state", "live");
+    const liveSnap = await tx.get(liveRef);
+    const live = liveSnap.exists()
+      ? (liveSnap.data() as LiveAuctionDoc)
+      : null;
+
+    const now = Date.now();
+    const nextState: LiveAuctionDoc = {
+      status: "WAITING",
+      playerId: null,
+      playerName: null,
+      role: null,
+      country: null,
+      overseas: false,
+      imageUrl: null,
+      basePriceLakh: 0,
+      currentBidLakh: 0,
+      leadingTeam: null,
+      bidHistory: [],
+      breakInfo: null,
+      auctionPhase: "NORMAL",
+      acceleratedStartedAt: null,
+      auctionStartedAt: null,
+      trumpetCue: live?.trumpetCue ?? null,
+      updatedAt: now,
+    };
+
+    tx.set(liveRef, nextState);
   });
 }

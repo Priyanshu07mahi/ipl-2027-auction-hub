@@ -146,7 +146,14 @@ export interface TrumpetCue {
 }
 
 export interface LiveAuctionDoc {
-  status: "WAITING" | "LIVE" | "SOLD" | "UNSOLD" | "BREAK" | "COMPLETED";
+  status:
+    | "WAITING"
+    | "LIVE"
+    | "SOLD"
+    | "UNSOLD"
+    | "BREAK"
+    | "COMPLETED"
+    | "ENDED";
   playerId: string | null;
   playerName: string | null;
   role: PlayerRole | null;

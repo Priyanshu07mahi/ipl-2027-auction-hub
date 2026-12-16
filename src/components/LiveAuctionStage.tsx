@@ -57,6 +57,10 @@ const STAGE_BADGE: Record<
     label: "AUCTION COMPLETED",
     className: "border-sky-500/40 bg-sky-500/15 text-sky-300",
   },
+  ENDED: {
+    label: "AUCTION ENDED",
+    className: "border-indigo-500/40 bg-indigo-500/15 text-indigo-200",
+  },
 };
 
 export function LiveAuctionStage({

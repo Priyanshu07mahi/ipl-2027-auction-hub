@@ -6,20 +6,24 @@ import {
   Ban,
   CheckCircle2,
   Coffee,
+  Flag,
   Flame,
   Gavel,
   Globe,
   Link2,
   Play,
   Plus,
+  RefreshCw,
   RotateCcw,
   Search,
+  ShieldAlert,
   Sparkles,
   Timer,
   Trash2,
   Undo2,
   Upload,
   Volume2,
+  X,
   XCircle,
   Zap,
 } from "lucide-react";
@@ -36,6 +40,7 @@ import {
   addCustomOrAcceleratedPlayer,
   cancelLiveLot,
   canTeamBid,
+  endAuctionLifecycle,
   getNextBidLakh,
   placeTeamBid,
   putPlayerUnderHammer,
@@ -43,6 +48,7 @@ import {
   resetAllTestAuctionData,
   resolveHammerSold,
   resolveHammerUnsold,
+  restartAuctionForNextYear,
   resumeAuctionFromBreak,
   startAcceleratedAuction,
   startAuctionBreak,
@@ -120,7 +126,9 @@ export function AdminAuctionConsole({
     null
   );
   const [busyAction, setBusyAction] = useState<string | null>(null);
-  const [confirmReset, setConfirmReset] = useState(false);
+  const [lifecycleModal, setLifecycleModal] = useState<
+    null | "END_AUCTION" | "RESTART_NEXT_YEAR" | "RESET_TEST_BIDS"
+  >(null);
   const [confirmGoLive, setConfirmGoLive] = useState(false);
   const [confirmAccelerated, setConfirmAccelerated] = useState(false);
   const [highlightedPlayerId, setHighlightedPlayerId] = useState<string | null>(
@@ -175,6 +183,7 @@ export function AdminAuctionConsole({
     };
   }, [activeBreak]);
 
+  const isAuctionEnded = liveState?.status === "ENDED";
   const isLive = liveState?.status === "LIVE" && Boolean(liveState.playerId);
   const bidHistory = Array.isArray(liveState?.bidHistory)
     ? liveState.bidHistory
@@ -183,11 +192,12 @@ export function AdminAuctionConsole({
 
   const nextBidLakh = useMemo(() => {
     if (!liveState || !isLive) return 0;
+    const safeCurrentBid = Math.round(Number(liveState.currentBidLakh) || 0);
     if (overrideIncrement !== null) {
-      return liveState.currentBidLakh + overrideIncrement;
+      return safeCurrentBid + overrideIncrement;
     }
     return getNextBidLakh(
-      liveState.currentBidLakh,
+      safeCurrentBid,
       liveState.basePriceLakh,
       hasAnyBid
     );
@@ -478,7 +488,36 @@ export function AdminAuctionConsole({
 
   return (
     <div className="mt-5 space-y-4 overflow-x-hidden">
-      {/* Console Top Action Bar with Go Live & 2-Click Reset All Test Bids */}
+      {isAuctionEnded && (
+        <div className="flex flex-col gap-3 rounded-2xl border border-indigo-400/50 bg-gradient-to-r from-indigo-500/20 via-slate-900/85 to-slate-950/90 p-4 shadow-[0_8px_32px_rgba(0,0,0,0.45)] sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-500/20 text-indigo-300">
+              <Flag className="h-5 w-5" />
+            </div>
+            <div>
+              <div className="text-xs font-black uppercase tracking-wider text-indigo-200">
+                AUCTION ENDED — RESULTS PRESERVED &amp; BIDDING LOCKED
+              </div>
+              <p className="mt-0.5 text-xs text-slate-300">
+                The live bidding window on <code>/</code> is closed while all
+                sold players, Top Buys, squads, News, Live Feed, and Match
+                Schedule remain active. Destructive test resets are disabled.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={Boolean(busyAction)}
+            onClick={() => setLifecycleModal("RESTART_NEXT_YEAR")}
+            className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-black text-slate-950 shadow-lg transition hover:bg-emerald-400 disabled:opacity-40 sm:min-h-0"
+          >
+            <RefreshCw className="h-4 w-4" />
+            Restart Auction for Next Year
+          </button>
+        </div>
+      )}
+
+      {/* Console Top Action Bar with Lifecycle & Broadcast Controls */}
       <div className="flex flex-col gap-3 rounded-2xl border border-slate-800/80 bg-slate-900/65 p-3.5 backdrop-blur-md lg:flex-row lg:items-center lg:justify-between lg:px-4">
         <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
           <span className="font-bold text-white">Live Auction Sequence:</span>{" "}
@@ -486,15 +525,20 @@ export function AdminAuctionConsole({
             Official IPL Sets 1–39+ (<code>setNo</code> &amp; <code>srNo</code>{" "}
             ascending).
           </span>
-          {liveState?.auctionStartedAt && (
+          {liveState?.auctionStartedAt && !isAuctionEnded && (
             <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-extrabold uppercase text-emerald-300">
               ON AIR
             </span>
           )}
-          {liveState?.auctionPhase === "ACCELERATED" && (
+          {liveState?.auctionPhase === "ACCELERATED" && !isAuctionEnded && (
             <span className="inline-flex items-center gap-1 rounded-full border border-orange-400/60 bg-orange-500/20 px-2.5 py-0.5 text-[10px] font-extrabold uppercase text-orange-200">
               <Flame className="h-3 w-3 text-orange-400" />
               ACCELERATED ROUND LIVE
+            </span>
+          )}
+          {isAuctionEnded && (
+            <span className="inline-flex items-center gap-1 rounded-full border border-indigo-400/60 bg-indigo-500/20 px-2.5 py-0.5 text-[10px] font-extrabold uppercase text-indigo-200">
+              ENDED
             </span>
           )}
         </div>
@@ -520,154 +564,139 @@ export function AdminAuctionConsole({
             Play IPL Trumpet
           </button>
 
-          {!confirmGoLive ? (
-            <button
-              type="button"
-              disabled={Boolean(busyAction)}
-              onClick={() => {
-                setConfirmReset(false);
-                setConfirmGoLive(true);
-              }}
-              className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-400 via-orange-500 to-rose-500 px-3.5 py-2 text-xs font-black text-slate-950 shadow-[0_0_24px_rgba(245,158,11,0.35)] transition hover:brightness-110 disabled:opacity-40 sm:min-h-0 sm:w-auto"
-            >
-              <Play className="h-3.5 w-3.5" />
-              Start Live Auction (Go Live)
-            </button>
-          ) : (
-            <div className="flex w-full flex-wrap items-center gap-2 rounded-xl border border-amber-400/60 bg-amber-500/15 p-2 sm:w-auto sm:px-3 sm:py-1.5">
-              <span className="text-[11px] font-bold text-amber-200">
-                Wipe test feed &amp; broadcast opening banner?
-              </span>
+          {!isAuctionEnded &&
+            (!confirmGoLive ? (
               <button
                 type="button"
                 disabled={Boolean(busyAction)}
                 onClick={() => {
-                  if (!db) return;
-                  const cueId = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-                  onLocalTrumpetTriggered?.(cueId);
-                  playIplTrumpetCue();
-                  void runEngineAction(
-                    "go-live",
-                    async () => {
-                      await startOfficialLiveAuction(db!, cueId);
-                      setConfirmGoLive(false);
-                      onNotice?.({
-                        kind: "success",
-                        text: "Live Auction Started • Test feed cleared & welcome banner broadcast!",
-                      });
-                    }
-                  );
+                  setConfirmAccelerated(false);
+                  setConfirmGoLive(true);
                 }}
-                className="min-h-[44px] flex-1 rounded-lg bg-amber-400 px-3 py-1.5 text-[11px] font-black text-slate-950 hover:bg-amber-300 disabled:opacity-50 sm:min-h-0 sm:flex-none sm:px-2.5 sm:py-1"
+                className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-400 via-orange-500 to-rose-500 px-3.5 py-2 text-xs font-black text-slate-950 shadow-[0_0_24px_rgba(245,158,11,0.35)] transition hover:brightness-110 disabled:opacity-40 sm:min-h-0 sm:w-auto"
               >
-                Confirm Go Live
-              </button>
-              <button
-                type="button"
-                onClick={() => setConfirmGoLive(false)}
-                className="min-h-[44px] flex-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-[11px] font-semibold text-slate-300 hover:bg-slate-800 sm:min-h-0 sm:flex-none sm:px-2.5 sm:py-1"
-              >
-                Cancel
-              </button>
-            </div>
-          )}
-
-          {!confirmAccelerated ? (
-            <button
-              type="button"
-              disabled={Boolean(busyAction)}
-              onClick={() => {
-                setConfirmGoLive(false);
-                setConfirmReset(false);
-                setConfirmAccelerated(true);
-              }}
-              className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-orange-400/60 bg-orange-500/20 px-3.5 py-2 text-xs font-extrabold text-orange-200 transition hover:bg-orange-500/30 disabled:opacity-40 sm:min-h-0 sm:w-auto"
-            >
-              <Flame className="h-3.5 w-3.5 text-orange-400" />
-              Start Accelerated Auction
-            </button>
-          ) : (
-            <div className="flex w-full flex-wrap items-center gap-2 rounded-xl border border-orange-400/60 bg-orange-500/15 p-2 sm:w-auto sm:px-3 sm:py-1.5">
-              <span className="text-[11px] font-bold text-orange-200">
-                Enter Accelerated Round &amp; broadcast alert?
-              </span>
-              <button
-                type="button"
-                disabled={Boolean(busyAction)}
-                onClick={() =>
-                  db &&
-                  runEngineAction("start-accelerated", async () => {
-                    await startAcceleratedAuction(db!);
-                    setConfirmAccelerated(false);
-                    onNotice?.({
-                      kind: "success",
-                      text: "Accelerated Auction phase started & broadcast to all viewers!",
-                    });
-                  })
-                }
-                className="min-h-[44px] flex-1 rounded-lg bg-orange-500 px-3 py-1.5 text-[11px] font-black text-slate-950 hover:bg-orange-400 disabled:opacity-50 sm:min-h-0 sm:flex-none sm:px-2.5 sm:py-1"
-              >
-                Confirm Accelerated
-              </button>
-              <button
-                type="button"
-                onClick={() => setConfirmAccelerated(false)}
-                className="min-h-[44px] flex-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-[11px] font-semibold text-slate-300 hover:bg-slate-800 sm:min-h-0 sm:flex-none sm:px-2.5 sm:py-1"
-              >
-                Cancel
-              </button>
-            </div>
-          )}
-
-          {allowTestReset &&
-            (!confirmReset ? (
-              <button
-                type="button"
-                disabled={Boolean(busyAction)}
-                onClick={() => {
-                  setConfirmGoLive(false);
-                  setConfirmReset(true);
-                }}
-                className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs font-bold text-rose-300 transition hover:bg-rose-500/20 disabled:opacity-40 sm:min-h-0 sm:w-auto sm:py-1.5"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                Reset All Test Bids
+                <Play className="h-3.5 w-3.5" />
+                Start Live Auction (Go Live)
               </button>
             ) : (
-              <div className="flex w-full flex-wrap items-center gap-2 rounded-xl border border-rose-500/50 bg-rose-500/15 p-2 sm:w-auto sm:px-3 sm:py-1.5">
-                <span className="text-[11px] font-bold text-rose-200">
-                  Wipe all bids &amp; restore purses? (Photos stay safe)
+              <div className="flex w-full flex-wrap items-center gap-2 rounded-xl border border-amber-400/60 bg-amber-500/15 p-2 sm:w-auto sm:px-3 sm:py-1.5">
+                <span className="text-[11px] font-bold text-amber-200">
+                  Wipe test feed &amp; broadcast opening banner?
                 </span>
                 <button
                   type="button"
                   disabled={Boolean(busyAction)}
-                  onClick={() =>
-                    db &&
-                    runEngineAction(
-                      "reset-all-test",
+                  onClick={() => {
+                    if (!db) return;
+                    const cueId = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+                    onLocalTrumpetTriggered?.(cueId);
+                    playIplTrumpetCue();
+                    void runEngineAction(
+                      "go-live",
                       async () => {
-                        const { resetCount } = await resetAllTestAuctionData(db!);
-                        setConfirmReset(false);
+                        await startOfficialLiveAuction(db!, cueId);
+                        setConfirmGoLive(false);
                         onNotice?.({
                           kind: "success",
-                          text: `Reset ${resetCount} players to UPCOMING and re-seeded all 10 franchises (photos preserved).`,
+                          text: "Live Auction Started • Test feed cleared & welcome banner broadcast!",
                         });
                       }
-                    )
-                  }
-                  className="min-h-[44px] flex-1 rounded-lg bg-rose-500 px-3 py-1.5 text-[11px] font-black text-white hover:bg-rose-400 disabled:opacity-50 sm:min-h-0 sm:flex-none sm:px-2.5 sm:py-1"
+                    );
+                  }}
+                  className="min-h-[44px] flex-1 rounded-lg bg-amber-400 px-3 py-1.5 text-[11px] font-black text-slate-950 hover:bg-amber-300 disabled:opacity-50 sm:min-h-0 sm:flex-none sm:px-2.5 sm:py-1"
                 >
-                  Confirm Wipe
+                  Confirm Go Live
                 </button>
                 <button
                   type="button"
-                  onClick={() => setConfirmReset(false)}
+                  onClick={() => setConfirmGoLive(false)}
                   className="min-h-[44px] flex-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-[11px] font-semibold text-slate-300 hover:bg-slate-800 sm:min-h-0 sm:flex-none sm:px-2.5 sm:py-1"
                 >
                   Cancel
                 </button>
               </div>
             ))}
+
+          {!isAuctionEnded &&
+            (!confirmAccelerated ? (
+              <button
+                type="button"
+                disabled={Boolean(busyAction)}
+                onClick={() => {
+                  setConfirmGoLive(false);
+                  setConfirmAccelerated(true);
+                }}
+                className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-orange-400/60 bg-orange-500/20 px-3.5 py-2 text-xs font-extrabold text-orange-200 transition hover:bg-orange-500/30 disabled:opacity-40 sm:min-h-0 sm:w-auto"
+              >
+                <Flame className="h-3.5 w-3.5 text-orange-400" />
+                Start Accelerated Auction
+              </button>
+            ) : (
+              <div className="flex w-full flex-wrap items-center gap-2 rounded-xl border border-orange-400/60 bg-orange-500/15 p-2 sm:w-auto sm:px-3 sm:py-1.5">
+                <span className="text-[11px] font-bold text-orange-200">
+                  Enter Accelerated Round &amp; broadcast alert?
+                </span>
+                <button
+                  type="button"
+                  disabled={Boolean(busyAction)}
+                  onClick={() =>
+                    db &&
+                    runEngineAction("start-accelerated", async () => {
+                      await startAcceleratedAuction(db!);
+                      setConfirmAccelerated(false);
+                      onNotice?.({
+                        kind: "success",
+                        text: "Accelerated Auction phase started & broadcast to all viewers!",
+                      });
+                    })
+                  }
+                  className="min-h-[44px] flex-1 rounded-lg bg-orange-500 px-3 py-1.5 text-[11px] font-black text-slate-950 hover:bg-orange-400 disabled:opacity-50 sm:min-h-0 sm:flex-none sm:px-2.5 sm:py-1"
+                >
+                  Confirm Accelerated
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmAccelerated(false)}
+                  className="min-h-[44px] flex-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-[11px] font-semibold text-slate-300 hover:bg-slate-800 sm:min-h-0 sm:flex-none sm:px-2.5 sm:py-1"
+                >
+                  Cancel
+                </button>
+              </div>
+            ))}
+
+          {!isAuctionEnded ? (
+            <button
+              type="button"
+              disabled={Boolean(busyAction)}
+              onClick={() => setLifecycleModal("END_AUCTION")}
+              className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-indigo-400/60 bg-indigo-500/20 px-3.5 py-2 text-xs font-extrabold text-indigo-200 transition hover:bg-indigo-500/30 disabled:opacity-40 sm:min-h-0 sm:w-auto"
+            >
+              <Flag className="h-3.5 w-3.5 text-indigo-300" />
+              Auction Ended
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={Boolean(busyAction)}
+              onClick={() => setLifecycleModal("RESTART_NEXT_YEAR")}
+              className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-black text-slate-950 transition hover:bg-emerald-400 disabled:opacity-40 sm:min-h-0 sm:w-auto"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              Restart Auction for Next Year
+            </button>
+          )}
+
+          {allowTestReset && !isAuctionEnded && (
+            <button
+              type="button"
+              disabled={Boolean(busyAction)}
+              onClick={() => setLifecycleModal("RESET_TEST_BIDS")}
+              className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs font-bold text-rose-300 transition hover:bg-rose-500/20 disabled:opacity-40 sm:min-h-0 sm:w-auto sm:py-1.5"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Reset All Test Bids
+            </button>
+          )}
         </div>
       </div>
 
@@ -793,7 +822,7 @@ export function AdminAuctionConsole({
             ) : (
               <button
                 type="button"
-                disabled={Boolean(busyAction)}
+                disabled={isAuctionEnded || Boolean(busyAction)}
                 onClick={() =>
                   db &&
                   runEngineAction(
@@ -973,7 +1002,7 @@ export function AdminAuctionConsole({
 
                           <button
                             type="button"
-                            disabled={Boolean(busyAction)}
+                            disabled={isAuctionEnded || Boolean(busyAction)}
                             onClick={() =>
                               db &&
                               runEngineAction(
@@ -1290,7 +1319,7 @@ export function AdminAuctionConsole({
 
                     <button
                       type="button"
-                      disabled={Boolean(busyAction)}
+                      disabled={isAuctionEnded || Boolean(busyAction)}
                       onClick={() =>
                         db &&
                         runEngineAction(
@@ -1561,6 +1590,128 @@ export function AdminAuctionConsole({
           </div>
         </div>
       </div>
+
+      {/* Explicit Confirmation Dialog for Auction Ended / Restart / Test Reset */}
+      {lifecycleModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="lifecycle-modal-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 p-3 backdrop-blur-md sm:p-4"
+        >
+          <div className="w-full max-w-[92vw] rounded-2xl border border-slate-700 bg-slate-900 p-5 shadow-2xl sm:max-w-md sm:p-6">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div
+                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
+                    lifecycleModal === "END_AUCTION"
+                      ? "bg-indigo-500/20 text-indigo-300"
+                      : lifecycleModal === "RESTART_NEXT_YEAR"
+                        ? "bg-emerald-500/20 text-emerald-300"
+                        : "bg-rose-500/20 text-rose-300"
+                  }`}
+                >
+                  {lifecycleModal === "END_AUCTION" ? (
+                    <Flag className="h-5 w-5" />
+                  ) : lifecycleModal === "RESTART_NEXT_YEAR" ? (
+                    <RefreshCw className="h-5 w-5" />
+                  ) : (
+                    <ShieldAlert className="h-5 w-5" />
+                  )}
+                </div>
+                <h3
+                  id="lifecycle-modal-title"
+                  className="text-base font-black text-white"
+                >
+                  {lifecycleModal === "END_AUCTION"
+                    ? "Confirm Auction Ended?"
+                    : lifecycleModal === "RESTART_NEXT_YEAR"
+                      ? "Restart Auction for Next Year?"
+                      : "Confirm Reset All Test Bids?"}
+                </h3>
+              </div>
+              <button
+                type="button"
+                disabled={Boolean(busyAction)}
+                onClick={() => setLifecycleModal(null)}
+                aria-label="Close confirmation dialog"
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <p className="mt-3 text-xs leading-relaxed text-slate-300">
+              {lifecycleModal === "END_AUCTION"
+                ? "This closes the active live bidding window across all public viewers and returns any unresolved active lot to UPCOMING. All sold players, Top Auction Buys, finalized team squads, News, Live Feed, and Match Schedule records stay 100% preserved."
+                : lifecycleModal === "RESTART_NEXT_YEAR"
+                  ? "This exits ENDED status, initializes a fresh WAITING / NORMAL auction cycle, and re-enables the live auction stage and bidding controls on the public hub for the new season."
+                  : "WARNING: This permanently wipes all test bids, restores all 10 pre-auction franchise purses/slots, and returns non-opted-out players to UPCOMING (uploaded player photos and team logos remain preserved)."}
+            </p>
+
+            <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+              <button
+                type="button"
+                disabled={Boolean(busyAction)}
+                onClick={() => setLifecycleModal(null)}
+                className="min-h-[44px] rounded-xl border border-slate-700 bg-slate-950 px-4 py-2 text-xs font-semibold text-slate-300 hover:bg-slate-800 sm:min-h-0"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(busyAction)}
+                onClick={() => {
+                  if (!db) return;
+                  if (lifecycleModal === "END_AUCTION") {
+                    void runEngineAction("end-auction", async () => {
+                      await endAuctionLifecycle(db!);
+                      setLifecycleModal(null);
+                      onNotice?.({
+                        kind: "success",
+                        text: "Auction marked ENDED. Live bidding closed while all results, squads, News, and Schedule stay preserved.",
+                      });
+                    });
+                  } else if (lifecycleModal === "RESTART_NEXT_YEAR") {
+                    void runEngineAction("restart-next-year", async () => {
+                      await restartAuctionForNextYear(db!);
+                      setLifecycleModal(null);
+                      onNotice?.({
+                        kind: "success",
+                        text: "Fresh auction cycle initialized! Live auction stage is now active on /.",
+                      });
+                    });
+                  } else {
+                    void runEngineAction("reset-all-test", async () => {
+                      const { resetCount } = await resetAllTestAuctionData(db!);
+                      setLifecycleModal(null);
+                      onNotice?.({
+                        kind: "success",
+                        text: `Reset ${resetCount} players to UPCOMING and re-seeded all 10 franchises (photos preserved).`,
+                      });
+                    });
+                  }
+                }}
+                className={`min-h-[44px] rounded-xl px-4 py-2 text-xs font-black transition disabled:opacity-50 sm:min-h-0 ${
+                  lifecycleModal === "END_AUCTION"
+                    ? "bg-indigo-500 text-white hover:bg-indigo-400"
+                    : lifecycleModal === "RESTART_NEXT_YEAR"
+                      ? "bg-emerald-500 text-slate-950 hover:bg-emerald-400"
+                      : "bg-rose-500 text-white hover:bg-rose-400"
+                }`}
+              >
+                {busyAction
+                  ? "Processing..."
+                  : lifecycleModal === "END_AUCTION"
+                    ? "Yes, End Auction"
+                    : lifecycleModal === "RESTART_NEXT_YEAR"
+                      ? "Yes, Restart for Next Year"
+                      : "Yes, Wipe Test Bids"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

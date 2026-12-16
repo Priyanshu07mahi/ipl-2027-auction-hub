@@ -775,6 +775,8 @@ export default function HomePage() {
     );
   }
 
+  const isAuctionEnded = liveState?.status === "ENDED";
+
   return (
     <div className="mx-auto max-w-7xl overflow-x-hidden px-3 py-4 sm:px-6 sm:py-7">
       {listenerError && (
@@ -784,54 +786,90 @@ export default function HomePage() {
         </div>
       )}
 
-      {trumpetPlaying && (
-        <div className="mb-4 flex items-center justify-center">
-          <span className="inline-flex animate-pulse items-center gap-1.5 rounded-full border border-amber-400/60 bg-amber-500/20 px-3.5 py-1 text-xs font-extrabold text-amber-200 shadow-[0_0_20px_rgba(245,158,11,0.25)]">
-            🎺 IPL Trumpet Playing
-          </span>
-        </div>
-      )}
-
-      {liveState?.auctionPhase === "ACCELERATED" && (
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-orange-500/45 bg-gradient-to-r from-orange-500/20 via-amber-500/10 to-cyan-500/15 px-4 py-2.5 shadow-[0_0_24px_rgba(249,115,22,0.18)]">
-          <div className="flex items-center gap-2">
-            <Flame className="h-4 w-4 animate-pulse text-orange-400" />
-            <span className="text-xs font-black uppercase tracking-wider text-orange-200 sm:text-sm">
-              ACCELERATED AUCTION IN PROGRESS
-            </span>
+      {isAuctionEnded ? (
+        <div className="mb-4 flex flex-col gap-3 rounded-2xl border border-indigo-500/40 bg-gradient-to-r from-indigo-500/15 via-slate-900/80 to-emerald-500/10 p-4 shadow-[0_8px_30px_rgba(0,0,0,0.4)] sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <div className="inline-flex items-center gap-1.5 rounded-full border border-indigo-400/50 bg-indigo-500/20 px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-indigo-200">
+              AUCTION ENDED
+            </div>
+            <h1 className="mt-1.5 text-base font-black text-white sm:text-lg">
+              IPL 2027 Auction Concluded — Season &amp; Squad Results Live
+            </h1>
+            <p className="mt-0.5 text-xs text-slate-300">
+              Live bidding is closed. Browse Top Auction Buys, Present Squads,
+              Latest Activity, News, Points Table, and Upcoming Match Schedule
+              below.
+            </p>
           </div>
-          <span className="rounded-full border border-orange-400/50 bg-orange-500/20 px-2.5 py-0.5 text-[10px] font-extrabold uppercase text-orange-200">
-            Rapid-Fire Round
-          </span>
+          <div className="flex shrink-0 flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => setActiveTab("teams")}
+              className="min-h-[44px] rounded-xl border border-amber-400/50 bg-amber-500/15 px-3.5 py-2 text-xs font-bold text-amber-200 transition hover:bg-amber-500/25 sm:min-h-0"
+            >
+              View Present Squads
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("schedule")}
+              className="min-h-[44px] rounded-xl border border-sky-400/50 bg-sky-500/15 px-3.5 py-2 text-xs font-bold text-sky-200 transition hover:bg-sky-500/25 sm:min-h-0"
+            >
+              Upcoming Schedule
+            </button>
+          </div>
         </div>
+      ) : (
+        <>
+          {trumpetPlaying && (
+            <div className="mb-4 flex items-center justify-center">
+              <span className="inline-flex animate-pulse items-center gap-1.5 rounded-full border border-amber-400/60 bg-amber-500/20 px-3.5 py-1 text-xs font-extrabold text-amber-200 shadow-[0_0_20px_rgba(245,158,11,0.25)]">
+                🎺 IPL Trumpet Playing
+              </span>
+            </div>
+          )}
+
+          {liveState?.auctionPhase === "ACCELERATED" && (
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-orange-500/45 bg-gradient-to-r from-orange-500/20 via-amber-500/10 to-cyan-500/15 px-4 py-2.5 shadow-[0_0_24px_rgba(249,115,22,0.18)]">
+              <div className="flex items-center gap-2">
+                <Flame className="h-4 w-4 animate-pulse text-orange-400" />
+                <span className="text-xs font-black uppercase tracking-wider text-orange-200 sm:text-sm">
+                  ACCELERATED AUCTION IN PROGRESS
+                </span>
+              </div>
+              <span className="rounded-full border border-orange-400/50 bg-orange-500/20 px-2.5 py-0.5 text-[10px] font-extrabold uppercase text-orange-200">
+                Rapid-Fire Round
+              </span>
+            </div>
+          )}
+
+          {/* Break Countdown Overlay (when on scheduled break) */}
+          <BreakCountdownOverlay liveState={liveState} />
+
+          {/* Live Broadcast Auction Stage */}
+          <LiveAuctionStage
+            liveState={liveState}
+            teams={teams}
+            totalPoolCount={players.length}
+            optedInCount={stats.optedInCount}
+          />
+
+          <HammerCelebrationOverlay
+            event={hammerEvent}
+            teams={teams}
+            onDismiss={handleDismissHammer}
+          />
+
+          <AuctionStartOverlay
+            startedAt={startOverlayAt}
+            onDismiss={handleDismissStartOverlay}
+          />
+
+          <AcceleratedStartOverlay
+            startedAt={acceleratedOverlayAt}
+            onDismiss={handleDismissAcceleratedOverlay}
+          />
+        </>
       )}
-
-      {/* Break Countdown Overlay (when on scheduled break) */}
-      <BreakCountdownOverlay liveState={liveState} />
-
-      {/* Live Broadcast Auction Stage */}
-      <LiveAuctionStage
-        liveState={liveState}
-        teams={teams}
-        totalPoolCount={players.length}
-        optedInCount={stats.optedInCount}
-      />
-
-      <HammerCelebrationOverlay
-        event={hammerEvent}
-        teams={teams}
-        onDismiss={handleDismissHammer}
-      />
-
-      <AuctionStartOverlay
-        startedAt={startOverlayAt}
-        onDismiss={handleDismissStartOverlay}
-      />
-
-      <AcceleratedStartOverlay
-        startedAt={acceleratedOverlayAt}
-        onDismiss={handleDismissAcceleratedOverlay}
-      />
 
       {/* Top Auction Buys Leaderboard */}
       <section className="mt-4 rounded-2xl border border-amber-500/20 bg-slate-900/65 p-4 shadow-[0_8px_32px_rgba(0,0,0,0.4)] backdrop-blur-md sm:p-5">
