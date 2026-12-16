@@ -77,7 +77,7 @@ const ROLE_FILTERS: Array<"ALL" | PlayerRole> = [
   "Spinner",
 ];
 
-const OVERRIDE_INCREMENTS = [5, 10, 25, 50];
+const OVERRIDE_INCREMENTS = [5, 10, 20, 25, 50];
 
 const QUICK_SET_PILLS = [
   { key: "ALL", label: "All Sets" },

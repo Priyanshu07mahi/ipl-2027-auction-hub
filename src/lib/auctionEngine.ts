@@ -36,7 +36,7 @@ export function getNextBidLakh(
   if (currentBidLakh < 200) {
     return currentBidLakh + 10;
   }
-  if (currentBidLakh < 500) {
+  if (currentBidLakh < 1000) {
     return currentBidLakh + 20;
   }
   return currentBidLakh + 25;
