@@ -37,6 +37,33 @@ function retainedPlayer(
   teamCode: string,
   name: string,
   role: PlayerRole,
+  country = "India",
+  priceLakh = 0
+): SquadPlayer {
+  const slug = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return {
+    id: `ret-${teamCode.toLowerCase()}-${slug}`,
+    name,
+    role,
+    country,
+    overseas: country.toLowerCase() !== "india",
+    priceLakh,
+    acquiredType: "RETAINED",
+    imageUrl: "",
+    status: "ACTIVE",
+    availabilityTag: "AVAILABLE",
+  };
+}
+
+function tradedPlayer(
+  teamCode: string,
+  name: string,
+  role: PlayerRole,
+  tradedFromTeam: string,
+  priceLakh = 0,
   country = "India"
 ): SquadPlayer {
   const slug = name
@@ -49,8 +76,11 @@ function retainedPlayer(
     role,
     country,
     overseas: country.toLowerCase() !== "india",
-    priceLakh: 0,
-    acquiredType: "RETAINED",
+    priceLakh,
+    acquiredType: "TRADED",
+    isTraded: true,
+    tradedFromTeam,
+    replacementNote: `Traded from ${tradedFromTeam}`,
     imageUrl: "",
     status: "ACTIVE",
     availabilityTag: "AVAILABLE",
@@ -77,14 +107,14 @@ export const INITIAL_IPL_2027_TEAMS: TeamDoc[] = [
       retainedPlayer("LSG", "Ayush Badoni", "Batter"),
       retainedPlayer("LSG", "Digvesh Rathi", "Spinner"),
       retainedPlayer("LSG", "Josh Inglis", "Wicketkeeper", "Australia"),
-      retainedPlayer("LSG", "Kuldeep Yadav", "Spinner"),
+      tradedPlayer("LSG", "Kuldeep Yadav", "Spinner", "DC", 1350),
       retainedPlayer("LSG", "Mayank Yadav", "Fast Bowler"),
       retainedPlayer("LSG", "Mitchell Marsh", "All-Rounder", "Australia"),
       retainedPlayer("LSG", "Mohsin Khan", "Fast Bowler"),
       retainedPlayer("LSG", "Mukul Choudhary", "Wicketkeeper"),
       retainedPlayer("LSG", "Nicholas Pooran", "Wicketkeeper", "West Indies"),
       retainedPlayer("LSG", "Prince Yadav", "Fast Bowler"),
-      retainedPlayer("LSG", "Sam Curran", "All-Rounder", "England"),
+      tradedPlayer("LSG", "Sam Curran", "All-Rounder", "RR", 0, "England"),
       retainedPlayer("LSG", "Shahbaz Ahmed", "All-Rounder"),
     ],
     supportStaff: [
@@ -149,9 +179,9 @@ export const INITIAL_IPL_2027_TEAMS: TeamDoc[] = [
       retainedPlayer("SRH", "Harsh Dubey", "All-Rounder"),
       retainedPlayer("SRH", "Heinrich Klaasen", "Wicketkeeper", "South Africa"),
       retainedPlayer("SRH", "Ishan Kishan", "Wicketkeeper"),
-      retainedPlayer("SRH", "Khaleel Ahmed", "Fast Bowler"),
+      tradedPlayer("SRH", "Khaleel Ahmed", "Fast Bowler", "CSK"),
       retainedPlayer("SRH", "Krains Fuletra", "Spinner"),
-      retainedPlayer("SRH", "Nathan Ellis", "Fast Bowler", "Australia"),
+      tradedPlayer("SRH", "Nathan Ellis", "Fast Bowler", "CSK", 0, "Australia"),
       retainedPlayer("SRH", "Nitish Kumar Reddy", "All-Rounder"),
       retainedPlayer("SRH", "Pat Cummins", "Fast Bowler", "Australia"),
       retainedPlayer("SRH", "Praful Hinge", "Fast Bowler"),
@@ -159,7 +189,7 @@ export const INITIAL_IPL_2027_TEAMS: TeamDoc[] = [
       retainedPlayer("SRH", "Salil Arora", "Wicketkeeper"),
       retainedPlayer("SRH", "Shivang Kumar", "All-Rounder"),
       retainedPlayer("SRH", "Smaran Ravichandran", "Batter"),
-      retainedPlayer("SRH", "T Natarajan", "Fast Bowler"),
+      tradedPlayer("SRH", "T Natarajan", "Fast Bowler", "DC"),
     ],
     supportStaff: [
       staffMember("SRH", 1, "Head Coach", "Daniel Vettori"),
@@ -190,12 +220,12 @@ export const INITIAL_IPL_2027_TEAMS: TeamDoc[] = [
       retainedPlayer("DC", "Madhav Tiwari", "All-Rounder"),
       retainedPlayer("DC", "Mukesh Kumar", "Fast Bowler"),
       retainedPlayer("DC", "Prithvi Shaw", "Batter"),
-      retainedPlayer("DC", "Rishabh Pant", "Wicketkeeper"),
+      tradedPlayer("DC", "Rishabh Pant", "Wicketkeeper", "LSG", 1500),
       retainedPlayer("DC", "Sameer Rizvi", "Batter"),
       retainedPlayer("DC", "Tripurana Vijay", "All-Rounder"),
       retainedPlayer("DC", "Tristan Stubbs", "Wicketkeeper", "South Africa"),
       retainedPlayer("DC", "Vipraj Nigam", "Spinner"),
-      retainedPlayer("DC", "Zeeshan Ansari", "Spinner"),
+      tradedPlayer("DC", "Zeeshan Ansari", "Spinner", "SRH"),
     ],
     supportStaff: [
       staffMember("DC", 1, "Head Coach", "Sourav Ganguly"),
@@ -215,7 +245,7 @@ export const INITIAL_IPL_2027_TEAMS: TeamDoc[] = [
     slotsRemaining: 9,
     overseasSlotsRemaining: 2,
     squad: [
-      retainedPlayer("MI", "Arshdeep Singh", "Fast Bowler"),
+      tradedPlayer("MI", "Arshdeep Singh", "Fast Bowler", "PBKS", 1800),
       retainedPlayer("MI", "Ashwani Kumar", "Fast Bowler"),
       retainedPlayer("MI", "Corbin Bosch", "All-Rounder", "South Africa"),
       retainedPlayer("MI", "Jasprit Bumrah", "Fast Bowler"),
@@ -256,7 +286,7 @@ export const INITIAL_IPL_2027_TEAMS: TeamDoc[] = [
       retainedPlayer("CSK", "Ayush Mhatre", "Batter"),
       retainedPlayer("CSK", "Dewald Brevis", "Batter", "South Africa"),
       retainedPlayer("CSK", "Gurjapneet Singh", "Fast Bowler"),
-      retainedPlayer("CSK", "Jack Edwards", "All-Rounder", "Australia"),
+      tradedPlayer("CSK", "Jack Edwards", "All-Rounder", "SRH", 0, "Australia"),
       retainedPlayer("CSK", "Jamie Overton", "All-Rounder", "England"),
       retainedPlayer("CSK", "Kartik Sharma", "Wicketkeeper"),
       retainedPlayer("CSK", "Mukesh Choudhary", "Fast Bowler"),
@@ -302,10 +332,10 @@ export const INITIAL_IPL_2027_TEAMS: TeamDoc[] = [
       retainedPlayer("RR", "Dasun Shanaka", "All-Rounder", "Sri Lanka"),
       retainedPlayer("RR", "Vaibhav Sooryavanshi", "Batter"),
       retainedPlayer("RR", "Jofra Archer", "Fast Bowler", "England"),
-      retainedPlayer("RR", "Mohammed Shami", "Fast Bowler"),
+      tradedPlayer("RR", "Mohammed Shami", "Fast Bowler", "LSG"),
       retainedPlayer("RR", "Ravi Bishnoi", "Spinner"),
       retainedPlayer("RR", "Nandre Burger", "Fast Bowler", "South Africa"),
-      retainedPlayer("RR", "Manimaran Siddharth", "Spinner"),
+      tradedPlayer("RR", "Manimaran Siddharth", "Spinner", "LSG"),
       retainedPlayer("RR", "Sushant Mishra", "Fast Bowler"),
       retainedPlayer("RR", "Brijesh Sharma", "Fast Bowler"),
       retainedPlayer("RR", "Sandeep Sharma", "Fast Bowler"),
@@ -330,7 +360,7 @@ export const INITIAL_IPL_2027_TEAMS: TeamDoc[] = [
     squad: [
       retainedPlayer("PBKS", "Shreyas Iyer", "Batter"),
       retainedPlayer("PBKS", "Marcus Stoinis", "All-Rounder", "Australia"),
-      retainedPlayer("PBKS", "Hardik Pandya", "All-Rounder"),
+      tradedPlayer("PBKS", "Hardik Pandya", "All-Rounder", "MI", 1800),
       retainedPlayer("PBKS", "Shashank Singh", "Batter"),
       retainedPlayer("PBKS", "Prabhsimran Singh", "Wicketkeeper"),
       retainedPlayer("PBKS", "Harpreet Brar", "Spinner"),
@@ -345,7 +375,7 @@ export const INITIAL_IPL_2027_TEAMS: TeamDoc[] = [
       retainedPlayer("PBKS", "Cooper Connolly", "All-Rounder", "Australia"),
       retainedPlayer("PBKS", "Musheer Khan", "All-Rounder"),
       retainedPlayer("PBKS", "Xavier Bartlett", "Fast Bowler", "Australia"),
-      retainedPlayer("PBKS", "Suryansh Shedge", "All-Rounder"),
+      tradedPlayer("PBKS", "Gurnoor Brar", "Fast Bowler", "GT"),
     ],
     supportStaff: [
       staffMember("PBKS", 1, "Head Coach", "Ricky Ponting"),
@@ -407,7 +437,7 @@ export const INITIAL_IPL_2027_TEAMS: TeamDoc[] = [
       retainedPlayer("GT", "Shubman Gill", "Batter"),
       retainedPlayer("GT", "Sai Sudharsan", "Batter"),
       retainedPlayer("GT", "Jos Buttler", "Wicketkeeper", "England"),
-      retainedPlayer("GT", "Gurnoor Brar", "Fast Bowler"),
+      tradedPlayer("GT", "Suryansh Shedge", "All-Rounder", "PBKS"),
       retainedPlayer("GT", "R. Sai Kishore", "Spinner"),
       retainedPlayer("GT", "Mohammed Siraj", "Fast Bowler"),
       retainedPlayer("GT", "Washington Sundar", "All-Rounder"),
@@ -424,7 +454,7 @@ export const INITIAL_IPL_2027_TEAMS: TeamDoc[] = [
       retainedPlayer("GT", "Anuj Rawat", "Wicketkeeper"),
       retainedPlayer("GT", "Glenn Phillips", "All-Rounder", "New Zealand"),
       retainedPlayer("GT", "Ashok Sharma", "Fast Bowler"),
-      retainedPlayer("GT", "Harshal Patel", "Fast Bowler"),
+      tradedPlayer("GT", "Harshal Patel", "Fast Bowler", "SRH"),
       retainedPlayer("GT", "Tom Banton", "Wicketkeeper", "England"),
     ],
     supportStaff: [
@@ -1176,4 +1206,153 @@ export async function syncMissingSupportStaff(
   }
 
   return { updatedTeams };
+}
+
+interface KnownIpl2027TradeMeta {
+  teamCode: string;
+  playerName: string;
+  fromTeam: string;
+  priceLakh: number;
+}
+
+const KNOWN_IPL_2027_TRADES: KnownIpl2027TradeMeta[] = [
+  { teamCode: "PBKS", playerName: "Hardik Pandya", fromTeam: "MI", priceLakh: 1800 },
+  { teamCode: "MI", playerName: "Arshdeep Singh", fromTeam: "PBKS", priceLakh: 1800 },
+  { teamCode: "DC", playerName: "Rishabh Pant", fromTeam: "LSG", priceLakh: 1500 },
+  { teamCode: "LSG", playerName: "Kuldeep Yadav", fromTeam: "DC", priceLakh: 1350 },
+  { teamCode: "CSK", playerName: "Jack Edwards", fromTeam: "SRH", priceLakh: 0 },
+  { teamCode: "SRH", playerName: "Khaleel Ahmed", fromTeam: "CSK", priceLakh: 0 },
+  { teamCode: "SRH", playerName: "Nathan Ellis", fromTeam: "CSK", priceLakh: 0 },
+  { teamCode: "RR", playerName: "Mohammed Shami", fromTeam: "LSG", priceLakh: 0 },
+  { teamCode: "RR", playerName: "Manimaran Siddharth", fromTeam: "LSG", priceLakh: 0 },
+  { teamCode: "LSG", playerName: "Sam Curran", fromTeam: "RR", priceLakh: 0 },
+  { teamCode: "GT", playerName: "Harshal Patel", fromTeam: "SRH", priceLakh: 0 },
+  { teamCode: "SRH", playerName: "T Natarajan", fromTeam: "DC", priceLakh: 0 },
+  { teamCode: "DC", playerName: "Zeeshan Ansari", fromTeam: "SRH", priceLakh: 0 },
+  { teamCode: "PBKS", playerName: "Gurnoor Brar", fromTeam: "GT", priceLakh: 0 },
+  { teamCode: "GT", playerName: "Suryansh Shedge", fromTeam: "PBKS", priceLakh: 0 },
+];
+
+/**
+ * Safely fills missing IPL 2027 trade origin metadata on unedited pre-auction
+ * squad entries and reconciles the unedited Gurnoor Brar (GT -> PBKS) /
+ * Suryansh Shedge (PBKS -> GT) swap without overwriting manual admin edits.
+ */
+export async function syncIpl2027TradedPlayers(
+  db: Firestore
+): Promise<{ updatedTeams: number }> {
+  const teamsSnap = await getDocs(collection(db, "teams"));
+  const teamByCode = new Map<string, TeamDoc>();
+  teamsSnap.forEach((tDoc) => {
+    teamByCode.set(tDoc.id, tDoc.data() as TeamDoc);
+  });
+
+  const batch = writeBatch(db);
+  const dirtyTeams = new Set<string>();
+
+  // 1. Reconcile Gurnoor Brar (GT -> PBKS) & Suryansh Shedge (PBKS -> GT)
+  // ONLY if still sitting untouched as RETAINED in their old seed teams
+  const gtTeam = teamByCode.get("GT");
+  const pbksTeam = teamByCode.get("PBKS");
+  if (gtTeam && pbksTeam) {
+    const brarInGt = gtTeam.squad.find(
+      (sp) =>
+        sp.name.trim().toLowerCase() === "gurnoor brar" &&
+        sp.acquiredType === "RETAINED" &&
+        !sp.tradedFromTeam
+    );
+    const shedgeInPbks = pbksTeam.squad.find(
+      (sp) =>
+        sp.name.trim().toLowerCase() === "suryansh shedge" &&
+        sp.acquiredType === "RETAINED" &&
+        !sp.tradedFromTeam
+    );
+    const brarAlreadyInPbks = pbksTeam.squad.some(
+      (sp) => sp.name.trim().toLowerCase() === "gurnoor brar"
+    );
+    const shedgeAlreadyInGt = gtTeam.squad.some(
+      (sp) => sp.name.trim().toLowerCase() === "suryansh shedge"
+    );
+
+    if (brarInGt && shedgeInPbks && !brarAlreadyInPbks && !shedgeAlreadyInGt) {
+      gtTeam.squad = gtTeam.squad
+        .filter((sp) => sp.id !== brarInGt.id)
+        .concat({
+          ...shedgeInPbks,
+          id: "ret-gt-suryansh-shedge",
+          acquiredType: "TRADED",
+          isTraded: true,
+          tradedFromTeam: "PBKS",
+          replacementNote: "Traded from PBKS",
+        });
+      pbksTeam.squad = pbksTeam.squad
+        .filter((sp) => sp.id !== shedgeInPbks.id)
+        .concat({
+          ...brarInGt,
+          id: "ret-pbks-gurnoor-brar",
+          acquiredType: "TRADED",
+          isTraded: true,
+          tradedFromTeam: "GT",
+          replacementNote: "Traded from GT",
+        });
+      dirtyTeams.add("GT");
+      dirtyTeams.add("PBKS");
+    }
+  }
+
+  // 2. Fill missing trade origin metadata on unedited RETAINED rows
+  for (const [code, team] of teamByCode.entries()) {
+    let changed = false;
+    const nextSquad = team.squad.map((sp) => {
+      const normalized = sp.name.trim().toLowerCase();
+      const match = KNOWN_IPL_2027_TRADES.find(
+        (m) =>
+          m.teamCode === code && m.playerName.trim().toLowerCase() === normalized
+      );
+      if (!match) return sp;
+
+      // Do not overwrite manual admin edits (only fill unconfigured RETAINED rows
+      // or TRADED rows that are missing tradedFromTeam)
+      if (
+        sp.acquiredType !== "RETAINED" &&
+        !(sp.acquiredType === "TRADED" && !sp.tradedFromTeam)
+      ) {
+        return sp;
+      }
+
+      changed = true;
+      return {
+        ...sp,
+        acquiredType: "TRADED" as const,
+        isTraded: true,
+        tradedFromTeam: sp.tradedFromTeam?.trim() || match.fromTeam,
+        replacementNote:
+          sp.replacementNote?.trim() || `Traded from ${match.fromTeam}`,
+        priceLakh:
+          sp.priceLakh > 0
+            ? sp.priceLakh
+            : match.priceLakh > 0
+              ? match.priceLakh
+              : 0,
+      };
+    });
+
+    if (changed) {
+      team.squad = nextSquad;
+      dirtyTeams.add(code);
+    }
+  }
+
+  for (const code of dirtyTeams) {
+    const team = teamByCode.get(code);
+    if (team) {
+      batch.update(doc(db, "teams", code), { squad: team.squad });
+    }
+  }
+
+  if (dirtyTeams.size > 0) {
+    await batch.commit();
+  }
+
+  return { updatedTeams: dirtyTeams.size };
 }

@@ -316,6 +316,7 @@ export async function validateAndExecuteTrade(
       ...p,
       priceLakh: preview.resolvedNewPricesLakh[p.id] ?? p.priceLakh,
       acquiredType: "TRADED",
+      isTraded: true,
       status: "ACTIVE",
       tradedFromTeam: teamA.shortName,
       replacementNote: `Traded from ${teamA.shortName}`,
@@ -325,6 +326,7 @@ export async function validateAndExecuteTrade(
       ...p,
       priceLakh: preview.resolvedNewPricesLakh[p.id] ?? p.priceLakh,
       acquiredType: "TRADED",
+      isTraded: true,
       status: "ACTIVE",
       tradedFromTeam: teamB.shortName,
       replacementNote: `Traded from ${teamB.shortName}`,
@@ -562,6 +564,12 @@ function restoreSquadPlayerFromSnapshot(
     next.tradedFromTeam = snapshot.previousTradedFromTeam;
   } else {
     delete next.tradedFromTeam;
+  }
+
+  if (fallbackAcquiredType === "TRADED") {
+    next.isTraded = true;
+  } else {
+    delete next.isTraded;
   }
 
   return next;

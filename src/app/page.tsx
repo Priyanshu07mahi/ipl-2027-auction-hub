@@ -37,7 +37,11 @@ import {
   query,
 } from "firebase/firestore";
 import { db, isFirebaseConfigured } from "@/lib/firebase";
-import { formatRupeesFromLakh, getSetDisplayLabel } from "@/lib/formatters";
+import {
+  formatRupeesFromLakh,
+  getSetDisplayLabel,
+  getSquadPlayerTradeInfo,
+} from "@/lib/formatters";
 import { exportAllTeamsSquadsPdf } from "@/lib/squadPdfExport";
 import {
   formatInningsShort,
@@ -709,7 +713,7 @@ export default function HomePage() {
           } else if (squadStatusFilter === "RETAINED") {
             if (sp.acquiredType !== "RETAINED") return false;
           } else if (squadStatusFilter === "TRADED") {
-            if (sp.acquiredType !== "TRADED") return false;
+            if (!getSquadPlayerTradeInfo(sp).isTraded) return false;
           } else if (squadStatusFilter === "REPLACEMENT") {
             if (sp.acquiredType !== "REPLACEMENT") return false;
           } else if (squadStatusFilter === "INJURED") {

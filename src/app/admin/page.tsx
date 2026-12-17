@@ -43,13 +43,18 @@ import {
   writeBatch,
 } from "firebase/firestore";
 import { auth, db, isFirebaseConfigured } from "@/lib/firebase";
-import { formatRupeesFromLakh } from "@/lib/formatters";
+import {
+  formatRupeesFromLakh,
+  getSquadPlayerTradeInfo,
+  resolveSquadPlayerPriceLakh,
+} from "@/lib/formatters";
 import { sanitizeTeamLeadership } from "@/lib/auctionEngine";
 import { playIplTrumpetCue } from "@/lib/soundEffects";
 import {
   importPlayersFromJson,
   seedInitialTeamsAndState,
   syncCskLivingstoneRetirement,
+  syncIpl2027TradedPlayers,
   syncMissingSupportStaff,
 } from "@/lib/seedData";
 import ipl2027Players from "@/data/ipl2027Players.json";
@@ -192,6 +197,7 @@ interface SquadFormState {
   availabilityTag: AvailabilityTag;
   availabilityNote: string;
   replacementNote: string;
+  tradedFromTeam: string;
 }
 
 function emptySquadForm(): SquadFormState {
@@ -208,6 +214,7 @@ function emptySquadForm(): SquadFormState {
     availabilityTag: "AVAILABLE",
     availabilityNote: "",
     replacementNote: "",
+    tradedFromTeam: "",
   };
 }
 
@@ -305,6 +312,7 @@ export default function AdminPage() {
   const lastAdminTrumpetIdRef = useRef<string | null>(null);
   const hasAutoSyncedCskRef = useRef(false);
   const hasAutoSyncedStaffRef = useRef(false);
+  const hasAutoSyncedTradesRef = useRef(false);
   const handleLocalTrumpetTriggered = useCallback((cueId: string) => {
     lastAdminTrumpetIdRef.current = cueId;
   }, []);
@@ -384,6 +392,13 @@ export default function AdminPage() {
         } else {
           hasAutoSyncedStaffRef.current = true;
         }
+      }
+
+      if (!hasAutoSyncedTradesRef.current && db && list.length > 0) {
+        hasAutoSyncedTradesRef.current = true;
+        void syncIpl2027TradedPlayers(db).catch(() => {
+          // Non-fatal: manual squad edits remain available
+        });
       }
     });
 
@@ -793,6 +808,7 @@ export default function AdminPage() {
         overseas: Boolean(squadForm.overseas),
         priceLakh: Math.max(0, Math.round(Number(squadForm.priceLakh) || 0)),
         acquiredType: squadForm.acquiredType,
+        ...(squadForm.acquiredType === "TRADED" ? { isTraded: true } : {}),
         imageUrl: squadForm.imageUrl.trim(),
         status: squadForm.status,
         availabilityTag: squadForm.availabilityTag,
@@ -801,6 +817,10 @@ export default function AdminPage() {
           : {}),
         ...(squadForm.replacementNote.trim()
           ? { replacementNote: squadForm.replacementNote.trim() }
+          : {}),
+        ...(squadForm.acquiredType === "TRADED" &&
+        squadForm.tradedFromTeam.trim()
+          ? { tradedFromTeam: squadForm.tradedFromTeam.trim() }
           : {}),
       };
 
@@ -2145,120 +2165,117 @@ export default function AdminPage() {
                         </p>
                       ) : (
                         <div className="mt-3 space-y-2">
-                          {selectedTeam.squad.map((sp) => (
-                            <div
-                              key={sp.id}
-                              className="flex flex-col gap-2.5 rounded-xl border border-slate-800 bg-slate-950/75 p-3 sm:flex-row sm:items-center sm:justify-between"
-                            >
-                              <div className="flex min-w-0 items-center gap-3">
-                                <PlayerAvatar
-                                  name={sp.name}
-                                  imageUrl={sp.imageUrl}
-                                  role={sp.role}
-                                  overseas={sp.overseas}
-                                  size="sm"
-                                />
-                                <div className="min-w-0">
-                                  <div className="flex flex-wrap items-center gap-1.5">
-                                    <span className="truncate text-sm font-bold text-white">
-                                      {sp.name}
-                                    </span>
-                                    {selectedTeam.captainId === sp.id &&
-                                      sp.status === "ACTIVE" && (
-                                        <span className="rounded border border-amber-400/60 bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-black uppercase text-amber-300">
-                                          C
-                                        </span>
-                                      )}
-                                    {selectedTeam.viceCaptainId === sp.id &&
-                                      sp.status === "ACTIVE" && (
-                                        <span className="rounded border border-sky-400/60 bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-black uppercase text-sky-300">
-                                          VC
-                                        </span>
-                                      )}
-                                    <span className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold text-slate-300">
-                                      {sp.acquiredType}
-                                    </span>
-                                    <span
-                                      className={`rounded border px-1.5 py-0.5 text-[10px] font-bold uppercase ${
-                                        sp.imageUrl?.trim()
-                                          ? "border-sky-500/40 bg-sky-500/10 text-sky-300"
-                                          : "border-amber-500/35 bg-amber-500/10 text-amber-300"
-                                      }`}
-                                    >
-                                      {sp.imageUrl?.trim()
-                                        ? "Has Photo"
-                                        : "No Photo"}
-                                    </span>
-                                  </div>
+                          {selectedTeam.squad.map((sp) => {
+                            const tradeInfo = getSquadPlayerTradeInfo(sp);
+                            const resolvedPriceLakh =
+                              resolveSquadPlayerPriceLakh(sp);
+                            return (
+                              <div
+                                key={sp.id}
+                                className="flex flex-col gap-2.5 rounded-xl border border-slate-800 bg-slate-950/75 p-3 sm:flex-row sm:items-center sm:justify-between"
+                              >
+                                <div className="flex min-w-0 items-center gap-3">
+                                  <PlayerAvatar
+                                    name={sp.name}
+                                    imageUrl={sp.imageUrl}
+                                    role={sp.role}
+                                    overseas={sp.overseas}
+                                    size="sm"
+                                  />
+                                  <div className="min-w-0">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <span className="truncate text-sm font-bold text-white">
+                                        {sp.name}
+                                      </span>
+                                      {selectedTeam.captainId === sp.id &&
+                                        sp.status === "ACTIVE" && (
+                                          <span className="rounded border border-amber-400/60 bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-black uppercase text-amber-300">
+                                            C
+                                          </span>
+                                        )}
+                                      {selectedTeam.viceCaptainId === sp.id &&
+                                        sp.status === "ACTIVE" && (
+                                          <span className="rounded border border-sky-400/60 bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-black uppercase text-sky-300">
+                                            VC
+                                          </span>
+                                        )}
+                                      <span className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold text-slate-300">
+                                        {sp.acquiredType}
+                                      </span>
+                                      <span
+                                        className={`rounded border px-1.5 py-0.5 text-[10px] font-bold uppercase ${
+                                          sp.imageUrl?.trim()
+                                            ? "border-sky-500/40 bg-sky-500/10 text-sky-300"
+                                            : "border-amber-500/35 bg-amber-500/10 text-amber-300"
+                                        }`}
+                                      >
+                                        {sp.imageUrl?.trim()
+                                          ? "Has Photo"
+                                          : "No Photo"}
+                                      </span>
+                                    </div>
 
-                                  {/* Unmistakable status / acquisition subtitle directly beneath player name */}
-                                  <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]">
-                                    {sp.status === "INJURED" && (
-                                      <span className="rounded border border-rose-500/40 bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-bold text-rose-300">
-                                        Ruled Out (Injured)
-                                      </span>
-                                    )}
-                                    {sp.status === "TRADED_OUT" && (
-                                      <span className="rounded border border-slate-600/60 bg-slate-800/80 px-1.5 py-0.5 text-[10px] font-bold text-slate-300">
-                                        Traded Out
-                                      </span>
-                                    )}
-                                    {sp.acquiredType === "TRADED" && (() => {
-                                      const fromTeam =
-                                        sp.tradedFromTeam?.trim() ||
-                                        (sp.replacementNote?.startsWith(
-                                          "Traded from "
-                                        )
-                                          ? sp.replacementNote
-                                              .replace(/^Traded from\s+/i, "")
-                                              .trim()
-                                          : "");
-                                      return (
+                                    {/* Unmistakable status / acquisition subtitle directly beneath player name */}
+                                    <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]">
+                                      {sp.status === "INJURED" && (
+                                        <span className="rounded border border-rose-500/40 bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-bold text-rose-300">
+                                          Ruled Out (Injured)
+                                        </span>
+                                      )}
+                                      {sp.status === "TRADED_OUT" && (
+                                        <span className="rounded border border-slate-600/60 bg-slate-800/80 px-1.5 py-0.5 text-[10px] font-bold text-slate-300">
+                                          Traded Out
+                                        </span>
+                                      )}
+                                      {tradeInfo.isTraded && (
                                         <span className="rounded border border-indigo-500/40 bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-bold text-indigo-300">
-                                          {fromTeam
-                                            ? `Traded from '${fromTeam}'`
-                                            : "Traded"}
-                                        </span>
-                                      );
-                                    })()}
-                                    {sp.acquiredType === "REPLACEMENT" && (
-                                      <span className="rounded border border-cyan-500/40 bg-cyan-500/15 px-1.5 py-0.5 text-[10px] font-bold text-cyan-200">
-                                        Replaced
-                                        {sp.replacedPlayerName
-                                          ? ` • In for ${sp.replacedPlayerName}`
-                                          : ""}
-                                      </span>
-                                    )}
-                                    {sp.acquiredType === "AUCTION" &&
-                                      sp.priceLakh > 0 && (
-                                        <span className="rounded border border-emerald-500/35 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">
-                                          Bought this season for{" "}
-                                          {formatRupeesFromLakh(sp.priceLakh)}
+                                          {tradeInfo.label}
                                         </span>
                                       )}
-                                    {sp.acquiredType === "RETAINED" &&
-                                      sp.status === "ACTIVE" && (
-                                        <span className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[10px] font-semibold text-slate-300">
-                                          Retained
-                                        </span>
-                                      )}
-                                  </div>
+                                      {!tradeInfo.isTraded &&
+                                        sp.acquiredType === "REPLACEMENT" && (
+                                          <span className="rounded border border-cyan-500/40 bg-cyan-500/15 px-1.5 py-0.5 text-[10px] font-bold text-cyan-200">
+                                            Replaced
+                                            {sp.replacedPlayerName
+                                              ? ` • In for ${sp.replacedPlayerName}`
+                                              : ""}
+                                          </span>
+                                        )}
+                                      {!tradeInfo.isTraded &&
+                                        sp.acquiredType === "AUCTION" &&
+                                        resolvedPriceLakh > 0 && (
+                                          <span className="rounded border border-emerald-500/35 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">
+                                            Bought this season for{" "}
+                                            {formatRupeesFromLakh(
+                                              resolvedPriceLakh
+                                            )}
+                                          </span>
+                                        )}
+                                      {!tradeInfo.isTraded &&
+                                        (sp.acquiredType === "RETAINED" ||
+                                          sp.isRetained) &&
+                                        sp.status === "ACTIVE" && (
+                                          <span className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[10px] font-semibold text-slate-300">
+                                            Retained
+                                          </span>
+                                        )}
+                                    </div>
 
-                                  <div className="mt-0.5 text-[11px] text-slate-400">
-                                    {sp.country} • {sp.role}
-                                    {sp.priceLakh > 0
-                                      ? ` • ${formatRupeesFromLakh(sp.priceLakh)}`
-                                      : ""}
-                                    {sp.availabilityNote
-                                      ? ` • ${sp.availabilityNote}`
-                                      : sp.replacementNote &&
-                                          sp.acquiredType !== "REPLACEMENT" &&
-                                          sp.acquiredType !== "TRADED"
-                                        ? ` • ${sp.replacementNote}`
+                                    <div className="mt-0.5 text-[11px] text-slate-400">
+                                      {sp.country} • {sp.role}
+                                      {resolvedPriceLakh > 0
+                                        ? ` • ${formatRupeesFromLakh(resolvedPriceLakh)}`
                                         : ""}
+                                      {sp.availabilityNote
+                                        ? ` • ${sp.availabilityNote}`
+                                        : sp.replacementNote &&
+                                            sp.acquiredType !== "REPLACEMENT" &&
+                                            !tradeInfo.isTraded
+                                          ? ` • ${sp.replacementNote}`
+                                          : ""}
+                                    </div>
                                   </div>
                                 </div>
-                              </div>
 
                               <div className="flex flex-wrap items-center gap-2">
                                 <button
@@ -2317,6 +2334,7 @@ export default function AdminPage() {
                                       availabilityNote:
                                         sp.availabilityNote ?? "",
                                       replacementNote: sp.replacementNote ?? "",
+                                      tradedFromTeam: sp.tradedFromTeam ?? "",
                                     });
                                   }}
                                   className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-slate-800 bg-slate-900 p-1.5 text-slate-300 hover:border-slate-700 hover:text-white sm:min-h-0 sm:min-w-0"
@@ -2333,7 +2351,8 @@ export default function AdminPage() {
                                 </button>
                               </div>
                             </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       )}
                     </div>

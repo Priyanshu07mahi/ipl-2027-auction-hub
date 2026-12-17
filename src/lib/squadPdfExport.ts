@@ -1,6 +1,10 @@
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
-import { formatRupeesFromLakh } from "@/lib/formatters";
+import {
+  formatRupeesFromLakh,
+  getSquadPlayerTradeInfo,
+  resolveSquadPlayerPriceLakh,
+} from "@/lib/formatters";
 import { sanitizeTeamLeadership } from "@/lib/auctionEngine";
 import { LiveAuctionDoc, SquadPlayer, TeamDoc } from "@/types/ipl";
 
@@ -101,6 +105,8 @@ async function loadImageAsCanvasDataUrl(
 
 function getStatusAcquisitionLabel(player: SquadPlayer): string {
   const parts: string[] = [];
+  const tradeInfo = getSquadPlayerTradeInfo(player);
+  const resolvedPrice = resolveSquadPlayerPriceLakh(player);
 
   if (player.status === "INJURED") {
     parts.push("Ruled Out (Injured)");
@@ -108,23 +114,22 @@ function getStatusAcquisitionLabel(player: SquadPlayer): string {
     parts.push("Traded Out");
   }
 
-  if (player.acquiredType === "TRADED") {
-    const fromTeam =
-      player.tradedFromTeam?.trim() ||
-      (player.replacementNote?.startsWith("Traded from ")
-        ? player.replacementNote.replace(/^Traded from\s+/i, "").trim()
-        : "");
-    parts.push(fromTeam ? `Traded from '${fromTeam}'` : "Traded");
+  if (tradeInfo.isTraded) {
+    parts.push(tradeInfo.label);
   } else if (player.acquiredType === "REPLACEMENT") {
     parts.push(
       player.replacedPlayerName
         ? `Replaced — In for ${player.replacedPlayerName}`
         : "Replaced"
     );
-  } else if (player.acquiredType === "AUCTION" && player.priceLakh > 0) {
-    parts.push(`Bought this season for ${formatRupeesFromLakh(player.priceLakh)}`);
-  } else if (player.acquiredType === "RETAINED") {
-    parts.push("Retained");
+  } else if (player.acquiredType === "AUCTION" && resolvedPrice > 0) {
+    parts.push(`Bought this season for ${formatRupeesFromLakh(resolvedPrice)}`);
+  } else if (player.acquiredType === "RETAINED" || player.isRetained) {
+    parts.push(
+      resolvedPrice > 0
+        ? `Retained (${formatRupeesFromLakh(resolvedPrice)})`
+        : "Retained"
+    );
   }
 
   if (player.availabilityTag && player.availabilityTag !== "AVAILABLE") {
@@ -135,10 +140,14 @@ function getStatusAcquisitionLabel(player: SquadPlayer): string {
 }
 
 function getPriceDisplay(player: SquadPlayer): string {
-  if (player.acquiredType === "RETAINED" && player.priceLakh <= 0) {
+  const resolvedPrice = resolveSquadPlayerPriceLakh(player);
+  if (resolvedPrice > 0) {
+    return formatRupeesFromLakh(resolvedPrice);
+  }
+  if (player.acquiredType === "RETAINED" || player.isRetained) {
     return "Retained";
   }
-  return formatRupeesFromLakh(player.priceLakh);
+  return "—";
 }
 
 async function preloadSquadImages(
@@ -281,11 +290,18 @@ function renderTeamSquadSection(
   const activeOS = team.squad.filter(
     (p) => p.status === "ACTIVE" && p.overseas
   ).length;
+  const committedSpendLakh = team.squad
+    .filter((p) => p.status === "ACTIVE")
+    .reduce((sum, p) => sum + resolveSquadPlayerPriceLakh(p), 0);
   doc.setTextColor(148, 163, 184);
   doc.setFont("helvetica", "normal");
   doc.setFontSize(8);
   doc.text(
-    `Purse Left: ${formatRupeesFromLakh(team.purseRemainingLakh)}   •   Active Squad: ${activeCount}/25 (${team.slotsRemaining} open)   •   Overseas: ${activeOS}/8 (${team.overseasSlotsRemaining} open)`,
+    `Purse Left: ${formatRupeesFromLakh(team.purseRemainingLakh)}   •   Active Squad: ${activeCount}/25 (${team.slotsRemaining} open)   •   Overseas: ${activeOS}/8${
+      committedSpendLakh > 0
+        ? `   •   Listed Spend: ${formatRupeesFromLakh(committedSpendLakh)}`
+        : ""
+    }`,
     headerTextX,
     y + 12
   );
@@ -312,9 +328,13 @@ function renderTeamSquadSection(
         : leadership.viceCaptainId === sp.id
           ? " (VC)"
           : "";
+    const tradeInfo = getSquadPlayerTradeInfo(sp);
+    const nameCell = `${sp.name}${roleTag}${sp.overseas ? " (OS)" : ""}${
+      tradeInfo.isTraded ? `\n${tradeInfo.label}` : ""
+    }`;
     return [
       "",
-      `${sp.name}${roleTag}${sp.overseas ? " (OS)" : ""}`,
+      nameCell,
       `${sp.role}\n${sp.country}`,
       getStatusAcquisitionLabel(sp),
       getPriceDisplay(sp),

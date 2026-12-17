@@ -13,7 +13,11 @@ import {
   Users,
   Wallet,
 } from "lucide-react";
-import { formatRupeesFromLakh } from "@/lib/formatters";
+import {
+  formatRupeesFromLakh,
+  getSquadPlayerTradeInfo,
+  resolveSquadPlayerPriceLakh,
+} from "@/lib/formatters";
 import { sanitizeTeamLeadership } from "@/lib/auctionEngine";
 import { INITIAL_IPL_2027_TEAMS } from "@/lib/seedData";
 import { exportSingleTeamSquadPdf } from "@/lib/squadPdfExport";
@@ -423,6 +427,8 @@ export function TeamSquadCard({
                   captainId === player.id && player.status === "ACTIVE";
                 const isViceCaptain =
                   viceCaptainId === player.id && player.status === "ACTIVE";
+                const tradeInfo = getSquadPlayerTradeInfo(player);
+                const resolvedPriceLakh = resolveSquadPlayerPriceLakh(player);
 
                 return (
                   <div
@@ -486,38 +492,31 @@ export function TeamSquadCard({
                               Traded Out
                             </span>
                           )}
-                          {player.acquiredType === "TRADED" && (() => {
-                            const fromTeam =
-                              player.tradedFromTeam?.trim() ||
-                              (player.replacementNote?.startsWith("Traded from ")
-                                ? player.replacementNote
-                                    .replace(/^Traded from\s+/i, "")
-                                    .trim()
-                                : "");
-                            return (
-                              <span className="inline-flex items-center rounded border border-indigo-500/40 bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-bold text-indigo-300">
-                                {fromTeam
-                                  ? `Traded from '${fromTeam}'`
-                                  : "Traded"}
-                              </span>
-                            );
-                          })()}
-                          {player.acquiredType === "REPLACEMENT" && (
-                            <span className="inline-flex items-center rounded border border-cyan-500/40 bg-cyan-500/15 px-1.5 py-0.5 text-[10px] font-bold text-cyan-200">
-                              Replaced
-                              {player.replacedPlayerName
-                                ? ` • In for ${player.replacedPlayerName}`
-                                : ""}
+                          {tradeInfo.isTraded && (
+                            <span className="inline-flex items-center rounded border border-indigo-500/40 bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-bold text-indigo-300">
+                              {tradeInfo.label}
                             </span>
                           )}
-                          {player.acquiredType === "AUCTION" &&
-                            player.priceLakh > 0 && (
-                              <span className="inline-flex items-center rounded border border-emerald-500/35 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">
-                                Bought this season for{" "}
-                                {formatRupeesFromLakh(player.priceLakh)}
+                          {!tradeInfo.isTraded &&
+                            player.acquiredType === "REPLACEMENT" && (
+                              <span className="inline-flex items-center rounded border border-cyan-500/40 bg-cyan-500/15 px-1.5 py-0.5 text-[10px] font-bold text-cyan-200">
+                                Replaced
+                                {player.replacedPlayerName
+                                  ? ` • In for ${player.replacedPlayerName}`
+                                  : ""}
                               </span>
                             )}
-                          {player.acquiredType === "RETAINED" &&
+                          {!tradeInfo.isTraded &&
+                            player.acquiredType === "AUCTION" &&
+                            resolvedPriceLakh > 0 && (
+                              <span className="inline-flex items-center rounded border border-emerald-500/35 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">
+                                Bought this season for{" "}
+                                {formatRupeesFromLakh(resolvedPriceLakh)}
+                              </span>
+                            )}
+                          {!tradeInfo.isTraded &&
+                            (player.acquiredType === "RETAINED" ||
+                              player.isRetained) &&
                             player.status === "ACTIVE" && (
                               <span className="inline-flex items-center rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[10px] font-semibold text-slate-300">
                                 Retained
@@ -531,7 +530,7 @@ export function TeamSquadCard({
                         {(player.availabilityNote ||
                           (player.replacementNote &&
                             player.acquiredType !== "REPLACEMENT" &&
-                            player.acquiredType !== "TRADED")) && (
+                            !tradeInfo.isTraded)) && (
                           <p className="mt-1 text-[11px] text-amber-300/90">
                             {player.availabilityNote || player.replacementNote}
                           </p>
@@ -540,14 +539,18 @@ export function TeamSquadCard({
                     </div>
 
                     <div className="shrink-0 text-right">
-                      {player.acquiredType === "RETAINED" &&
-                      player.priceLakh <= 0 ? (
+                      {resolvedPriceLakh > 0 ? (
+                        <div className="text-xs font-bold tabular-nums text-emerald-400">
+                          {formatRupeesFromLakh(resolvedPriceLakh)}
+                        </div>
+                      ) : player.acquiredType === "RETAINED" ||
+                        player.isRetained ? (
                         <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
                           Retained
                         </div>
                       ) : (
-                        <div className="text-xs font-bold tabular-nums text-emerald-400">
-                          {formatRupeesFromLakh(player.priceLakh)}
+                        <div className="text-[11px] font-semibold text-slate-500">
+                          —
                         </div>
                       )}
                     </div>

@@ -31,7 +31,13 @@ export interface SquadPlayer {
   country: string;
   overseas: boolean;
   priceLakh: number;
+  retainedPriceLakh?: number;
+  amountLakh?: number;
+  bidLakh?: number;
   acquiredType: AcquiredType;
+  isRetained?: boolean;
+  isTraded?: boolean;
+  acquiredVia?: string;
   imageUrl: string;
   status: "ACTIVE" | "INJURED" | "TRADED_OUT";
   availabilityTag?: AvailabilityTag;

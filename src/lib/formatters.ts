@@ -1,3 +1,5 @@
+import { SquadPlayer } from "@/types/ipl";
+
 /**
  * Currency and display formatting helpers.
  * All monetary amounts are stored as integer Lakhs (100 Lakhs = 1 Crore).
@@ -97,4 +99,60 @@ function inferSetTitle(setCode: string): string {
 export function getSetDisplayLabel(setNo: number, setCode: string): string {
   const cleanCode = setCode.trim() || `SET-${setNo}`;
   return `Set ${setNo} • ${cleanCode} — ${inferSetTitle(cleanCode)}`;
+}
+
+/**
+ * Resolves a squad player's monetary price (in Lakhs) across `priceLakh`,
+ * `retainedPriceLakh`, `amountLakh`, and `bidLakh`.
+ */
+export function resolveSquadPlayerPriceLakh(
+  player: Partial<SquadPlayer> | null | undefined
+): number {
+  if (!player) return 0;
+  const candidates = [
+    player.priceLakh,
+    player.retainedPriceLakh,
+    player.amountLakh,
+    player.bidLakh,
+  ];
+  for (const val of candidates) {
+    if (typeof val === "number" && Number.isFinite(val) && val > 0) {
+      return Math.round(val);
+    }
+  }
+  return 0;
+}
+
+/**
+ * Resolves whether a squad player was acquired via trade and extracts
+ * their source franchise label without mislabeling retained/auction players.
+ */
+export function getSquadPlayerTradeInfo(
+  player: Partial<SquadPlayer> | null | undefined
+): { isTraded: boolean; fromTeam: string; label: string } {
+  if (!player) {
+    return { isTraded: false, fromTeam: "", label: "" };
+  }
+
+  const explicitlyTraded =
+    player.acquiredType === "TRADED" ||
+    player.isTraded === true ||
+    player.acquiredVia === "TRADE" ||
+    player.acquiredVia === "TRADED" ||
+    Boolean(player.tradedFromTeam?.trim());
+
+  if (!explicitlyTraded) {
+    return { isTraded: false, fromTeam: "", label: "" };
+  }
+
+  const rawNote = player.replacementNote?.trim() ?? "";
+  const noteMatch = rawNote.match(/^Traded from\s+['"]?(.+?)['"]?$/i);
+  const fromTeam =
+    player.tradedFromTeam?.trim() || (noteMatch ? noteMatch[1].trim() : "");
+
+  return {
+    isTraded: true,
+    fromTeam,
+    label: fromTeam ? `Traded from '${fromTeam}'` : "Traded",
+  };
 }
