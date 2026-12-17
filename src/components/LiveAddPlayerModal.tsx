@@ -178,8 +178,7 @@ function LiveAddPlayerDialog({
                 Live Add Player (On-the-Fly)
               </h2>
               <p className="text-[11px] text-slate-400">
-                Add a surprise player appearing on broadcast directly to the
-                pool
+                Add a late-entry or custom player to the auction pool
               </p>
             </div>
           </div>
@@ -348,7 +347,7 @@ function LiveAddPlayerDialog({
                 type="text"
                 value={availabilityNote}
                 onChange={(e) => setAvailabilityNote(e.target.value)}
-                placeholder="e.g. Surprise late addition to accelerated list"
+                placeholder="e.g. Late addition to accelerated set"
                 className="mt-1 w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white focus:border-emerald-500/60 focus:outline-none"
               />
             </div>

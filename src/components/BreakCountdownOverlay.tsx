@@ -98,14 +98,14 @@ export function BreakCountdownOverlay({
           <div>
             <div className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/40 bg-amber-500/15 px-3 py-0.5 text-[10px] font-extrabold uppercase tracking-[0.14em] text-amber-300">
               <Play className="h-2.5 w-2.5 animate-pulse" />
-              BREAK CONTINUING — AUCTION RESUMES SHORTLY
+              AUCTION ON BREAK
             </div>
             <h2 className="mt-2 text-2xl font-black uppercase tracking-wide text-white sm:text-3xl">
               {breakInfo.label || "AUCTION BREAK"}
             </h2>
             <p className="mt-0.5 text-xs text-slate-400">
-              Scheduled {breakInfo.durationMinutes}-minute interval • Broadcast
-              returns automatically when timer ends
+              {breakInfo.durationMinutes}-minute interval • Resumes when the
+              timer hits 00:00
             </p>
           </div>
         </div>

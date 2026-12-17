@@ -307,16 +307,15 @@ export function LiveAuctionStage({
             <div className="relative mt-5 flex flex-col items-start justify-between gap-4 rounded-xl border border-dashed border-slate-800 bg-slate-950/55 p-5 sm:flex-row sm:items-center">
               <div>
                 <h2 className="text-lg font-black text-white sm:text-xl">
-                  IPL 2027 Auction Stage Ready
+                  Waiting for Next Lot
                 </h2>
                 <p className="mt-1 max-w-xl text-xs leading-relaxed text-slate-400">
-                  Waiting for the auctioneer to bring the next player under the
-                  hammer. Bids, franchise purses, and squad updates appear here
-                  automatically in real time.
+                  Waiting for the auctioneer to call the next player. Bids,
+                  purses, and squad slots update live.
                 </p>
               </div>
               <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs font-bold text-amber-300">
-                Standing By
+                Waiting
               </div>
             </div>
           )}

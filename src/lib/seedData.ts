@@ -819,6 +819,10 @@ export async function seedInitialTeamsAndState(
   const existingImageById = new Map<string, string>();
   const existingImageByName = new Map<string, string>();
   const existingLogoByCode = new Map<string, string>();
+  const existingLeadershipByCode = new Map<
+    string,
+    { captainId: string | null; viceCaptainId: string | null }
+  >();
 
   const [teamsSnap, playersSnap] = await Promise.all([
     getDocs(collection(db, "teams")),
@@ -830,6 +834,10 @@ export async function seedInitialTeamsAndState(
     if (typeof tData.logoUrl === "string" && tData.logoUrl.trim()) {
       existingLogoByCode.set(tDoc.id, tData.logoUrl.trim());
     }
+    existingLeadershipByCode.set(tDoc.id, {
+      captainId: tData.captainId ?? null,
+      viceCaptainId: tData.viceCaptainId ?? null,
+    });
     if (Array.isArray(tData.squad)) {
       for (const sp of tData.squad) {
         const url = sp.imageUrl?.trim();
@@ -863,9 +871,25 @@ export async function seedInitialTeamsAndState(
       return preservedUrl ? { ...sp, imageUrl: preservedUrl } : { ...sp };
     });
     const preservedLogo = existingLogoByCode.get(team.code) ?? team.logoUrl ?? null;
+    const prevLead = existingLeadershipByCode.get(team.code);
+    const activeById = new Map(
+      preservedSquad.filter((p) => p.status === "ACTIVE").map((p) => [p.id, p])
+    );
+    const captainPlayer = prevLead?.captainId
+      ? activeById.get(prevLead.captainId) ?? null
+      : null;
+    const viceCaptainPlayer =
+      prevLead?.viceCaptainId && prevLead.viceCaptainId !== captainPlayer?.id
+        ? activeById.get(prevLead.viceCaptainId) ?? null
+        : null;
+
     batch.set(teamRef, {
       ...team,
       logoUrl: preservedLogo,
+      captainId: captainPlayer ? captainPlayer.id : null,
+      captainName: captainPlayer ? captainPlayer.name : null,
+      viceCaptainId: viceCaptainPlayer ? viceCaptainPlayer.id : null,
+      viceCaptainName: viceCaptainPlayer ? viceCaptainPlayer.name : null,
       squad: preservedSquad,
     });
   }
@@ -989,11 +1013,33 @@ export async function syncCskLivingstoneRetirement(
         ? csk.overseasSlotsRemaining + 1
         : csk.overseasSlotsRemaining;
 
+  const activeIds = new Set(
+    nextSquad.filter((sp) => sp.status === "ACTIVE").map((sp) => sp.id)
+  );
+  const nextCaptainId =
+    csk.captainId && activeIds.has(csk.captainId) ? csk.captainId : null;
+  const nextCaptainName = nextCaptainId
+    ? nextSquad.find((sp) => sp.id === nextCaptainId)?.name ?? null
+    : null;
+  const nextVcId =
+    csk.viceCaptainId &&
+    activeIds.has(csk.viceCaptainId) &&
+    csk.viceCaptainId !== nextCaptainId
+      ? csk.viceCaptainId
+      : null;
+  const nextVcName = nextVcId
+    ? nextSquad.find((sp) => sp.id === nextVcId)?.name ?? null
+    : null;
+
   await updateDoc(cskRef, {
     squad: nextSquad,
     purseRemainingLakh: nextPurse,
     slotsRemaining: nextSlots,
     overseasSlotsRemaining: nextOsSlots,
+    captainId: nextCaptainId,
+    captainName: nextCaptainName,
+    viceCaptainId: nextVcId,
+    viceCaptainName: nextVcName,
   });
 
   return { updated: true };

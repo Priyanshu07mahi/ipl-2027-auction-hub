@@ -15,6 +15,7 @@ import {
   TradedPlayerSnapshot,
 } from "@/types/ipl";
 import { formatRupeesFromLakh } from "@/lib/formatters";
+import { sanitizeTeamLeadership } from "@/lib/auctionEngine";
 
 const MAX_ACTIVE_SQUAD = 25;
 const MAX_ACTIVE_OVERSEAS = 8;
@@ -337,11 +338,26 @@ export async function validateAndExecuteTrade(
       ...movedToB,
     ];
 
+    const leadA = sanitizeTeamLeadership(
+      nextSquadA,
+      teamA.captainId,
+      teamA.viceCaptainId
+    );
+    const leadB = sanitizeTeamLeadership(
+      nextSquadB,
+      teamB.captainId,
+      teamB.viceCaptainId
+    );
+
     tx.update(teamARef, {
       squad: nextSquadA,
       purseRemainingLakh: preview.teamA.newPurseLakh,
       slotsRemaining: preview.teamA.newSlotsRemaining,
       overseasSlotsRemaining: preview.teamA.newOverseasSlotsRemaining,
+      captainId: leadA.captainId,
+      captainName: leadA.captainName,
+      viceCaptainId: leadA.viceCaptainId,
+      viceCaptainName: leadA.viceCaptainName,
     });
 
     tx.update(teamBRef, {
@@ -349,6 +365,10 @@ export async function validateAndExecuteTrade(
       purseRemainingLakh: preview.teamB.newPurseLakh,
       slotsRemaining: preview.teamB.newSlotsRemaining,
       overseasSlotsRemaining: preview.teamB.newOverseasSlotsRemaining,
+      captainId: leadB.captainId,
+      captainName: leadB.captainName,
+      viceCaptainId: leadB.viceCaptainId,
+      viceCaptainName: leadB.viceCaptainName,
     });
 
     const aDescriptions = movedToB.map(
@@ -620,18 +640,37 @@ export async function undoTradeTransaction(
       );
     }
 
+    const leadUndoA = sanitizeTeamLeadership(
+      nextSquadA,
+      teamA.captainId,
+      teamA.viceCaptainId
+    );
+    const leadUndoB = sanitizeTeamLeadership(
+      nextSquadB,
+      teamB.captainId,
+      teamB.viceCaptainId
+    );
+
     const revokedAt = Date.now();
     tx.update(teamARef, {
       squad: nextSquadA,
       purseRemainingLakh: revertedPurseA,
       slotsRemaining: revertedSlotsA,
       overseasSlotsRemaining: revertedOSSlotsA,
+      captainId: leadUndoA.captainId,
+      captainName: leadUndoA.captainName,
+      viceCaptainId: leadUndoA.viceCaptainId,
+      viceCaptainName: leadUndoA.viceCaptainName,
     });
     tx.update(teamBRef, {
       squad: nextSquadB,
       purseRemainingLakh: revertedPurseB,
       slotsRemaining: revertedSlotsB,
       overseasSlotsRemaining: revertedOSSlotsB,
+      captainId: leadUndoB.captainId,
+      captainName: leadUndoB.captainName,
+      viceCaptainId: leadUndoB.viceCaptainId,
+      viceCaptainName: leadUndoB.viceCaptainName,
     });
     tx.update(txRef, {
       revoked: true,
@@ -852,10 +891,20 @@ export async function validateAndExecuteInjuryReplacement(
 
     updatedSquad.push(replacementEntry);
 
+    const leadAfterInjury = sanitizeTeamLeadership(
+      updatedSquad,
+      team.captainId,
+      team.viceCaptainId
+    );
+
     tx.update(teamRef, {
       squad: updatedSquad,
       purseRemainingLakh: preview.newPurseLakh,
       overseasSlotsRemaining: preview.newOverseasSlotsRemaining,
+      captainId: leadAfterInjury.captainId,
+      captainName: leadAfterInjury.captainName,
+      viceCaptainId: leadAfterInjury.viceCaptainId,
+      viceCaptainName: leadAfterInjury.viceCaptainName,
     });
 
     if (params.replacementSource === "UNSOLD_POOL" && poolRef) {

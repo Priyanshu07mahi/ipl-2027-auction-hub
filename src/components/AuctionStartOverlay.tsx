@@ -94,9 +94,7 @@ export function AuctionStartOverlay({
           {/* Powered-by Sub-caption */}
           <p className="mt-3 inline-flex items-center justify-center gap-1.5 text-xs font-bold text-sky-300 sm:text-sm">
             <Sparkles className="h-4 w-4 text-amber-400" />
-            <span>
-              Powered by Priyanshu Aryan Panda • Synced with the Live IPL Auction
-            </span>
+            <span>Powered by Priyanshu Aryan Panda • IPL 2027</span>
           </p>
 
           <p className="mt-4 text-[11px] text-slate-400">
@@ -104,7 +102,7 @@ export function AuctionStartOverlay({
             <kbd className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-300">
               Esc
             </kbd>{" "}
-            to enter the live broadcast
+            to close
           </p>
 
           {/* 5s Auto-Dismiss Progress Bar */}

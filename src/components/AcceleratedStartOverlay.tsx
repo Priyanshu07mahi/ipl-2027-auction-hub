@@ -89,9 +89,7 @@ export function AcceleratedStartOverlay({
 
           <p className="mt-3 inline-flex flex-wrap items-center justify-center gap-1.5 text-xs font-bold text-cyan-200 sm:text-sm">
             <Zap className="h-4 w-4 text-orange-400" />
-            <span>
-              Rapid-Fire Recall • Unsold Players &amp; Surprise Late Additions
-            </span>
+            <span>Unsold Players &amp; Late Additions</span>
             <Sparkles className="h-4 w-4 text-amber-400" />
           </p>
 
@@ -100,7 +98,7 @@ export function AcceleratedStartOverlay({
             <kbd className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-300">
               Esc
             </kbd>{" "}
-            to continue watching
+            to close
           </p>
 
           <div className="mt-4 h-1.5 w-full overflow-hidden rounded-full bg-slate-800/90">

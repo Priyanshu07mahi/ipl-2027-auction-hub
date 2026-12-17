@@ -44,6 +44,7 @@ import {
   MATCH_STAGE_LABEL,
 } from "@/lib/seasonEngine";
 import { playIplTrumpetCue } from "@/lib/soundEffects";
+import { sanitizeTeamLeadership } from "@/lib/auctionEngine";
 import {
   ActivityItem,
   AuctionPlayer,
@@ -793,12 +794,11 @@ export default function HomePage() {
               AUCTION ENDED
             </div>
             <h1 className="mt-1.5 text-base font-black text-white sm:text-lg">
-              IPL 2027 Auction Concluded — Season &amp; Squad Results Live
+              IPL 2027 Auction Closed — Final Squads &amp; Results
             </h1>
             <p className="mt-0.5 text-xs text-slate-300">
-              Live bidding is closed. Browse Top Auction Buys, Present Squads,
-              Latest Activity, News, Points Table, and Upcoming Match Schedule
-              below.
+              Bidding has ended. Browse Top Auction Buys, Squads, Activity Feed,
+              News, Points Table, and Match Schedule below.
             </p>
           </div>
           <div className="flex shrink-0 flex-wrap gap-2">
@@ -899,8 +899,8 @@ export default function HomePage() {
 
         {topAuctionBuys.length === 0 ? (
           <p className="mt-3 rounded-xl border border-dashed border-slate-800 bg-slate-950/55 px-4 py-5 text-center text-xs text-slate-400">
-            No auction buys recorded yet — top hammer deals will rank here live
-            as soon as the gavel falls.
+            No players sold yet. Top auction buys will rank here once the first
+            lot closes.
           </p>
         ) : (
           <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
@@ -1211,40 +1211,70 @@ export default function HomePage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800/70">
-                    {teams.map((team) => (
-                      <tr
-                        key={team.code}
-                        className="transition hover:bg-slate-800/40"
-                      >
-                        <td className="py-2.5">
-                          <div className="flex items-center gap-2.5">
-                            <TeamLogoBadge
-                              code={team.shortName}
-                              name={team.name}
-                              logoUrl={team.logoUrl}
-                              primaryColor={team.primaryColor}
-                              secondaryColor={team.secondaryColor}
-                              size="sm"
-                            />
-                            <span className="font-semibold text-slate-100">
-                              {team.name}
-                            </span>
-                          </div>
-                        </td>
-                        <td className="py-2.5 text-right font-bold tabular-nums text-emerald-400">
-                          {formatRupeesFromLakh(team.purseRemainingLakh)}
-                        </td>
-                        <td className="py-2.5 text-right font-semibold tabular-nums text-slate-200">
-                          {team.slotsRemaining}
-                        </td>
-                        <td className="py-2.5 text-right font-semibold tabular-nums text-sky-300">
-                          {team.overseasSlotsRemaining}
-                        </td>
-                        <td className="py-2.5 text-right tabular-nums text-slate-400">
-                          {team.squad.length}
-                        </td>
-                      </tr>
-                    ))}
+                    {teams.map((team) => {
+                      const leadership = sanitizeTeamLeadership(
+                        team.squad,
+                        team.captainId,
+                        team.viceCaptainId
+                      );
+                      return (
+                        <tr
+                          key={team.code}
+                          className="transition hover:bg-slate-800/40"
+                        >
+                          <td className="py-2.5">
+                            <div className="flex items-center gap-2.5">
+                              <TeamLogoBadge
+                                code={team.shortName}
+                                name={team.name}
+                                logoUrl={team.logoUrl}
+                                primaryColor={team.primaryColor}
+                                secondaryColor={team.secondaryColor}
+                                size="sm"
+                              />
+                              <div>
+                                <div className="font-semibold text-slate-100">
+                                  {team.name}
+                                </div>
+                                {(leadership.captainPlayer ||
+                                  leadership.viceCaptainPlayer) && (
+                                  <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[10px] text-slate-400">
+                                    {leadership.captainPlayer && (
+                                      <span>
+                                        <span className="font-black text-amber-300">
+                                          C:
+                                        </span>{" "}
+                                        {leadership.captainPlayer.name}
+                                      </span>
+                                    )}
+                                    {leadership.viceCaptainPlayer && (
+                                      <span>
+                                        <span className="font-black text-sky-300">
+                                          VC:
+                                        </span>{" "}
+                                        {leadership.viceCaptainPlayer.name}
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          </td>
+                          <td className="py-2.5 text-right font-bold tabular-nums text-emerald-400">
+                            {formatRupeesFromLakh(team.purseRemainingLakh)}
+                          </td>
+                          <td className="py-2.5 text-right font-semibold tabular-nums text-slate-200">
+                            {team.slotsRemaining}
+                          </td>
+                          <td className="py-2.5 text-right font-semibold tabular-nums text-sky-300">
+                            {team.overseasSlotsRemaining}
+                          </td>
+                          <td className="py-2.5 text-right tabular-nums text-slate-400">
+                            {team.squad.length}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -2123,18 +2153,13 @@ export default function HomePage() {
                 <Calendar className="h-6 w-6" />
               </div>
               <h2 className="mt-4 text-lg font-black text-white sm:text-2xl">
-                Official IPL 2027 Schedule Not Announced Yet
+                Official IPL 2027 Schedule Coming Soon
               </h2>
               <p className="mx-auto mt-2 max-w-2xl text-xs leading-relaxed text-slate-300 sm:text-sm">
-                The official IPL 2027 fixture list has not been released yet.
-                Complete match timings, venues, and live scores will be shown
-                here as soon as the schedule is out.
+                The official IPL 2027 fixture list has not been announced yet.
+                Match timings, venues, and live scores will be updated here once
+                released.
               </p>
-              <div className="mt-4 inline-block rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-2 text-[11px] font-semibold text-amber-200">
-                Official IPL 2027 Schedule Coming Soon — The official schedule
-                has not been announced yet. Fixtures and live scores will be
-                updated here as soon as the schedule is out.
-              </div>
             </div>
           ) : (
             <section className="rounded-2xl border border-slate-800/80 bg-slate-900/65 p-4 shadow-[0_8px_32px_rgba(0,0,0,0.4)] backdrop-blur-md sm:p-6">

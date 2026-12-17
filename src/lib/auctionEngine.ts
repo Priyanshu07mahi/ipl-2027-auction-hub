@@ -725,7 +725,7 @@ export async function startOfficialLiveAuction(
     id: welcomeRef1.id,
     type: "WELCOME",
     title: "Welcome to the live auction, powered by Priyanshu Aryan Panda.",
-    description: "IPL 2027 Official Live Broadcast Session",
+    description: "IPL 2027 Auction",
     createdAt: now + 1,
   };
 
@@ -735,7 +735,7 @@ export async function startOfficialLiveAuction(
     type: "WELCOME",
     title:
       "It's a live auction, which is in live with the live IPL auction going on. Do enjoy it.",
-    description: "Synced real-time with live IPL 2027 gavel action",
+    description: "Live auction feed",
     createdAt: now,
   };
 
@@ -992,5 +992,128 @@ export async function restartAuctionForNextYear(db: Firestore): Promise<void> {
     };
 
     tx.set(liveRef, nextState);
+  });
+}
+
+export interface ResolvedTeamLeadership {
+  captainId: string | null;
+  captainName: string | null;
+  viceCaptainId: string | null;
+  viceCaptainName: string | null;
+  captainPlayer: SquadPlayer | null;
+  viceCaptainPlayer: SquadPlayer | null;
+}
+
+/**
+ * Resolves valid ACTIVE Captain & Vice-Captain from a team's squad and
+ * strips any stale, inactive, or duplicate leadership IDs.
+ */
+export function sanitizeTeamLeadership(
+  squad: SquadPlayer[],
+  rawCaptainId?: string | null,
+  rawViceCaptainId?: string | null
+): ResolvedTeamLeadership {
+  const activeById = new Map(
+    squad.filter((p) => p.status === "ACTIVE").map((p) => [p.id, p])
+  );
+
+  const cId = rawCaptainId?.trim() || null;
+  const captainPlayer = cId ? activeById.get(cId) ?? null : null;
+
+  const vcId = rawViceCaptainId?.trim() || null;
+  const viceCaptainPlayer =
+    vcId && vcId !== captainPlayer?.id ? activeById.get(vcId) ?? null : null;
+
+  return {
+    captainId: captainPlayer ? captainPlayer.id : null,
+    captainName: captainPlayer ? captainPlayer.name : null,
+    viceCaptainId: viceCaptainPlayer ? viceCaptainPlayer.id : null,
+    viceCaptainName: viceCaptainPlayer ? viceCaptainPlayer.name : null,
+    captainPlayer,
+    viceCaptainPlayer,
+  };
+}
+
+/**
+ * Updates Captain and/or Vice-Captain on a franchise document in Firestore.
+ * Supports setting, editing, or clearing either role independently while
+ * preventing the same player from holding both roles simultaneously.
+ */
+export async function updateTeamLeadership(
+  db: Firestore,
+  params: {
+    teamCode: string;
+    captainId?: string | null;
+    viceCaptainId?: string | null;
+  }
+): Promise<ResolvedTeamLeadership> {
+  return runTransaction(db, async (tx) => {
+    const teamRef = doc(db, "teams", params.teamCode);
+    const teamSnap = await tx.get(teamRef);
+    if (!teamSnap.exists()) {
+      throw new Error(`Franchise ${params.teamCode} not found.`);
+    }
+
+    const team = teamSnap.data() as TeamDoc;
+    const activeById = new Map(
+      team.squad.filter((p) => p.status === "ACTIVE").map((p) => [p.id, p])
+    );
+
+    const captainExplicit = params.captainId !== undefined;
+    const vcExplicit = params.viceCaptainId !== undefined;
+
+    let nextCaptainId = captainExplicit
+      ? params.captainId?.trim() || null
+      : team.captainId?.trim() || null;
+    let nextVcId = vcExplicit
+      ? params.viceCaptainId?.trim() || null
+      : team.viceCaptainId?.trim() || null;
+
+    if (nextCaptainId && nextVcId && nextCaptainId === nextVcId) {
+      if (captainExplicit && vcExplicit) {
+        throw new Error(
+          "The same player cannot be assigned as both Captain and Vice-Captain."
+        );
+      }
+      if (captainExplicit) {
+        nextVcId = null;
+      } else if (vcExplicit) {
+        nextCaptainId = null;
+      }
+    }
+
+    const captainPlayer = nextCaptainId
+      ? activeById.get(nextCaptainId) ?? null
+      : null;
+    if (nextCaptainId && !captainPlayer) {
+      throw new Error(
+        `Selected Captain is not an active player in ${team.shortName}.`
+      );
+    }
+
+    const viceCaptainPlayer = nextVcId ? activeById.get(nextVcId) ?? null : null;
+    if (nextVcId && !viceCaptainPlayer) {
+      throw new Error(
+        `Selected Vice-Captain is not an active player in ${team.shortName}.`
+      );
+    }
+
+    const resolved: ResolvedTeamLeadership = {
+      captainId: captainPlayer ? captainPlayer.id : null,
+      captainName: captainPlayer ? captainPlayer.name : null,
+      viceCaptainId: viceCaptainPlayer ? viceCaptainPlayer.id : null,
+      viceCaptainName: viceCaptainPlayer ? viceCaptainPlayer.name : null,
+      captainPlayer,
+      viceCaptainPlayer,
+    };
+
+    tx.update(teamRef, {
+      captainId: resolved.captainId,
+      captainName: resolved.captainName,
+      viceCaptainId: resolved.viceCaptainId,
+      viceCaptainName: resolved.viceCaptainName,
+    });
+
+    return resolved;
   });
 }

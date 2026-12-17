@@ -99,6 +99,10 @@ export interface TeamDoc {
   purseRemainingLakh: number;
   slotsRemaining: number;
   overseasSlotsRemaining: number;
+  captainId?: string | null;
+  captainName?: string | null;
+  viceCaptainId?: string | null;
+  viceCaptainName?: string | null;
   squad: SquadPlayer[];
 }
 

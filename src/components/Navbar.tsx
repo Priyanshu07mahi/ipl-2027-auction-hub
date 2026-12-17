@@ -37,7 +37,7 @@ export function Navbar({ isConnected }: NavbarProps) {
               </span>
             </div>
             <p className="hidden text-[11px] text-slate-400 sm:block">
-              Real-time Franchise Purses &amp; Player Pool
+              Franchise Purses, Squads &amp; Schedule
             </p>
           </div>
         </Link>

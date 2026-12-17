@@ -12,6 +12,7 @@ import {
   Wallet,
 } from "lucide-react";
 import { formatRupeesFromLakh } from "@/lib/formatters";
+import { sanitizeTeamLeadership } from "@/lib/auctionEngine";
 import { exportSingleTeamSquadPdf } from "@/lib/squadPdfExport";
 import {
   AvailabilityTag,
@@ -63,6 +64,8 @@ export function TeamSquadCard({
   const displaySquad = filteredSquad ?? team.squad;
 
   const activePlayers = team.squad.filter((p) => p.status === "ACTIVE");
+  const { captainId, viceCaptainId, captainPlayer, viceCaptainPlayer } =
+    sanitizeTeamLeadership(team.squad, team.captainId, team.viceCaptainId);
   const batCount = activePlayers.filter((p) => p.role === "Batter").length;
   const bowlCount = activePlayers.filter(
     (p) => p.role === "Fast Bowler" || p.role === "Spinner"
@@ -127,6 +130,101 @@ export function TeamSquadCard({
             <div className="text-lg font-extrabold tabular-nums text-emerald-400">
               {formatRupeesFromLakh(team.purseRemainingLakh)}
             </div>
+          </div>
+        </div>
+
+        {/* Captain & Vice-Captain Spotlight at Top of Team Card */}
+        <div className="mt-3.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
+          {/* Captain Card */}
+          <div
+            className={`flex items-center gap-2.5 rounded-xl border p-2.5 ${
+              captainPlayer
+                ? "border-amber-500/40 bg-gradient-to-br from-amber-500/15 via-slate-950/85 to-slate-950/90"
+                : "border-dashed border-slate-800 bg-slate-950/45"
+            }`}
+          >
+            {captainPlayer ? (
+              <>
+                <PlayerAvatar
+                  name={captainPlayer.name}
+                  imageUrl={captainPlayer.imageUrl}
+                  role={captainPlayer.role}
+                  overseas={captainPlayer.overseas}
+                  size="sm"
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <span className="rounded border border-amber-400/60 bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-amber-300">
+                      C
+                    </span>
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-amber-200/80">
+                      Captain
+                    </span>
+                  </div>
+                  <div className="mt-0.5 truncate text-xs font-extrabold text-white">
+                    {captainPlayer.name}
+                  </div>
+                  <div className="truncate text-[10px] text-slate-400">
+                    {captainPlayer.role}
+                  </div>
+                </div>
+              </>
+            ) : (
+              <div className="flex w-full items-center justify-between px-1 py-1 text-[11px]">
+                <span className="rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[9px] font-black uppercase text-amber-300/80">
+                  C
+                </span>
+                <span className="font-medium text-slate-500">
+                  Captain Unassigned
+                </span>
+              </div>
+            )}
+          </div>
+
+          {/* Vice-Captain Card */}
+          <div
+            className={`flex items-center gap-2.5 rounded-xl border p-2.5 ${
+              viceCaptainPlayer
+                ? "border-sky-500/40 bg-gradient-to-br from-sky-500/15 via-slate-950/85 to-slate-950/90"
+                : "border-dashed border-slate-800 bg-slate-950/45"
+            }`}
+          >
+            {viceCaptainPlayer ? (
+              <>
+                <PlayerAvatar
+                  name={viceCaptainPlayer.name}
+                  imageUrl={viceCaptainPlayer.imageUrl}
+                  role={viceCaptainPlayer.role}
+                  overseas={viceCaptainPlayer.overseas}
+                  size="sm"
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <span className="rounded border border-sky-400/60 bg-sky-500/20 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-sky-300">
+                      VC
+                    </span>
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-sky-200/80">
+                      Vice-Captain
+                    </span>
+                  </div>
+                  <div className="mt-0.5 truncate text-xs font-extrabold text-white">
+                    {viceCaptainPlayer.name}
+                  </div>
+                  <div className="truncate text-[10px] text-slate-400">
+                    {viceCaptainPlayer.role}
+                  </div>
+                </div>
+              </>
+            ) : (
+              <div className="flex w-full items-center justify-between px-1 py-1 text-[11px]">
+                <span className="rounded border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-[9px] font-black uppercase text-sky-300/80">
+                  VC
+                </span>
+                <span className="font-medium text-slate-500">
+                  VC Unassigned
+                </span>
+              </div>
+            )}
           </div>
         </div>
 
@@ -252,11 +350,21 @@ export function TeamSquadCard({
                 const availBadge = player.availabilityTag
                   ? AVAILABILITY_BADGE[player.availabilityTag]
                   : null;
+                const isCaptain =
+                  captainId === player.id && player.status === "ACTIVE";
+                const isViceCaptain =
+                  viceCaptainId === player.id && player.status === "ACTIVE";
 
                 return (
                   <div
                     key={player.id}
-                    className="flex items-center justify-between gap-3 rounded-xl border border-slate-800/80 bg-slate-950/70 px-3 py-2.5"
+                    className={`flex items-center justify-between gap-3 rounded-xl border px-3 py-2.5 ${
+                      isCaptain
+                        ? "border-amber-500/45 bg-amber-500/10"
+                        : isViceCaptain
+                          ? "border-sky-500/40 bg-sky-500/10"
+                          : "border-slate-800/80 bg-slate-950/70"
+                    }`}
                   >
                     <div className="flex min-w-0 items-center gap-3">
                       <PlayerAvatar
@@ -271,6 +379,22 @@ export function TeamSquadCard({
                           <span className="truncate text-sm font-semibold text-white">
                             {player.name}
                           </span>
+                          {isCaptain && (
+                            <span
+                              title="Captain"
+                              className="rounded border border-amber-400/60 bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-black uppercase text-amber-300"
+                            >
+                              C
+                            </span>
+                          )}
+                          {isViceCaptain && (
+                            <span
+                              title="Vice-Captain"
+                              className="rounded border border-sky-400/60 bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-black uppercase text-sky-300"
+                            >
+                              VC
+                            </span>
+                          )}
                           {availBadge && (
                             <span
                               className={`rounded border px-1.5 py-0.5 text-[10px] font-bold uppercase ${availBadge.className}`}

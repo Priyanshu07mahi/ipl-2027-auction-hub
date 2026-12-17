@@ -44,6 +44,7 @@ import {
 } from "firebase/firestore";
 import { auth, db, isFirebaseConfigured } from "@/lib/firebase";
 import { formatRupeesFromLakh } from "@/lib/formatters";
+import { sanitizeTeamLeadership } from "@/lib/auctionEngine";
 import { playIplTrumpetCue } from "@/lib/soundEffects";
 import {
   importPlayersFromJson,
@@ -769,8 +770,18 @@ export default function AdminPage() {
           )
         : [...selectedTeam.squad, nextEntry];
 
+      const lead = sanitizeTeamLeadership(
+        nextSquad,
+        selectedTeam.captainId,
+        selectedTeam.viceCaptainId
+      );
+
       await updateDoc(doc(db, "teams", selectedTeam.code), {
         squad: nextSquad,
+        captainId: lead.captainId,
+        captainName: lead.captainName,
+        viceCaptainId: lead.viceCaptainId,
+        viceCaptainName: lead.viceCaptainName,
       });
 
       await logAdminActivity(
@@ -826,8 +837,17 @@ export default function AdminPage() {
       const nextSquad = selectedTeam.squad.filter(
         (p) => p.id !== squadPlayer.id
       );
+      const lead = sanitizeTeamLeadership(
+        nextSquad,
+        selectedTeam.captainId,
+        selectedTeam.viceCaptainId
+      );
       await updateDoc(doc(db, "teams", selectedTeam.code), {
         squad: nextSquad,
+        captainId: lead.captainId,
+        captainName: lead.captainName,
+        viceCaptainId: lead.viceCaptainId,
+        viceCaptainName: lead.viceCaptainName,
       });
       setBanner({
         kind: "success",
@@ -944,7 +964,7 @@ export default function AdminPage() {
           </div>
           <div>
             <h1 className="text-lg font-black text-white">
-              IPL 2027 Admin Command Center
+              IPL 2027 Admin Desk
             </h1>
             <p className="text-xs text-slate-400">
               Signed in as <span className="text-slate-200">{user.email}</span>
@@ -2101,6 +2121,18 @@ export default function AdminPage() {
                                     <span className="truncate text-sm font-bold text-white">
                                       {sp.name}
                                     </span>
+                                    {selectedTeam.captainId === sp.id &&
+                                      sp.status === "ACTIVE" && (
+                                        <span className="rounded border border-amber-400/60 bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-black uppercase text-amber-300">
+                                          C
+                                        </span>
+                                      )}
+                                    {selectedTeam.viceCaptainId === sp.id &&
+                                      sp.status === "ACTIVE" && (
+                                        <span className="rounded border border-sky-400/60 bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-black uppercase text-sky-300">
+                                          VC
+                                        </span>
+                                      )}
                                     <span className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold text-slate-300">
                                       {sp.acquiredType}
                                     </span>

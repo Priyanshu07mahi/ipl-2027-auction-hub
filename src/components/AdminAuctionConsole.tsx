@@ -6,6 +6,7 @@ import {
   Ban,
   CheckCircle2,
   Coffee,
+  Crown,
   Flag,
   Flame,
   Gavel,
@@ -50,11 +51,13 @@ import {
   resolveHammerUnsold,
   restartAuctionForNextYear,
   resumeAuctionFromBreak,
+  sanitizeTeamLeadership,
   startAcceleratedAuction,
   startAuctionBreak,
   startOfficialLiveAuction,
   triggerIplTrumpet,
   undoLastBid,
+  updateTeamLeadership,
 } from "@/lib/auctionEngine";
 import { formatCountdownMmSs } from "@/components/BreakCountdownOverlay";
 import {
@@ -138,6 +141,7 @@ export function AdminAuctionConsole({
   const [breakDuration, setBreakDuration] = useState(15);
   const [nowMs, setNowMs] = useState<number | null>(null);
   const [allowTestReset, setAllowTestReset] = useState(false);
+  const [leadershipTeamCode, setLeadershipTeamCode] = useState<string>("CSK");
 
   // Add Accelerated / Custom Player Creator state
   const [showAccCreator, setShowAccCreator] = useState(false);
@@ -496,12 +500,12 @@ export function AdminAuctionConsole({
             </div>
             <div>
               <div className="text-xs font-black uppercase tracking-wider text-indigo-200">
-                AUCTION ENDED — RESULTS PRESERVED &amp; BIDDING LOCKED
+                AUCTION ENDED — RESULTS SAVED &amp; BIDDING CLOSED
               </div>
               <p className="mt-0.5 text-xs text-slate-300">
-                The live bidding window on <code>/</code> is closed while all
-                sold players, Top Buys, squads, News, Live Feed, and Match
-                Schedule remain active. Destructive test resets are disabled.
+                Live bidding on <code>/</code> is closed. Sold players, Top
+                Buys, squads, News, Feed, and Schedule remain intact, and test
+                resets are locked.
               </p>
             </div>
           </div>
@@ -1591,6 +1595,291 @@ export function AdminAuctionConsole({
         </div>
       </div>
 
+      {/* Captain & Vice-Captain Management Section */}
+      {teams.length > 0 && (() => {
+        const selectedLeadershipTeam =
+          teams.find((t) => t.code === leadershipTeamCode) ?? teams[0];
+        const activeSquadPlayers = selectedLeadershipTeam.squad
+          .filter((p) => p.status === "ACTIVE")
+          .slice()
+          .sort((a, b) => a.name.localeCompare(b.name));
+        const resolvedLeadership = sanitizeTeamLeadership(
+          selectedLeadershipTeam.squad,
+          selectedLeadershipTeam.captainId,
+          selectedLeadershipTeam.viceCaptainId
+        );
+
+        return (
+          <div className="rounded-2xl border border-amber-500/25 bg-slate-900/65 p-4 shadow-[0_8px_32px_rgba(0,0,0,0.4)] backdrop-blur-md sm:p-5">
+            <div className="flex flex-col gap-2 border-b border-slate-800 pb-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-center gap-2">
+                <Crown className="h-4 w-4 text-amber-400" />
+                <div>
+                  <h2 className="text-sm font-bold text-white">
+                    Captain &amp; Vice-Captain Management
+                  </h2>
+                  <p className="text-[11px] text-slate-400">
+                    Select a franchise to assign, edit, or clear Captain (C) and
+                    Vice-Captain (VC). Updates sync live to all squad views.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* Franchise Quick-Selector Strip */}
+            <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-5">
+              {teams.map((t) => {
+                const isSelected = t.code === selectedLeadershipTeam.code;
+                const lead = sanitizeTeamLeadership(
+                  t.squad,
+                  t.captainId,
+                  t.viceCaptainId
+                );
+                return (
+                  <button
+                    key={t.code}
+                    type="button"
+                    onClick={() => setLeadershipTeamCode(t.code)}
+                    className={`flex min-h-[44px] flex-col items-start justify-between rounded-xl border p-2.5 text-left transition ${
+                      isSelected
+                        ? "border-amber-400 bg-amber-500/15 shadow-[0_0_14px_rgba(245,158,11,0.18)]"
+                        : "border-slate-800 bg-slate-950/65 hover:border-slate-700"
+                    }`}
+                  >
+                    <div className="flex w-full items-center justify-between gap-1.5">
+                      <TeamLogoBadge
+                        code={t.shortName}
+                        name={t.name}
+                        logoUrl={t.logoUrl}
+                        primaryColor={t.primaryColor}
+                        secondaryColor={t.secondaryColor}
+                        size="xs"
+                      />
+                      <span className="text-[10px] font-semibold text-slate-400">
+                        {t.squad.filter((p) => p.status === "ACTIVE").length} active
+                      </span>
+                    </div>
+                    <div className="mt-1.5 w-full space-y-0.5 text-[10px]">
+                      <div className="truncate text-slate-300">
+                        <span className="font-black text-amber-300">C:</span>{" "}
+                        {lead.captainPlayer?.name ?? (
+                          <span className="text-slate-500">Unassigned</span>
+                        )}
+                      </div>
+                      <div className="truncate text-slate-300">
+                        <span className="font-black text-sky-300">VC:</span>{" "}
+                        {lead.viceCaptainPlayer?.name ?? (
+                          <span className="text-slate-500">Unassigned</span>
+                        )}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Selected Franchise Captain & Vice-Captain Editor */}
+            <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
+              {/* Captain Slot */}
+              <div className="rounded-xl border border-amber-500/30 bg-slate-950/75 p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 rounded border border-amber-400/50 bg-amber-500/15 px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-amber-300">
+                    C • Captain
+                  </span>
+                  {resolvedLeadership.captainPlayer && (
+                    <button
+                      type="button"
+                      disabled={Boolean(busyAction)}
+                      onClick={() =>
+                        db &&
+                        runEngineAction(
+                          `clear-captain-${selectedLeadershipTeam.code}`,
+                          async () => {
+                            await updateTeamLeadership(db!, {
+                              teamCode: selectedLeadershipTeam.code,
+                              captainId: null,
+                            });
+                          },
+                          `Cleared Captain for ${selectedLeadershipTeam.shortName}.`
+                        )
+                      }
+                      className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-slate-300 transition hover:border-rose-500/50 hover:text-rose-300 disabled:opacity-40"
+                    >
+                      <X className="h-3 w-3" />
+                      Clear
+                    </button>
+                  )}
+                </div>
+
+                {resolvedLeadership.captainPlayer ? (
+                  <div className="mt-3 flex items-center gap-3 rounded-xl border border-slate-800 bg-slate-900/80 p-3">
+                    <PlayerAvatar
+                      name={resolvedLeadership.captainPlayer.name}
+                      imageUrl={resolvedLeadership.captainPlayer.imageUrl}
+                      role={resolvedLeadership.captainPlayer.role}
+                      overseas={resolvedLeadership.captainPlayer.overseas}
+                      size="md"
+                    />
+                    <div className="min-w-0">
+                      <div className="truncate text-sm font-extrabold text-white">
+                        {resolvedLeadership.captainPlayer.name}
+                      </div>
+                      <div className="text-[11px] text-slate-400">
+                        {resolvedLeadership.captainPlayer.role} •{" "}
+                        {resolvedLeadership.captainPlayer.country}
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="mt-3 rounded-xl border border-dashed border-slate-800 bg-slate-900/40 px-3 py-4 text-center text-xs text-slate-500">
+                    No Captain assigned for {selectedLeadershipTeam.name}.
+                  </div>
+                )}
+
+                <label className="mt-3 block text-[11px] font-semibold text-slate-400">
+                  Assign / Change Captain ({selectedLeadershipTeam.shortName})
+                </label>
+                <select
+                  aria-label={`Select Captain for ${selectedLeadershipTeam.shortName}`}
+                  disabled={
+                    Boolean(busyAction) || activeSquadPlayers.length === 0
+                  }
+                  value={resolvedLeadership.captainId ?? ""}
+                  onChange={(e) => {
+                    if (!db) return;
+                    const nextId = e.target.value || null;
+                    const chosen = activeSquadPlayers.find(
+                      (p) => p.id === nextId
+                    );
+                    void runEngineAction(
+                      `set-captain-${selectedLeadershipTeam.code}`,
+                      async () => {
+                        await updateTeamLeadership(db!, {
+                          teamCode: selectedLeadershipTeam.code,
+                          captainId: nextId,
+                        });
+                      },
+                      chosen
+                        ? `${chosen.name} assigned as ${selectedLeadershipTeam.shortName} Captain.`
+                        : `Cleared Captain for ${selectedLeadershipTeam.shortName}.`
+                    );
+                  }}
+                  className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-800 bg-slate-900 px-3 py-2 text-xs font-semibold text-white focus:border-amber-500/60 focus:outline-none disabled:opacity-50"
+                >
+                  <option value="">— Unassigned —</option>
+                  {activeSquadPlayers.map((sp) => (
+                    <option key={sp.id} value={sp.id}>
+                      {sp.name} ({sp.role})
+                      {resolvedLeadership.viceCaptainId === sp.id
+                        ? " — Currently VC (moves to C)"
+                        : ""}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Vice-Captain Slot */}
+              <div className="rounded-xl border border-sky-500/30 bg-slate-950/75 p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 rounded border border-sky-400/50 bg-sky-500/15 px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-sky-300">
+                    VC • Vice-Captain
+                  </span>
+                  {resolvedLeadership.viceCaptainPlayer && (
+                    <button
+                      type="button"
+                      disabled={Boolean(busyAction)}
+                      onClick={() =>
+                        db &&
+                        runEngineAction(
+                          `clear-vc-${selectedLeadershipTeam.code}`,
+                          async () => {
+                            await updateTeamLeadership(db!, {
+                              teamCode: selectedLeadershipTeam.code,
+                              viceCaptainId: null,
+                            });
+                          },
+                          `Cleared Vice-Captain for ${selectedLeadershipTeam.shortName}.`
+                        )
+                      }
+                      className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-slate-300 transition hover:border-rose-500/50 hover:text-rose-300 disabled:opacity-40"
+                    >
+                      <X className="h-3 w-3" />
+                      Clear
+                    </button>
+                  )}
+                </div>
+
+                {resolvedLeadership.viceCaptainPlayer ? (
+                  <div className="mt-3 flex items-center gap-3 rounded-xl border border-slate-800 bg-slate-900/80 p-3">
+                    <PlayerAvatar
+                      name={resolvedLeadership.viceCaptainPlayer.name}
+                      imageUrl={resolvedLeadership.viceCaptainPlayer.imageUrl}
+                      role={resolvedLeadership.viceCaptainPlayer.role}
+                      overseas={resolvedLeadership.viceCaptainPlayer.overseas}
+                      size="md"
+                    />
+                    <div className="min-w-0">
+                      <div className="truncate text-sm font-extrabold text-white">
+                        {resolvedLeadership.viceCaptainPlayer.name}
+                      </div>
+                      <div className="text-[11px] text-slate-400">
+                        {resolvedLeadership.viceCaptainPlayer.role} •{" "}
+                        {resolvedLeadership.viceCaptainPlayer.country}
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="mt-3 rounded-xl border border-dashed border-slate-800 bg-slate-900/40 px-3 py-4 text-center text-xs text-slate-500">
+                    No Vice-Captain assigned for {selectedLeadershipTeam.name}.
+                  </div>
+                )}
+
+                <label className="mt-3 block text-[11px] font-semibold text-slate-400">
+                  Assign / Change Vice-Captain ({selectedLeadershipTeam.shortName})
+                </label>
+                <select
+                  aria-label={`Select Vice-Captain for ${selectedLeadershipTeam.shortName}`}
+                  disabled={
+                    Boolean(busyAction) || activeSquadPlayers.length === 0
+                  }
+                  value={resolvedLeadership.viceCaptainId ?? ""}
+                  onChange={(e) => {
+                    if (!db) return;
+                    const nextId = e.target.value || null;
+                    const chosen = activeSquadPlayers.find(
+                      (p) => p.id === nextId
+                    );
+                    void runEngineAction(
+                      `set-vc-${selectedLeadershipTeam.code}`,
+                      async () => {
+                        await updateTeamLeadership(db!, {
+                          teamCode: selectedLeadershipTeam.code,
+                          viceCaptainId: nextId,
+                        });
+                      },
+                      chosen
+                        ? `${chosen.name} assigned as ${selectedLeadershipTeam.shortName} Vice-Captain.`
+                        : `Cleared Vice-Captain for ${selectedLeadershipTeam.shortName}.`
+                    );
+                  }}
+                  className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-800 bg-slate-900 px-3 py-2 text-xs font-semibold text-white focus:border-sky-500/60 focus:outline-none disabled:opacity-50"
+                >
+                  <option value="">— Unassigned —</option>
+                  {activeSquadPlayers.map((sp) => (
+                    <option key={sp.id} value={sp.id}>
+                      {sp.name} ({sp.role})
+                      {resolvedLeadership.captainId === sp.id
+                        ? " — Currently C (moves to VC)"
+                        : ""}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Explicit Confirmation Dialog for Auction Ended / Restart / Test Reset */}
       {lifecycleModal && (
         <div
@@ -1643,10 +1932,10 @@ export function AdminAuctionConsole({
 
             <p className="mt-3 text-xs leading-relaxed text-slate-300">
               {lifecycleModal === "END_AUCTION"
-                ? "This closes the active live bidding window across all public viewers and returns any unresolved active lot to UPCOMING. All sold players, Top Auction Buys, finalized team squads, News, Live Feed, and Match Schedule records stay 100% preserved."
+                ? "Closes live bidding on the public hub and returns any active lot to UPCOMING. Sold players, Top Buys, squads, News, Feed, and Schedule stay intact."
                 : lifecycleModal === "RESTART_NEXT_YEAR"
-                  ? "This exits ENDED status, initializes a fresh WAITING / NORMAL auction cycle, and re-enables the live auction stage and bidding controls on the public hub for the new season."
-                  : "WARNING: This permanently wipes all test bids, restores all 10 pre-auction franchise purses/slots, and returns non-opted-out players to UPCOMING (uploaded player photos and team logos remain preserved)."}
+                  ? "Exits ENDED status, starts a fresh WAITING / NORMAL cycle, and re-opens the live auction stage and bidding controls."
+                  : "WARNING: Wipes all test bids, restores all 10 pre-auction purses and slots, and sets non-opted-out players back to UPCOMING (player photos and team logos are kept)."}
             </p>
 
             <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">

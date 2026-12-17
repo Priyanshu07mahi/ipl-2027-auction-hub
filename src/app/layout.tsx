@@ -5,7 +5,7 @@ import { Navbar } from "@/components/Navbar";
 export const metadata: Metadata = {
   title: "IPL 2027 Live Auction & Season Hub",
   description:
-    "Real-time mobile-first IPL 2027 live auction tracker, franchise purses, squads, and player availability hub.",
+    "Live IPL 2027 auction tracker, franchise purses, squads, and match schedule.",
   icons: {
     icon: "/IPL-logo.png",
     shortcut: "/IPL-logo.png",

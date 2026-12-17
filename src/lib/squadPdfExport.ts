@@ -1,6 +1,7 @@
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
 import { formatRupeesFromLakh } from "@/lib/formatters";
+import { sanitizeTeamLeadership } from "@/lib/auctionEngine";
 import { LiveAuctionDoc, SquadPlayer, TeamDoc } from "@/types/ipl";
 
 function formatFileTimestamp(): string {
@@ -295,13 +296,27 @@ function renderTeamSquadSection(
     return y + 12;
   }
 
-  const rows = team.squad.map((sp) => [
-    "",
-    `${sp.name}${sp.overseas ? " (OS)" : ""}`,
-    `${sp.role}\n${sp.country}`,
-    getStatusAcquisitionLabel(sp),
-    getPriceDisplay(sp),
-  ]);
+  const leadership = sanitizeTeamLeadership(
+    team.squad,
+    team.captainId,
+    team.viceCaptainId
+  );
+
+  const rows = team.squad.map((sp) => {
+    const roleTag =
+      leadership.captainId === sp.id
+        ? " (C)"
+        : leadership.viceCaptainId === sp.id
+          ? " (VC)"
+          : "";
+    return [
+      "",
+      `${sp.name}${roleTag}${sp.overseas ? " (OS)" : ""}`,
+      `${sp.role}\n${sp.country}`,
+      getStatusAcquisitionLabel(sp),
+      getPriceDisplay(sp),
+    ];
+  });
 
   autoTable(doc, {
     startY: y,
