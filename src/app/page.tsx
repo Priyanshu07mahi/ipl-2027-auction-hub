@@ -77,6 +77,7 @@ import { BreakCountdownOverlay } from "@/components/BreakCountdownOverlay";
 import { AuctionStartOverlay } from "@/components/AuctionStartOverlay";
 import { AcceleratedStartOverlay } from "@/components/AcceleratedStartOverlay";
 import { TradeSpotlightBanner } from "@/components/TradeSpotlightBanner";
+import { SeasonCountdownBanner } from "@/components/SeasonCountdownBanner";
 
 type PublicTab =
   | "overview"
@@ -852,6 +853,11 @@ export default function HomePage() {
           <span>Firestore sync notice: {listenerError}</span>
         </div>
       )}
+
+      {/* Season Opener Countdown Banner */}
+      <SeasonCountdownBanner
+        onViewSchedule={(e) => handleJumpToTab("schedule", e)}
+      />
 
       {isAuctionEnded ? (
         <div className="mb-4 flex flex-col gap-3 rounded-2xl border border-indigo-500/40 bg-gradient-to-r from-indigo-500/15 via-slate-900/80 to-emerald-500/10 p-4 shadow-[0_8px_30px_rgba(0,0,0,0.4)] sm:flex-row sm:items-center sm:justify-between">
