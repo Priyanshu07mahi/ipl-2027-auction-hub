@@ -16,6 +16,7 @@ import {
 import { db } from "@/lib/firebase";
 import { formatRupeesFromLakh } from "@/lib/formatters";
 import {
+  deleteRosterTransactionLog,
   deleteTradeBanner,
   isTradeBannerActive,
   previewInjuryReplacement,
@@ -24,6 +25,34 @@ import {
   validateAndExecuteInjuryReplacement,
   validateAndExecuteTrade,
 } from "@/lib/rosterEngine";
+
+function formatSafeTransactionTime(val: unknown): string {
+  if (typeof val === "number" && Number.isFinite(val) && val > 0) {
+    return new Date(val).toLocaleString();
+  }
+  if (
+    val &&
+    typeof val === "object" &&
+    "toMillis" in val &&
+    typeof (val as { toMillis: unknown }).toMillis === "function"
+  ) {
+    try {
+      return new Date(
+        (val as { toMillis: () => number }).toMillis()
+      ).toLocaleString();
+    } catch {
+      return "Unknown time";
+    }
+  }
+  if (val instanceof Date && !Number.isNaN(val.getTime())) {
+    return val.toLocaleString();
+  }
+  if (typeof val === "string" && val.trim()) {
+    const parsed = Date.parse(val);
+    if (!Number.isNaN(parsed)) return new Date(parsed).toLocaleString();
+  }
+  return "Unknown time";
+}
 import {
   AuctionPlayer,
   PlayerRole,
@@ -84,9 +113,13 @@ export function AdminRosterOps({
   const [customImageUrl, setCustomImageUrl] = useState("");
   const [executingInjury, setExecutingInjury] = useState(false);
 
-  // --- UNDO TRADE STATE ---
+  // --- UNDO TRADE & DELETE LOG STATE ---
   const [confirmUndoTxId, setConfirmUndoTxId] = useState<string | null>(null);
   const [undoingTxId, setUndoingTxId] = useState<string | null>(null);
+  const [confirmDeleteTxId, setConfirmDeleteTxId] = useState<string | null>(
+    null
+  );
+  const [deletingTxId, setDeletingTxId] = useState<string | null>(null);
 
   // --- TRADE BANNER DELETE STATE ---
   const [confirmDeleteBanner, setConfirmDeleteBanner] = useState(false);
@@ -330,6 +363,29 @@ export function AdminRosterOps({
       });
     } finally {
       setUndoingTxId(null);
+    }
+  }
+
+  async function handleDeleteTransactionLog(transactionId: string) {
+    if (!db) return;
+    setDeletingTxId(transactionId);
+    try {
+      await deleteRosterTransactionLog(db, transactionId);
+      setConfirmDeleteTxId(null);
+      onNotice?.({
+        kind: "success",
+        text: "Log entry deleted from Firestore (squad rosters untouched).",
+      });
+    } catch (err) {
+      onNotice?.({
+        kind: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : "Failed to delete log entry.",
+      });
+    } finally {
+      setDeletingTxId(null);
     }
   }
 
@@ -1093,15 +1149,20 @@ export function AdminRosterOps({
           </p>
         ) : (
           <div className="mt-3 space-y-2.5">
-            {transactions.map((tx) => {
+            {transactions.map((tx, idx) => {
+              const docId = typeof tx.id === "string" ? tx.id.trim() : "";
+              const rowKey = docId || `roster-tx-${idx}`;
               const isTrade = tx.type === "TRADE";
               const isRevoked = Boolean(tx.revoked);
-              const isConfirming = confirmUndoTxId === tx.id;
-              const isUndoing = undoingTxId === tx.id;
+              const isConfirmingUndo = Boolean(docId) && confirmUndoTxId === docId;
+              const isUndoing = Boolean(docId) && undoingTxId === docId;
+              const isConfirmingDelete =
+                Boolean(docId) && confirmDeleteTxId === docId;
+              const isDeleting = Boolean(docId) && deletingTxId === docId;
 
               return (
                 <div
-                  key={tx.id}
+                  key={rowKey}
                   className={`flex flex-col gap-2.5 rounded-xl border p-3.5 sm:flex-row sm:items-center sm:justify-between ${
                     isRevoked
                       ? "border-slate-800/60 bg-slate-950/40 opacity-70"
@@ -1125,7 +1186,7 @@ export function AdminRosterOps({
                         </span>
                       )}
                       <span className="text-[11px] text-slate-500">
-                        {new Date(tx.createdAt).toLocaleString()}
+                        {formatSafeTransactionTime(tx.createdAt)}
                       </span>
                     </div>
                     <p
@@ -1135,47 +1196,93 @@ export function AdminRosterOps({
                           : "text-white"
                       }`}
                     >
-                      {tx.summary}
+                      {tx.summary || "Roster transaction entry"}
                     </p>
                   </div>
 
-                  {isTrade && !isRevoked && (
-                    <div className="flex shrink-0 flex-wrap items-center gap-2">
-                      {!isConfirming ? (
-                        <button
-                          type="button"
-                          disabled={Boolean(undoingTxId)}
-                          onClick={() => setConfirmUndoTxId(tx.id)}
-                          className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs font-bold text-amber-300 transition hover:bg-amber-500/20 disabled:opacity-40 sm:min-h-0 sm:w-auto sm:py-1.5"
-                        >
-                          <RotateCcw className="h-3.5 w-3.5" />
-                          Undo / Revoke Trade
-                        </button>
-                      ) : (
-                        <div className="flex w-full flex-wrap items-center gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 p-2 sm:w-auto">
-                          <span className="text-[11px] font-bold text-rose-200">
-                            Revert players &amp; cash?
-                          </span>
+                  <div className="flex shrink-0 flex-wrap items-center gap-2">
+                    {isTrade && !isRevoked && docId && (
+                      <>
+                        {!isConfirmingUndo ? (
                           <button
                             type="button"
-                            disabled={isUndoing}
-                            onClick={() => handleUndoTrade(tx.id)}
-                            className="min-h-[44px] flex-1 rounded-lg bg-rose-500 px-3 py-1.5 text-xs font-black text-white hover:bg-rose-400 disabled:opacity-50 sm:min-h-0 sm:flex-none"
+                            disabled={Boolean(undoingTxId) || Boolean(deletingTxId)}
+                            onClick={() => {
+                              setConfirmDeleteTxId(null);
+                              setConfirmUndoTxId(docId);
+                            }}
+                            className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs font-bold text-amber-300 transition hover:bg-amber-500/20 disabled:opacity-40 sm:min-h-0 sm:w-auto sm:py-1.5"
                           >
-                            {isUndoing ? "Reverting..." : "Confirm Revoke"}
+                            <RotateCcw className="h-3.5 w-3.5" />
+                            Undo / Revoke Trade
                           </button>
+                        ) : (
+                          <div className="flex w-full flex-wrap items-center gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 p-2 sm:w-auto">
+                            <span className="text-[11px] font-bold text-rose-200">
+                              Revert players &amp; cash?
+                            </span>
+                            <button
+                              type="button"
+                              disabled={isUndoing}
+                              onClick={() => handleUndoTrade(docId)}
+                              className="min-h-[44px] flex-1 rounded-lg bg-rose-500 px-3 py-1.5 text-xs font-black text-white hover:bg-rose-400 disabled:opacity-50 sm:min-h-0 sm:flex-none"
+                            >
+                              {isUndoing ? "Reverting..." : "Confirm Revoke"}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isUndoing}
+                              onClick={() => setConfirmUndoTxId(null)}
+                              className="min-h-[44px] flex-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-300 hover:bg-slate-800 sm:min-h-0 sm:flex-none"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        )}
+                      </>
+                    )}
+
+                    {docId && (
+                      <>
+                        {!isConfirmingDelete ? (
                           <button
                             type="button"
-                            disabled={isUndoing}
-                            onClick={() => setConfirmUndoTxId(null)}
-                            className="min-h-[44px] flex-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-300 hover:bg-slate-800 sm:min-h-0 sm:flex-none"
+                            disabled={Boolean(undoingTxId) || Boolean(deletingTxId)}
+                            onClick={() => {
+                              setConfirmUndoTxId(null);
+                              setConfirmDeleteTxId(docId);
+                            }}
+                            className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs font-bold text-rose-300 transition hover:bg-rose-500/20 disabled:opacity-40 sm:min-h-0 sm:w-auto sm:py-1.5"
                           >
-                            Cancel
+                            <Trash2 className="h-3.5 w-3.5" />
+                            Delete
                           </button>
-                        </div>
-                      )}
-                    </div>
-                  )}
+                        ) : (
+                          <div className="flex w-full flex-wrap items-center gap-2 rounded-xl border border-rose-500/45 bg-slate-950/90 p-2 sm:w-auto">
+                            <span className="text-[11px] font-bold text-rose-200">
+                              Delete log entry?
+                            </span>
+                            <button
+                              type="button"
+                              disabled={isDeleting}
+                              onClick={() => handleDeleteTransactionLog(docId)}
+                              className="min-h-[44px] flex-1 rounded-lg bg-rose-500 px-3 py-1.5 text-xs font-black text-white hover:bg-rose-400 disabled:opacity-50 sm:min-h-0 sm:flex-none"
+                            >
+                              {isDeleting ? "Deleting..." : "Confirm Delete"}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isDeleting}
+                              onClick={() => setConfirmDeleteTxId(null)}
+                              className="min-h-[44px] flex-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-300 hover:bg-slate-800 sm:min-h-0 sm:flex-none"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </div>
                 </div>
               );
             })}

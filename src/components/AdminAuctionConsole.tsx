@@ -41,6 +41,7 @@ import {
   addCustomOrAcceleratedPlayer,
   cancelLiveLot,
   canTeamBid,
+  deleteActivityFeedItem,
   endAuctionLifecycle,
   getNextBidLakh,
   markRemainingUpcomingAsUnsold,
@@ -63,6 +64,7 @@ import {
 import { deleteTradeBanner, isTradeBannerActive } from "@/lib/rosterEngine";
 import { formatCountdownMmSs } from "@/components/BreakCountdownOverlay";
 import {
+  ActivityItem,
   AuctionPlayer,
   LiveAuctionDoc,
   PlayerRole,
@@ -71,12 +73,42 @@ import {
 } from "@/types/ipl";
 import { PlayerAvatar } from "@/components/PlayerAvatar";
 import { TeamLogoBadge } from "@/components/TeamLogoBadge";
+import { AdminSupportStaffPanel } from "@/components/AdminSupportStaffPanel";
+
+function formatSafeActivityTime(val: unknown): string {
+  if (typeof val === "number" && Number.isFinite(val) && val > 0) {
+    return new Date(val).toLocaleString();
+  }
+  if (
+    val &&
+    typeof val === "object" &&
+    "toMillis" in val &&
+    typeof (val as { toMillis: unknown }).toMillis === "function"
+  ) {
+    try {
+      return new Date(
+        (val as { toMillis: () => number }).toMillis()
+      ).toLocaleString();
+    } catch {
+      return "Unknown time";
+    }
+  }
+  if (val instanceof Date && !Number.isNaN(val.getTime())) {
+    return val.toLocaleString();
+  }
+  if (typeof val === "string" && val.trim()) {
+    const parsed = Date.parse(val);
+    if (!Number.isNaN(parsed)) return new Date(parsed).toLocaleString();
+  }
+  return "Unknown time";
+}
 
 interface AdminAuctionConsoleProps {
   teams: TeamDoc[];
   players: AuctionPlayer[];
   liveState: LiveAuctionDoc | null;
   tradeBanner?: TradeBannerDoc | null;
+  activityItems?: ActivityItem[];
   onNotice?: (notice: { kind: "success" | "error"; text: string }) => void;
   onLocalTrumpetTriggered?: (cueId: string) => void;
 }
@@ -124,6 +156,7 @@ export function AdminAuctionConsole({
   players,
   liveState,
   tradeBanner,
+  activityItems = [],
   onNotice,
   onLocalTrumpetTriggered,
 }: AdminAuctionConsoleProps) {
@@ -145,6 +178,9 @@ export function AdminAuctionConsole({
     useState(true);
   const [confirmDeleteTradeBanner, setConfirmDeleteTradeBanner] =
     useState(false);
+  const [confirmDeleteActivityId, setConfirmDeleteActivityId] = useState<
+    string | null
+  >(null);
   const [confirmGoLive, setConfirmGoLive] = useState(false);
   const [confirmAccelerated, setConfirmAccelerated] = useState(false);
   const [highlightedPlayerId, setHighlightedPlayerId] = useState<string | null>(
@@ -1964,6 +2000,133 @@ export function AdminAuctionConsole({
           </div>
         );
       })()}
+
+      {/* Support Staff Management Section */}
+      {teams.length > 0 && (
+        <AdminSupportStaffPanel
+          teams={teams}
+          selectedTeamCode={leadershipTeamCode}
+          onSelectTeamCode={setLeadershipTeamCode}
+          showTeamSelector
+          onNotice={onNotice}
+        />
+      )}
+
+      {/* Latest Activity / Live Feed Log Management */}
+      <div className="rounded-2xl border border-slate-800/80 bg-slate-900/65 p-4 shadow-[0_8px_32px_rgba(0,0,0,0.4)] backdrop-blur-md sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+          <div>
+            <h2 className="text-sm font-bold text-white sm:text-base">
+              Latest Activity &amp; Live Feed Log ({activityItems.length})
+            </h2>
+            <p className="text-[11px] text-slate-400">
+              Delete any unwanted activity or feed entry from Firestore without
+              affecting squads or player records.
+            </p>
+          </div>
+        </div>
+
+        {activityItems.length === 0 ? (
+          <p className="py-6 text-center text-xs text-slate-500">
+            No entries in activity_feed yet.
+          </p>
+        ) : (
+          <div className="mt-3 max-h-96 space-y-2 overflow-y-auto pr-1">
+            {activityItems.map((item, idx) => {
+              const docId = typeof item.id === "string" ? item.id.trim() : "";
+              const rowKey = docId || `activity-row-${idx}`;
+              const isConfirming =
+                Boolean(docId) && confirmDeleteActivityId === docId;
+              const isDeleting =
+                Boolean(docId) && busyAction === `delete-activity-${docId}`;
+
+              return (
+                <div
+                  key={rowKey}
+                  className="flex flex-col gap-2.5 rounded-xl border border-slate-800 bg-slate-950/75 p-3 sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={`rounded border px-1.5 py-0.5 text-[10px] font-bold uppercase ${
+                          item.type === "SOLD"
+                            ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                            : item.type === "UNSOLD"
+                              ? "border-rose-500/40 bg-rose-500/15 text-rose-300"
+                              : item.type === "WELCOME"
+                                ? "border-amber-400/50 bg-amber-500/15 text-amber-300"
+                                : "border-slate-700 bg-slate-800 text-slate-300"
+                        }`}
+                      >
+                        {item.type || "LOG"}
+                      </span>
+                      <span className="text-[11px] text-slate-500">
+                        {formatSafeActivityTime(item.createdAt)}
+                      </span>
+                    </div>
+                    <div className="mt-1 text-xs font-bold text-white">
+                      {item.title || "Untitled entry"}
+                    </div>
+                    {item.description && (
+                      <p className="mt-0.5 text-[11px] text-slate-400">
+                        {item.description}
+                      </p>
+                    )}
+                  </div>
+
+                  {docId && (
+                    <div className="flex shrink-0 flex-wrap items-center gap-2">
+                      {!isConfirming ? (
+                        <button
+                          type="button"
+                          disabled={Boolean(busyAction)}
+                          onClick={() => setConfirmDeleteActivityId(docId)}
+                          className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-1.5 text-xs font-bold text-rose-300 transition hover:bg-rose-500/20 disabled:opacity-40 sm:min-h-0"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          Delete
+                        </button>
+                      ) : (
+                        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 p-2">
+                          <span className="text-[11px] font-bold text-rose-200">
+                            Delete log?
+                          </span>
+                          <button
+                            type="button"
+                            disabled={isDeleting}
+                            onClick={() =>
+                              db &&
+                              runEngineAction(
+                                `delete-activity-${docId}`,
+                                async () => {
+                                  await deleteActivityFeedItem(db!, docId);
+                                  setConfirmDeleteActivityId(null);
+                                },
+                                "Deleted activity log entry from Firestore."
+                              )
+                            }
+                            className="min-h-[38px] rounded-lg bg-rose-500 px-3 py-1 text-xs font-black text-white hover:bg-rose-400 disabled:opacity-50 sm:min-h-0"
+                          >
+                            {isDeleting ? "Deleting..." : "Confirm Delete"}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isDeleting}
+                            onClick={() => setConfirmDeleteActivityId(null)}
+                            className="min-h-[38px] rounded-lg border border-slate-700 bg-slate-900 px-3 py-1 text-xs font-semibold text-slate-300 hover:bg-slate-800 sm:min-h-0"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
 
       {/* Explicit Confirmation Dialog for Auction Ended / Restart / Test Reset */}
       {lifecycleModal && (

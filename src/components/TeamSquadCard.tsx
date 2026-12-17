@@ -2,8 +2,10 @@
 
 import React, { useState } from "react";
 import {
+  Briefcase,
   ChevronDown,
   ChevronUp,
+  Crown,
   FileDown,
   Globe,
   Loader2,
@@ -13,6 +15,7 @@ import {
 } from "lucide-react";
 import { formatRupeesFromLakh } from "@/lib/formatters";
 import { sanitizeTeamLeadership } from "@/lib/auctionEngine";
+import { INITIAL_IPL_2027_TEAMS } from "@/lib/seedData";
 import { exportSingleTeamSquadPdf } from "@/lib/squadPdfExport";
 import {
   AvailabilityTag,
@@ -66,6 +69,10 @@ export function TeamSquadCard({
   const activePlayers = team.squad.filter((p) => p.status === "ACTIVE");
   const { captainId, viceCaptainId, captainPlayer, viceCaptainPlayer } =
     sanitizeTeamLeadership(team.squad, team.captainId, team.viceCaptainId);
+  const supportStaffList = Array.isArray(team.supportStaff)
+    ? team.supportStaff
+    : INITIAL_IPL_2027_TEAMS.find((t) => t.code === team.code)?.supportStaff ??
+      [];
   const batCount = activePlayers.filter((p) => p.role === "Batter").length;
   const bowlCount = activePlayers.filter(
     (p) => p.role === "Fast Bowler" || p.role === "Spinner"
@@ -340,13 +347,75 @@ export function TeamSquadCard({
         </div>
 
         {isExpanded && (
-          <div className="mt-3 space-y-2 border-t border-slate-800/90 pt-3">
-            {displaySquad.length === 0 ? (
-              <p className="rounded-lg border border-dashed border-slate-800 py-4 text-center text-xs text-slate-500">
-                No matching players in {team.shortName}.
-              </p>
-            ) : (
-              displaySquad.map((player) => {
+          <div className="mt-3 space-y-3 border-t border-slate-800/90 pt-3">
+            {/* Pinned Leadership Strip Right Above Full Squad List */}
+            {(captainPlayer || viceCaptainPlayer) && (
+              <div className="rounded-xl border border-amber-500/35 bg-gradient-to-r from-amber-500/10 via-slate-950/80 to-sky-500/10 p-2.5">
+                <div className="mb-2 flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-amber-300">
+                  <Crown className="h-3 w-3" />
+                  Team Leadership (C &amp; VC)
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {captainPlayer && (
+                    <div className="flex items-center gap-2 rounded-lg border border-amber-400/40 bg-slate-950/75 px-2.5 py-2">
+                      <PlayerAvatar
+                        name={captainPlayer.name}
+                        imageUrl={captainPlayer.imageUrl}
+                        role={captainPlayer.role}
+                        overseas={captainPlayer.overseas}
+                        size="sm"
+                      />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1">
+                          <span className="rounded border border-amber-400/60 bg-amber-500/20 px-1 py-0.5 text-[9px] font-black text-amber-300">
+                            C
+                          </span>
+                          <span className="truncate text-xs font-bold text-white">
+                            {captainPlayer.name}
+                          </span>
+                        </div>
+                        <div className="truncate text-[10px] text-slate-400">
+                          {captainPlayer.role}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                  {viceCaptainPlayer && (
+                    <div className="flex items-center gap-2 rounded-lg border border-sky-400/40 bg-slate-950/75 px-2.5 py-2">
+                      <PlayerAvatar
+                        name={viceCaptainPlayer.name}
+                        imageUrl={viceCaptainPlayer.imageUrl}
+                        role={viceCaptainPlayer.role}
+                        overseas={viceCaptainPlayer.overseas}
+                        size="sm"
+                      />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1">
+                          <span className="rounded border border-sky-400/60 bg-sky-500/20 px-1 py-0.5 text-[9px] font-black text-sky-300">
+                            VC
+                          </span>
+                          <span className="truncate text-xs font-bold text-white">
+                            {viceCaptainPlayer.name}
+                          </span>
+                        </div>
+                        <div className="truncate text-[10px] text-slate-400">
+                          {viceCaptainPlayer.role}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Full 25-Player Squad List */}
+            <div className="space-y-2">
+              {displaySquad.length === 0 ? (
+                <p className="rounded-lg border border-dashed border-slate-800 py-4 text-center text-xs text-slate-500">
+                  No matching players in {team.shortName}.
+                </p>
+              ) : (
+                displaySquad.map((player) => {
                 const availBadge = player.availabilityTag
                   ? AVAILABILITY_BADGE[player.availabilityTag]
                   : null;
@@ -486,6 +555,55 @@ export function TeamSquadCard({
                 );
               })
             )}
+            </div>
+
+            {/* Support Staff Section Directly Below Squad List */}
+            <div className="border-t border-slate-800/90 pt-3">
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <div className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-slate-300">
+                  <Briefcase className="h-3.5 w-3.5 text-amber-400" />
+                  Support Staff ({supportStaffList.length})
+                </div>
+              </div>
+
+              {supportStaffList.length === 0 ? (
+                <p className="rounded-lg border border-dashed border-slate-800 py-3 text-center text-[11px] text-slate-500">
+                  No support staff entries added yet.
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {supportStaffList.map((staff) => {
+                    const hasName = Boolean(staff.name?.trim());
+                    return (
+                      <div
+                        key={staff.id}
+                        className="flex items-center gap-2.5 rounded-xl border border-slate-800/80 bg-slate-950/65 px-3 py-2"
+                      >
+                        <PlayerAvatar
+                          name={staff.name?.trim() || staff.role || "Staff"}
+                          imageUrl={staff.photoUrl}
+                          size="sm"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-[10px] font-bold uppercase tracking-wider text-amber-300/90">
+                            {staff.role}
+                          </div>
+                          {hasName ? (
+                            <div className="truncate text-xs font-semibold text-white">
+                              {staff.name}
+                            </div>
+                          ) : (
+                            <div className="truncate text-[11px] italic text-slate-500">
+                              Not assigned — edit in Admin
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </div>
         )}
       </div>

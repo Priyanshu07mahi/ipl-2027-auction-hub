@@ -50,6 +50,7 @@ import {
   importPlayersFromJson,
   seedInitialTeamsAndState,
   syncCskLivingstoneRetirement,
+  syncMissingSupportStaff,
 } from "@/lib/seedData";
 import ipl2027Players from "@/data/ipl2027Players.json";
 import {
@@ -77,6 +78,7 @@ import { AdminNewsDesk } from "@/components/AdminNewsDesk";
 import { AdminRosterOps } from "@/components/AdminRosterOps";
 import { AdminSeasonCenter } from "@/components/AdminSeasonCenter";
 import { AdminTeamLogosPanel } from "@/components/AdminTeamLogosPanel";
+import { AdminSupportStaffPanel } from "@/components/AdminSupportStaffPanel";
 import { TeamLogoBadge } from "@/components/TeamLogoBadge";
 
 type AdminSection =
@@ -250,6 +252,7 @@ export default function AdminPage() {
   const [rosterTransactions, setRosterTransactions] = useState<
     RosterTransaction[]
   >([]);
+  const [activityItems, setActivityItems] = useState<ActivityItem[]>([]);
   const [newsItems, setNewsItems] = useState<NewsItem[]>([]);
   const [matches, setMatches] = useState<MatchDoc[]>([]);
   const [tradeBanner, setTradeBanner] = useState<TradeBannerDoc | null>(null);
@@ -301,6 +304,7 @@ export default function AdminPage() {
   const hasInitialAdminLiveRef = useRef(false);
   const lastAdminTrumpetIdRef = useRef<string | null>(null);
   const hasAutoSyncedCskRef = useRef(false);
+  const hasAutoSyncedStaffRef = useRef(false);
   const handleLocalTrumpetTriggered = useCallback((cueId: string) => {
     lastAdminTrumpetIdRef.current = cueId;
   }, []);
@@ -369,6 +373,18 @@ export default function AdminPage() {
           }
         }
       }
+
+      if (!hasAutoSyncedStaffRef.current && db && list.length > 0) {
+        const needsStaffSeed = list.some((t) => !Array.isArray(t.supportStaff));
+        if (needsStaffSeed) {
+          hasAutoSyncedStaffRef.current = true;
+          void syncMissingSupportStaff(db).catch(() => {
+            // Staff defaults remain editable manually in AdminSupportStaffPanel
+          });
+        } else {
+          hasAutoSyncedStaffRef.current = true;
+        }
+      }
     });
 
     const unsubPlayers = onSnapshot(collection(db, "players"), (snap) => {
@@ -391,6 +407,19 @@ export default function AdminPage() {
         id: d.id,
       }));
       setRosterTransactions(list);
+    });
+
+    const activityQuery = query(
+      collection(db, "activity_feed"),
+      orderBy("createdAt", "desc"),
+      limit(50)
+    );
+    const unsubActivity = onSnapshot(activityQuery, (snap) => {
+      const list = snap.docs.map((d) => ({
+        ...(d.data() as ActivityItem),
+        id: d.id,
+      }));
+      setActivityItems(list);
     });
 
     const newsQuery = query(
@@ -430,6 +459,7 @@ export default function AdminPage() {
       unsubTeams();
       unsubPlayers();
       unsubRoster();
+      unsubActivity();
       unsubNews();
       unsubMatches();
       unsubTradeBanner();
@@ -1093,6 +1123,7 @@ export default function AdminPage() {
           players={players}
           liveState={liveState}
           tradeBanner={tradeBanner}
+          activityItems={activityItems}
           onNotice={setBanner}
           onLocalTrumpetTriggered={handleLocalTrumpetTriggered}
         />
@@ -2308,6 +2339,15 @@ export default function AdminPage() {
                     </div>
                   </div>
                 </div>
+              )}
+
+              {selectedTeam && (
+                <AdminSupportStaffPanel
+                  teams={teams}
+                  selectedTeamCode={selectedTeam.code}
+                  showTeamSelector={false}
+                  onNotice={setBanner}
+                />
               )}
             </>
           )}

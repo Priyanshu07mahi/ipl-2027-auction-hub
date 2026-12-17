@@ -15,8 +15,23 @@ import {
   LiveAuctionDoc,
   PlayerRole,
   SquadPlayer,
+  SupportStaffMember,
   TeamDoc,
 } from "@/types/ipl";
+
+function staffMember(
+  teamCode: string,
+  index: number,
+  role: string,
+  name: string
+): SupportStaffMember {
+  return {
+    id: `staff-${teamCode.toLowerCase()}-${index}`,
+    role,
+    name,
+    photoUrl: "",
+  };
+}
 
 function retainedPlayer(
   teamCode: string,
@@ -72,6 +87,13 @@ export const INITIAL_IPL_2027_TEAMS: TeamDoc[] = [
       retainedPlayer("LSG", "Sam Curran", "All-Rounder", "England"),
       retainedPlayer("LSG", "Shahbaz Ahmed", "All-Rounder"),
     ],
+    supportStaff: [
+      staffMember("LSG", 1, "Head Coach", "Justin Langer"),
+      staffMember("LSG", 2, "Batting Coach", "G Jayakumar"),
+      staffMember("LSG", 3, "Fast Bowling Coach", "Bharat Arun"),
+      staffMember("LSG", 4, "Spin Bowling Coach", "Carl Crowe"),
+      staffMember("LSG", 5, "Fielding Coach", "Abhay Sharma"),
+    ],
   },
   {
     code: "KKR",
@@ -100,6 +122,14 @@ export const INITIAL_IPL_2027_TEAMS: TeamDoc[] = [
       retainedPlayer("KKR", "Tim Seifert", "Wicketkeeper", "New Zealand"),
       retainedPlayer("KKR", "Vaibhav Arora", "Fast Bowler"),
       retainedPlayer("KKR", "Varun Chakaravarthy", "Spinner"),
+    ],
+    supportStaff: [
+      staffMember("KKR", 1, "Head Coach", "Abhishek Nayar"),
+      staffMember("KKR", 2, "Assistant Coach", "Shane Watson"),
+      staffMember("KKR", 3, "Bowling Coach", "Tim Southee"),
+      staffMember("KKR", 4, "Power-Hitting Coach", "Andre Russell"),
+      staffMember("KKR", 5, "Fielding Coach", "Dishant Yagnik"),
+      staffMember("KKR", 6, "Mentor", "Dwayne Bravo"),
     ],
   },
   {
@@ -131,6 +161,14 @@ export const INITIAL_IPL_2027_TEAMS: TeamDoc[] = [
       retainedPlayer("SRH", "Smaran Ravichandran", "Batter"),
       retainedPlayer("SRH", "T Natarajan", "Fast Bowler"),
     ],
+    supportStaff: [
+      staffMember("SRH", 1, "Head Coach", "Daniel Vettori"),
+      staffMember("SRH", 2, "Bowling Coach", "Varun Aaron"),
+      staffMember("SRH", 3, "Spin Consultant", "Muttiah Muralidaran"),
+      staffMember("SRH", 4, "Assistant Coach", "James Franklin"),
+      staffMember("SRH", 5, "Assistant Coach", "Simon Helmot"),
+      staffMember("SRH", 6, "Batting Coach", ""),
+    ],
   },
   {
     code: "DC",
@@ -159,6 +197,13 @@ export const INITIAL_IPL_2027_TEAMS: TeamDoc[] = [
       retainedPlayer("DC", "Vipraj Nigam", "Spinner"),
       retainedPlayer("DC", "Zeeshan Ansari", "Spinner"),
     ],
+    supportStaff: [
+      staffMember("DC", 1, "Head Coach", "Sourav Ganguly"),
+      staffMember("DC", 2, "Batting & Assistant Coach", "Yuvraj Singh"),
+      staffMember("DC", 3, "Fast Bowling Coach", "Chaminda Vaas"),
+      staffMember("DC", 4, "Spin Bowling Coach", "Amit Mishra"),
+      staffMember("DC", 5, "Fielding Coach", "John Mooney"),
+    ],
   },
   {
     code: "MI",
@@ -186,6 +231,14 @@ export const INITIAL_IPL_2027_TEAMS: TeamDoc[] = [
       retainedPlayer("MI", "Suryakumar Yadav", "Batter"),
       retainedPlayer("MI", "Tilak Varma", "Batter"),
       retainedPlayer("MI", "Will Jacks", "All-Rounder", "England"),
+    ],
+    supportStaff: [
+      staffMember("MI", 1, "Head Coach", "Kieron Pollard"),
+      staffMember("MI", 2, "Batting Coach", "Robin Uthappa"),
+      staffMember("MI", 3, "Bowling Coach", "Mitchell McClenaghan"),
+      staffMember("MI", 4, "Bowling Coach", "Dhawal Kulkarni"),
+      staffMember("MI", 5, "Fielding Coach", "T. Dilip"),
+      staffMember("MI", 6, "Mentor", "Sachin Tendulkar"),
     ],
   },
   {
@@ -216,6 +269,15 @@ export const INITIAL_IPL_2027_TEAMS: TeamDoc[] = [
       retainedPlayer("CSK", "Shivam Dube", "All-Rounder"),
       retainedPlayer("CSK", "Shreyas Gopal", "Spinner"),
       retainedPlayer("CSK", "Urvil Patel", "Wicketkeeper"),
+    ],
+    supportStaff: [
+      staffMember("CSK", 1, "Head Coach", "Zaheer Khan"),
+      staffMember("CSK", 2, "Bowling Coach", "Mohit Sharma"),
+      staffMember("CSK", 3, "Fielding Coach", "James Foster"),
+      staffMember("CSK", 4, "Assistant Coach", "Albie Morkel"),
+      staffMember("CSK", 5, "Assistant Coach", "Gareth Batty"),
+      staffMember("CSK", 6, "Assistant Coach", "Sridharan Sriram"),
+      staffMember("CSK", 7, "Mentor", "MS Dhoni"),
     ],
   },
   {
@@ -248,6 +310,13 @@ export const INITIAL_IPL_2027_TEAMS: TeamDoc[] = [
       retainedPlayer("RR", "Brijesh Sharma", "Fast Bowler"),
       retainedPlayer("RR", "Sandeep Sharma", "Fast Bowler"),
     ],
+    supportStaff: [
+      staffMember("RR", 1, "Head Coach & Director of Cricket", "Kumar Sangakkara"),
+      staffMember("RR", 2, "Batting Coach", "Vikram Rathour"),
+      staffMember("RR", 3, "Fast Bowling Coach", "Shane Bond"),
+      staffMember("RR", 4, "Assistant Coach", "Trevor Penney"),
+      staffMember("RR", 5, "Bowling/Fielding Coach", ""),
+    ],
   },
   {
     code: "PBKS",
@@ -277,6 +346,13 @@ export const INITIAL_IPL_2027_TEAMS: TeamDoc[] = [
       retainedPlayer("PBKS", "Musheer Khan", "All-Rounder"),
       retainedPlayer("PBKS", "Xavier Bartlett", "Fast Bowler", "Australia"),
       retainedPlayer("PBKS", "Suryansh Shedge", "All-Rounder"),
+    ],
+    supportStaff: [
+      staffMember("PBKS", 1, "Head Coach", "Ricky Ponting"),
+      staffMember("PBKS", 2, "Fast Bowling Coach", "Paras Mhambrey"),
+      staffMember("PBKS", 3, "Fielding Coach", "Rajiv Kumar"),
+      staffMember("PBKS", 4, "Batting Coach", ""),
+      staffMember("PBKS", 5, "Spin Bowling Coach", ""),
     ],
   },
   {
@@ -309,6 +385,13 @@ export const INITIAL_IPL_2027_TEAMS: TeamDoc[] = [
       retainedPlayer("RCB", "Abhinandan Singh", "Fast Bowler"),
       retainedPlayer("RCB", "Kanishk Chouhan", "All-Rounder"),
       retainedPlayer("RCB", "Yash Dayal", "Fast Bowler"),
+    ],
+    supportStaff: [
+      staffMember("RCB", 1, "Head Coach", "Andy Flower"),
+      staffMember("RCB", 2, "Batting Coach & Mentor", "Dinesh Karthik"),
+      staffMember("RCB", 3, "Bowling Coach", "Omkar Salvi"),
+      staffMember("RCB", 4, "Assistant Coach", "Richard Halsall"),
+      staffMember("RCB", 5, "Fielding Coach", ""),
     ],
   },
   {
@@ -343,6 +426,14 @@ export const INITIAL_IPL_2027_TEAMS: TeamDoc[] = [
       retainedPlayer("GT", "Ashok Sharma", "Fast Bowler"),
       retainedPlayer("GT", "Harshal Patel", "Fast Bowler"),
       retainedPlayer("GT", "Tom Banton", "Wicketkeeper", "England"),
+    ],
+    supportStaff: [
+      staffMember("GT", 1, "Head Coach", "Ashish Nehra"),
+      staffMember("GT", 2, "Batting Coach", "Matthew Hayden"),
+      staffMember("GT", 3, "Assistant Coach", "Parthiv Patel"),
+      staffMember("GT", 4, "Assistant Coach", "Vijay Dahiya"),
+      staffMember("GT", 5, "Bowling Coach", ""),
+      staffMember("GT", 6, "Fielding Coach", ""),
     ],
   },
 ];
@@ -823,6 +914,7 @@ export async function seedInitialTeamsAndState(
     string,
     { captainId: string | null; viceCaptainId: string | null }
   >();
+  const existingSupportStaffByCode = new Map<string, SupportStaffMember[]>();
 
   const [teamsSnap, playersSnap] = await Promise.all([
     getDocs(collection(db, "teams")),
@@ -838,6 +930,9 @@ export async function seedInitialTeamsAndState(
       captainId: tData.captainId ?? null,
       viceCaptainId: tData.viceCaptainId ?? null,
     });
+    if (Array.isArray(tData.supportStaff)) {
+      existingSupportStaffByCode.set(tDoc.id, tData.supportStaff);
+    }
     if (Array.isArray(tData.squad)) {
       for (const sp of tData.squad) {
         const url = sp.imageUrl?.trim();
@@ -883,6 +978,9 @@ export async function seedInitialTeamsAndState(
         ? activeById.get(prevLead.viceCaptainId) ?? null
         : null;
 
+    const preservedSupportStaff =
+      existingSupportStaffByCode.get(team.code) ?? team.supportStaff ?? [];
+
     batch.set(teamRef, {
       ...team,
       logoUrl: preservedLogo,
@@ -890,6 +988,7 @@ export async function seedInitialTeamsAndState(
       captainName: captainPlayer ? captainPlayer.name : null,
       viceCaptainId: viceCaptainPlayer ? viceCaptainPlayer.id : null,
       viceCaptainName: viceCaptainPlayer ? viceCaptainPlayer.name : null,
+      supportStaff: preservedSupportStaff,
       squad: preservedSquad,
     });
   }
@@ -1043,4 +1142,38 @@ export async function syncCskLivingstoneRetirement(
   });
 
   return { updated: true };
+}
+
+/**
+ * Populates `supportStaff` on any existing Firestore `teams/{code}` document
+ * that does not have a `supportStaff` array yet, leaving all squads, purses,
+ * logos, and existing staff edits intact.
+ */
+export async function syncMissingSupportStaff(
+  db: Firestore
+): Promise<{ updatedTeams: number }> {
+  const teamsSnap = await getDocs(collection(db, "teams"));
+  const defaultByCode = new Map(
+    INITIAL_IPL_2027_TEAMS.map((t) => [t.code, t.supportStaff ?? []])
+  );
+
+  const batch = writeBatch(db);
+  let updatedTeams = 0;
+
+  teamsSnap.forEach((tDoc) => {
+    const tData = tDoc.data() as Partial<TeamDoc>;
+    if (!Array.isArray(tData.supportStaff)) {
+      const seedStaff = defaultByCode.get(tDoc.id);
+      if (seedStaff) {
+        batch.update(tDoc.ref, { supportStaff: seedStaff });
+        updatedTeams += 1;
+      }
+    }
+  });
+
+  if (updatedTeams > 0) {
+    await batch.commit();
+  }
+
+  return { updatedTeams };
 }

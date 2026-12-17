@@ -128,6 +128,13 @@ export interface NewsItem {
   isManual?: boolean;
 }
 
+export interface SupportStaffMember {
+  id: string;
+  role: string;
+  name: string;
+  photoUrl?: string;
+}
+
 export interface TeamDoc {
   code: string;
   name: string;
@@ -142,6 +149,7 @@ export interface TeamDoc {
   captainName?: string | null;
   viceCaptainId?: string | null;
   viceCaptainName?: string | null;
+  supportStaff?: SupportStaffMember[];
   squad: SquadPlayer[];
 }
 

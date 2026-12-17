@@ -37,6 +37,21 @@ export async function deleteTradeBanner(db: Firestore): Promise<void> {
   await deleteDoc(doc(db, "trade_banner", "active"));
 }
 
+/**
+ * Deletes a single trade or injury replacement log document from
+ * `roster_transactions` cleanly without modifying team squads or purses.
+ */
+export async function deleteRosterTransactionLog(
+  db: Firestore,
+  transactionId: string
+): Promise<void> {
+  const cleanId = typeof transactionId === "string" ? transactionId.trim() : "";
+  if (!cleanId) {
+    throw new Error("Missing transaction log ID.");
+  }
+  await deleteDoc(doc(db, "roster_transactions", cleanId));
+}
+
 export interface TradeParams {
   teamACode: string;
   teamBCode: string;

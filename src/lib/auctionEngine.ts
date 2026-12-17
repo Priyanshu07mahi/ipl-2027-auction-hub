@@ -1,5 +1,6 @@
 import {
   collection,
+  deleteDoc,
   doc,
   Firestore,
   getDoc,
@@ -15,6 +16,7 @@ import {
   LiveAuctionDoc,
   PlayerRole,
   SquadPlayer,
+  SupportStaffMember,
   TeamDoc,
 } from "@/types/ipl";
 import { formatRupeesFromLakh } from "@/lib/formatters";
@@ -1207,4 +1209,49 @@ export async function updateTeamLeadership(
 
     return resolved;
   });
+}
+
+/**
+ * Persists a franchise's full Support Staff roster to `teams/{teamCode}`
+ * while cleaning whitespace and preserving valid photos.
+ */
+export async function saveTeamSupportStaff(
+  db: Firestore,
+  teamCode: string,
+  supportStaff: SupportStaffMember[]
+): Promise<SupportStaffMember[]> {
+  const sanitized: SupportStaffMember[] = supportStaff.map((member, idx) => ({
+    id:
+      member.id?.trim() ||
+      `staff-${teamCode.toLowerCase()}-${Date.now()}-${idx}`,
+    role: member.role.trim() || "Support Staff",
+    name: member.name.trim(),
+    photoUrl: member.photoUrl?.trim() ?? "",
+  }));
+
+  await runTransaction(db, async (tx) => {
+    const teamRef = doc(db, "teams", teamCode);
+    const snap = await tx.get(teamRef);
+    if (!snap.exists()) {
+      throw new Error(`Franchise ${teamCode} not found.`);
+    }
+    tx.update(teamRef, { supportStaff: sanitized });
+  });
+
+  return sanitized;
+}
+
+/**
+ * Deletes a single document from `activity_feed` cleanly without modifying
+ * squads, players, or auction state.
+ */
+export async function deleteActivityFeedItem(
+  db: Firestore,
+  activityId: string
+): Promise<void> {
+  const cleanId = typeof activityId === "string" ? activityId.trim() : "";
+  if (!cleanId) {
+    throw new Error("Missing activity entry ID.");
+  }
+  await deleteDoc(doc(db, "activity_feed", cleanId));
 }

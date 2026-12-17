@@ -21,7 +21,7 @@ import { PlayerRole, TeamDoc } from "@/types/ipl";
 import { PlayerAvatar } from "@/components/PlayerAvatar";
 
 export interface PhotoUploadTarget {
-  kind: "pool" | "squad";
+  kind: "pool" | "squad" | "staff";
   playerId: string;
   playerName: string;
   currentImageUrl?: string | null;
@@ -219,6 +219,20 @@ function PhotoUploadDialog({
           sp.id === target.playerId ? { ...sp, imageUrl: finalUrl } : sp
         );
         await updateDoc(teamRef, { squad: updatedSquad });
+      } else if (target.kind === "staff" && target.teamCode) {
+        const teamRef = doc(db, "teams", target.teamCode);
+        const snap = await getDoc(teamRef);
+        if (!snap.exists()) {
+          throw new Error(`Team ${target.teamCode} was not found.`);
+        }
+        const teamData = snap.data() as TeamDoc;
+        const staffList = Array.isArray(teamData.supportStaff)
+          ? teamData.supportStaff
+          : [];
+        const updatedStaff = staffList.map((st) =>
+          st.id === target.playerId ? { ...st, photoUrl: finalUrl } : st
+        );
+        await updateDoc(teamRef, { supportStaff: updatedStaff });
       }
 
       onSaved?.(finalUrl);
