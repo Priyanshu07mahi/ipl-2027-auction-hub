@@ -417,11 +417,22 @@ export function TeamSquadCard({
                               Traded Out
                             </span>
                           )}
-                          {player.acquiredType === "TRADED" && (
-                            <span className="inline-flex items-center rounded border border-indigo-500/40 bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-bold text-indigo-300">
-                              Traded
-                            </span>
-                          )}
+                          {player.acquiredType === "TRADED" && (() => {
+                            const fromTeam =
+                              player.tradedFromTeam?.trim() ||
+                              (player.replacementNote?.startsWith("Traded from ")
+                                ? player.replacementNote
+                                    .replace(/^Traded from\s+/i, "")
+                                    .trim()
+                                : "");
+                            return (
+                              <span className="inline-flex items-center rounded border border-indigo-500/40 bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-bold text-indigo-300">
+                                {fromTeam
+                                  ? `Traded from '${fromTeam}'`
+                                  : "Traded"}
+                              </span>
+                            );
+                          })()}
                           {player.acquiredType === "REPLACEMENT" && (
                             <span className="inline-flex items-center rounded border border-cyan-500/40 bg-cyan-500/15 px-1.5 py-0.5 text-[10px] font-bold text-cyan-200">
                               Replaced
@@ -450,7 +461,8 @@ export function TeamSquadCard({
 
                         {(player.availabilityNote ||
                           (player.replacementNote &&
-                            player.acquiredType !== "REPLACEMENT")) && (
+                            player.acquiredType !== "REPLACEMENT" &&
+                            player.acquiredType !== "TRADED")) && (
                           <p className="mt-1 text-[11px] text-amber-300/90">
                             {player.availabilityNote || player.replacementNote}
                           </p>

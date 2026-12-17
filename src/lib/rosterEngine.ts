@@ -1,5 +1,6 @@
 import {
   collection,
+  deleteDoc,
   doc,
   Firestore,
   runTransaction,
@@ -12,6 +13,7 @@ import {
   RosterTransaction,
   SquadPlayer,
   TeamDoc,
+  TradeBannerDoc,
   TradedPlayerSnapshot,
 } from "@/types/ipl";
 import { formatRupeesFromLakh } from "@/lib/formatters";
@@ -19,6 +21,21 @@ import { sanitizeTeamLeadership } from "@/lib/auctionEngine";
 
 const MAX_ACTIVE_SQUAD = 25;
 const MAX_ACTIVE_OVERSEAS = 8;
+export const TRADE_BANNER_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+export function isTradeBannerActive(
+  banner: TradeBannerDoc | null | undefined,
+  nowMs: number = Date.now()
+): boolean {
+  if (!banner) return false;
+  if (nowMs - banner.createdAt >= TRADE_BANNER_TTL_MS) return false;
+  if (nowMs >= banner.expiresAt) return false;
+  return true;
+}
+
+export async function deleteTradeBanner(db: Firestore): Promise<void> {
+  await deleteDoc(doc(db, "trade_banner", "active"));
+}
 
 export interface TradeParams {
   teamACode: string;
@@ -285,6 +302,7 @@ export async function validateAndExecuteTrade(
       priceLakh: preview.resolvedNewPricesLakh[p.id] ?? p.priceLakh,
       acquiredType: "TRADED",
       status: "ACTIVE",
+      tradedFromTeam: teamA.shortName,
       replacementNote: `Traded from ${teamA.shortName}`,
     }));
 
@@ -293,6 +311,7 @@ export async function validateAndExecuteTrade(
       priceLakh: preview.resolvedNewPricesLakh[p.id] ?? p.priceLakh,
       acquiredType: "TRADED",
       status: "ACTIVE",
+      tradedFromTeam: teamB.shortName,
       replacementNote: `Traded from ${teamB.shortName}`,
     }));
 
@@ -309,6 +328,7 @@ export async function validateAndExecuteTrade(
         ...(p.replacedPlayerName
           ? { previousReplacedPlayerName: p.replacedPlayerName }
           : {}),
+        ...(p.tradedFromTeam ? { previousTradedFromTeam: p.tradedFromTeam } : {}),
         priceLakh: p.priceLakh || 0,
         overseas: Boolean(p.overseas),
       })),
@@ -324,6 +344,7 @@ export async function validateAndExecuteTrade(
         ...(p.replacedPlayerName
           ? { previousReplacedPlayerName: p.replacedPlayerName }
           : {}),
+        ...(p.tradedFromTeam ? { previousTradedFromTeam: p.tradedFromTeam } : {}),
         priceLakh: p.priceLakh || 0,
         overseas: Boolean(p.overseas),
       })),
@@ -429,6 +450,63 @@ export async function validateAndExecuteTrade(
     };
     tx.set(newsRef, newsItem);
 
+    const bannerRef = doc(db, "trade_banner", "active");
+    const bannerDoc: TradeBannerDoc = {
+      id: "active",
+      transactionId: txRef.id,
+      headline: preview.isOneSidedCashDeal
+        ? `ALL-CASH TRADE: ${record.playersInvolved.join(", ")}`
+        : `OFFICIAL TRADE: ${teamA.shortName} ⇄ ${teamB.shortName}`,
+      summary: detailedSummary,
+      isOneSidedCashDeal: preview.isOneSidedCashDeal,
+      cashFromAToBLakh: cleanCash,
+      sideA: {
+        teamCode: teamA.code,
+        teamName: teamA.name,
+        teamShortName: teamA.shortName,
+        teamLogoUrl: teamA.logoUrl ?? null,
+        primaryColor: teamA.primaryColor,
+        secondaryColor: teamA.secondaryColor,
+        players: movedToB.map((p) => ({
+          id: p.id,
+          name: p.name,
+          role: p.role,
+          country: p.country,
+          overseas: Boolean(p.overseas),
+          imageUrl: p.imageUrl ?? "",
+          priceLakh: p.priceLakh || 0,
+          fromTeamCode: teamA.code,
+          fromTeamShortName: teamA.shortName,
+          toTeamCode: teamB.code,
+          toTeamShortName: teamB.shortName,
+        })),
+      },
+      sideB: {
+        teamCode: teamB.code,
+        teamName: teamB.name,
+        teamShortName: teamB.shortName,
+        teamLogoUrl: teamB.logoUrl ?? null,
+        primaryColor: teamB.primaryColor,
+        secondaryColor: teamB.secondaryColor,
+        players: movedToA.map((p) => ({
+          id: p.id,
+          name: p.name,
+          role: p.role,
+          country: p.country,
+          overseas: Boolean(p.overseas),
+          imageUrl: p.imageUrl ?? "",
+          priceLakh: p.priceLakh || 0,
+          fromTeamCode: teamB.code,
+          fromTeamShortName: teamB.shortName,
+          toTeamCode: teamA.code,
+          toTeamShortName: teamA.shortName,
+        })),
+      },
+      createdAt: now,
+      expiresAt: now + TRADE_BANNER_TTL_MS,
+    };
+    tx.set(bannerRef, bannerDoc);
+
     return record;
   });
 }
@@ -465,6 +543,12 @@ function restoreSquadPlayerFromSnapshot(
     delete next.replacedPlayerName;
   }
 
+  if (snapshot?.previousTradedFromTeam) {
+    next.tradedFromTeam = snapshot.previousTradedFromTeam;
+  } else {
+    delete next.tradedFromTeam;
+  }
+
   return next;
 }
 
@@ -475,9 +559,11 @@ export async function undoTradeTransaction(
   return runTransaction(db, async (tx) => {
     const txRef = doc(db, "roster_transactions", transactionId);
     const newsRef = doc(db, "news_feed", `trade-${transactionId}`);
-    const [txSnap, newsSnap] = await Promise.all([
+    const bannerRef = doc(db, "trade_banner", "active");
+    const [txSnap, newsSnap, bannerSnap] = await Promise.all([
       tx.get(txRef),
       tx.get(newsRef),
+      tx.get(bannerRef),
     ]);
 
     if (!txSnap.exists()) {
@@ -678,6 +764,12 @@ export async function undoTradeTransaction(
     });
     if (newsSnap.exists()) {
       tx.delete(newsRef);
+    }
+    if (
+      bannerSnap.exists() &&
+      (bannerSnap.data() as TradeBannerDoc).transactionId === transactionId
+    ) {
+      tx.delete(bannerRef);
     }
 
     return {

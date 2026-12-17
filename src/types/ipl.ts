@@ -38,6 +38,7 @@ export interface SquadPlayer {
   availabilityNote?: string;
   replacementNote?: string;
   replacedPlayerName?: string;
+  tradedFromTeam?: string;
 }
 
 export interface TradedPlayerSnapshot {
@@ -50,8 +51,46 @@ export interface TradedPlayerSnapshot {
   newPriceLakh: number;
   previousReplacementNote?: string;
   previousReplacedPlayerName?: string;
+  previousTradedFromTeam?: string;
   priceLakh: number;
   overseas: boolean;
+}
+
+export interface TradeBannerPlayer {
+  id: string;
+  name: string;
+  role: PlayerRole;
+  country: string;
+  overseas: boolean;
+  imageUrl: string;
+  priceLakh: number;
+  fromTeamCode: string;
+  fromTeamShortName: string;
+  toTeamCode: string;
+  toTeamShortName: string;
+}
+
+export interface TradeBannerSide {
+  teamCode: string;
+  teamName: string;
+  teamShortName: string;
+  teamLogoUrl: string | null;
+  primaryColor: string;
+  secondaryColor: string;
+  players: TradeBannerPlayer[];
+}
+
+export interface TradeBannerDoc {
+  id: string;
+  transactionId: string;
+  headline: string;
+  summary: string;
+  isOneSidedCashDeal: boolean;
+  cashFromAToBLakh: number;
+  sideA: TradeBannerSide;
+  sideB: TradeBannerSide;
+  createdAt: number;
+  expiresAt: number;
 }
 
 export interface RosterTransaction {

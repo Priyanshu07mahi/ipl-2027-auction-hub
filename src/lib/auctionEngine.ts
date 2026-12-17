@@ -904,12 +904,87 @@ export async function addCustomOrAcceleratedPlayer(
 }
 
 /**
- * Transitions the auction lifecycle to ENDED.
- * Safely returns any unresolved LIVE player back to UPCOMING and clears active
- * bidding state without deleting finalized team squads, player assignments,
- * or match schedule records.
+ * Marks all remaining players with status === "UPCOMING" as "UNSOLD"
+ * and clears any active LIVE lot without modifying already SOLD players or squads.
  */
-export async function endAuctionLifecycle(db: Firestore): Promise<void> {
+export async function markRemainingUpcomingAsUnsold(
+  db: Firestore
+): Promise<{ updatedCount: number }> {
+  await runTransaction(db, async (tx) => {
+    const liveRef = doc(db, "auction_state", "live");
+    const liveSnap = await tx.get(liveRef);
+    if (!liveSnap.exists()) return;
+    const live = liveSnap.data() as LiveAuctionDoc;
+
+    if (live.playerId) {
+      const playerRef = doc(db, "players", live.playerId);
+      const playerSnap = await tx.get(playerRef);
+      if (playerSnap.exists()) {
+        const pData = playerSnap.data() as AuctionPlayer;
+        if (pData.status === "LIVE") {
+          tx.update(playerRef, {
+            status: "UNSOLD",
+            soldTo: null,
+            soldPriceLakh: null,
+          });
+        }
+      }
+    }
+
+    if (live.status === "LIVE" || live.playerId) {
+      tx.set(liveRef, {
+        ...live,
+        status: live.status === "ENDED" ? "ENDED" : "WAITING",
+        playerId: null,
+        playerName: null,
+        role: null,
+        country: null,
+        overseas: false,
+        imageUrl: null,
+        basePriceLakh: 0,
+        currentBidLakh: 0,
+        leadingTeam: null,
+        bidHistory: [],
+        updatedAt: Date.now(),
+      });
+    }
+  });
+
+  const playersSnap = await getDocs(collection(db, "players"));
+  const upcomingDocs = playersSnap.docs.filter(
+    (d) => (d.data() as AuctionPlayer).status === "UPCOMING"
+  );
+
+  const CHUNK_SIZE = 450;
+  for (let i = 0; i < upcomingDocs.length; i += CHUNK_SIZE) {
+    const chunk = upcomingDocs.slice(i, i + CHUNK_SIZE);
+    const batch = writeBatch(db);
+    for (const playerDoc of chunk) {
+      batch.update(playerDoc.ref, {
+        status: "UNSOLD",
+        soldTo: null,
+        soldPriceLakh: null,
+      });
+    }
+    await batch.commit();
+  }
+
+  return { updatedCount: upcomingDocs.length };
+}
+
+/**
+ * Transitions the auction lifecycle to ENDED.
+ * Clears active bidding state without deleting finalized team squads, player
+ * assignments, or match schedule records. Optionally marks all remaining
+ * UPCOMING (and active LIVE) players as UNSOLD.
+ */
+export async function endAuctionLifecycle(
+  db: Firestore,
+  options?: { markRemainingUnsold?: boolean }
+): Promise<{ markedUnsoldCount: number }> {
+  const shouldMarkUnsold = Boolean(options?.markRemainingUnsold);
+  let liveMarkedUnsold = false;
+
   await runTransaction(db, async (tx) => {
     const liveRef = doc(db, "auction_state", "live");
     const liveSnap = await tx.get(liveRef);
@@ -922,12 +997,21 @@ export async function endAuctionLifecycle(db: Firestore): Promise<void> {
       const playerSnap = await tx.get(playerRef);
       if (playerSnap.exists()) {
         const pData = playerSnap.data() as AuctionPlayer;
-        if (pData.status === "LIVE" && pData.optedIn) {
-          tx.update(playerRef, {
-            status: "UPCOMING",
-            soldTo: null,
-            soldPriceLakh: null,
-          });
+        if (pData.status === "LIVE") {
+          if (shouldMarkUnsold) {
+            tx.update(playerRef, {
+              status: "UNSOLD",
+              soldTo: null,
+              soldPriceLakh: null,
+            });
+            liveMarkedUnsold = true;
+          } else if (pData.optedIn) {
+            tx.update(playerRef, {
+              status: "UPCOMING",
+              soldTo: null,
+              soldPriceLakh: null,
+            });
+          }
         }
       }
     }
@@ -955,6 +1039,13 @@ export async function endAuctionLifecycle(db: Firestore): Promise<void> {
 
     tx.set(liveRef, endedState);
   });
+
+  if (shouldMarkUnsold) {
+    const { updatedCount } = await markRemainingUpcomingAsUnsold(db);
+    return { markedUnsoldCount: updatedCount + (liveMarkedUnsold ? 1 : 0) };
+  }
+
+  return { markedUnsoldCount: 0 };
 }
 
 /**

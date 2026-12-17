@@ -43,6 +43,7 @@ import {
   canTeamBid,
   endAuctionLifecycle,
   getNextBidLakh,
+  markRemainingUpcomingAsUnsold,
   placeTeamBid,
   putPlayerUnderHammer,
   reAuctionUnsoldPlayer,
@@ -59,12 +60,14 @@ import {
   undoLastBid,
   updateTeamLeadership,
 } from "@/lib/auctionEngine";
+import { deleteTradeBanner, isTradeBannerActive } from "@/lib/rosterEngine";
 import { formatCountdownMmSs } from "@/components/BreakCountdownOverlay";
 import {
   AuctionPlayer,
   LiveAuctionDoc,
   PlayerRole,
   TeamDoc,
+  TradeBannerDoc,
 } from "@/types/ipl";
 import { PlayerAvatar } from "@/components/PlayerAvatar";
 import { TeamLogoBadge } from "@/components/TeamLogoBadge";
@@ -73,6 +76,7 @@ interface AdminAuctionConsoleProps {
   teams: TeamDoc[];
   players: AuctionPlayer[];
   liveState: LiveAuctionDoc | null;
+  tradeBanner?: TradeBannerDoc | null;
   onNotice?: (notice: { kind: "success" | "error"; text: string }) => void;
   onLocalTrumpetTriggered?: (cueId: string) => void;
 }
@@ -119,6 +123,7 @@ export function AdminAuctionConsole({
   teams,
   players,
   liveState,
+  tradeBanner,
   onNotice,
   onLocalTrumpetTriggered,
 }: AdminAuctionConsoleProps) {
@@ -130,8 +135,16 @@ export function AdminAuctionConsole({
   );
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [lifecycleModal, setLifecycleModal] = useState<
-    null | "END_AUCTION" | "RESTART_NEXT_YEAR" | "RESET_TEST_BIDS"
+    | null
+    | "END_AUCTION"
+    | "RESTART_NEXT_YEAR"
+    | "RESET_TEST_BIDS"
+    | "MARK_UPCOMING_UNSOLD"
   >(null);
+  const [markRemainingUnsoldOnEnd, setMarkRemainingUnsoldOnEnd] =
+    useState(true);
+  const [confirmDeleteTradeBanner, setConfirmDeleteTradeBanner] =
+    useState(false);
   const [confirmGoLive, setConfirmGoLive] = useState(false);
   const [confirmAccelerated, setConfirmAccelerated] = useState(false);
   const [highlightedPlayerId, setHighlightedPlayerId] = useState<string | null>(
@@ -189,6 +202,11 @@ export function AdminAuctionConsole({
 
   const isAuctionEnded = liveState?.status === "ENDED";
   const isLive = liveState?.status === "LIVE" && Boolean(liveState.playerId);
+  const totalUpcomingCount = useMemo(
+    () => players.filter((p) => p.status === "UPCOMING").length,
+    [players]
+  );
+  const hasActiveTradeBanner = isTradeBannerActive(tradeBanner);
   const bidHistory = Array.isArray(liveState?.bidHistory)
     ? liveState.bidHistory
     : [];
@@ -701,8 +719,75 @@ export function AdminAuctionConsole({
               Reset All Test Bids
             </button>
           )}
+
+          <button
+            type="button"
+            disabled={Boolean(busyAction) || totalUpcomingCount === 0}
+            onClick={() => setLifecycleModal("MARK_UPCOMING_UNSOLD")}
+            className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-slate-600 bg-slate-800/80 px-3 py-2 text-xs font-bold text-slate-200 transition hover:border-amber-400/50 hover:text-amber-200 disabled:opacity-40 sm:min-h-0 sm:w-auto sm:py-1.5"
+          >
+            <Ban className="h-3.5 w-3.5 text-slate-300" />
+            Mark Upcoming Unsold ({totalUpcomingCount})
+          </button>
         </div>
       </div>
+
+      {/* Active Trade Spotlight Banner Quick Dismiss */}
+      {hasActiveTradeBanner && tradeBanner && (
+        <div className="flex flex-col gap-3 rounded-2xl border border-indigo-400/40 bg-indigo-500/10 p-3.5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0">
+            <div className="text-[10px] font-black uppercase tracking-wider text-indigo-200">
+              Live Trade Spotlight Banner Active •{" "}
+              {tradeBanner.headline}
+            </div>
+            <p className="mt-0.5 truncate text-xs text-slate-300">
+              {tradeBanner.summary}
+            </p>
+          </div>
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            {!confirmDeleteTradeBanner ? (
+              <button
+                type="button"
+                disabled={Boolean(busyAction)}
+                onClick={() => setConfirmDeleteTradeBanner(true)}
+                className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-rose-500/45 bg-rose-500/15 px-3 py-1.5 text-xs font-bold text-rose-200 transition hover:bg-rose-500/25 disabled:opacity-40"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Delete Trade Banner
+              </button>
+            ) : (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={Boolean(busyAction)}
+                  onClick={() =>
+                    db &&
+                    runEngineAction(
+                      "delete-trade-banner",
+                      async () => {
+                        await deleteTradeBanner(db!);
+                        setConfirmDeleteTradeBanner(false);
+                      },
+                      "Trade spotlight banner deleted (squad rosters preserved)."
+                    )
+                  }
+                  className="min-h-[40px] rounded-lg bg-rose-500 px-3 py-1.5 text-xs font-black text-white hover:bg-rose-400 disabled:opacity-50"
+                >
+                  Confirm Delete Banner
+                </button>
+                <button
+                  type="button"
+                  disabled={Boolean(busyAction)}
+                  onClick={() => setConfirmDeleteTradeBanner(false)}
+                  className="min-h-[40px] rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-300 hover:bg-slate-800"
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Auction Break Controller Panel */}
       <div className="rounded-2xl border border-cyan-500/25 bg-slate-900/65 p-4 backdrop-blur-md">
@@ -1904,6 +1989,8 @@ export function AdminAuctionConsole({
                     <Flag className="h-5 w-5" />
                   ) : lifecycleModal === "RESTART_NEXT_YEAR" ? (
                     <RefreshCw className="h-5 w-5" />
+                  ) : lifecycleModal === "MARK_UPCOMING_UNSOLD" ? (
+                    <Ban className="h-5 w-5" />
                   ) : (
                     <ShieldAlert className="h-5 w-5" />
                   )}
@@ -1916,7 +2003,9 @@ export function AdminAuctionConsole({
                     ? "Confirm Auction Ended?"
                     : lifecycleModal === "RESTART_NEXT_YEAR"
                       ? "Restart Auction for Next Year?"
-                      : "Confirm Reset All Test Bids?"}
+                      : lifecycleModal === "MARK_UPCOMING_UNSOLD"
+                        ? "Mark Remaining Upcoming as Unsold?"
+                        : "Confirm Reset All Test Bids?"}
                 </h3>
               </div>
               <button
@@ -1932,11 +2021,31 @@ export function AdminAuctionConsole({
 
             <p className="mt-3 text-xs leading-relaxed text-slate-300">
               {lifecycleModal === "END_AUCTION"
-                ? "Closes live bidding on the public hub and returns any active lot to UPCOMING. Sold players, Top Buys, squads, News, Feed, and Schedule stay intact."
+                ? "Closes live bidding on the public hub. Sold players, Top Buys, squads, News, Feed, and Schedule stay intact."
                 : lifecycleModal === "RESTART_NEXT_YEAR"
                   ? "Exits ENDED status, starts a fresh WAITING / NORMAL cycle, and re-opens the live auction stage and bidding controls."
-                  : "WARNING: Wipes all test bids, restores all 10 pre-auction purses and slots, and sets non-opted-out players back to UPCOMING (player photos and team logos are kept)."}
+                  : lifecycleModal === "MARK_UPCOMING_UNSOLD"
+                    ? `Marks all ${totalUpcomingCount} remaining UPCOMING players as UNSOLD and clears any active live lot without changing SOLD players or franchise squads.`
+                    : "WARNING: Wipes all test bids, restores all 10 pre-auction purses and slots, and sets non-opted-out players back to UPCOMING (player photos and team logos are kept)."}
             </p>
+
+            {lifecycleModal === "END_AUCTION" && (
+              <label className="mt-3 flex cursor-pointer items-center gap-2.5 rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-2.5 text-xs text-slate-200">
+                <input
+                  type="checkbox"
+                  checked={markRemainingUnsoldOnEnd}
+                  onChange={(e) =>
+                    setMarkRemainingUnsoldOnEnd(e.target.checked)
+                  }
+                  className="h-4 w-4 rounded border-slate-700 bg-slate-900 accent-indigo-500"
+                />
+                <span>
+                  Also mark all remaining{" "}
+                  <strong>UPCOMING ({totalUpcomingCount})</strong> players as{" "}
+                  <strong>UNSOLD</strong>
+                </span>
+              </label>
+            )}
 
             <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
               <button
@@ -1954,11 +2063,17 @@ export function AdminAuctionConsole({
                   if (!db) return;
                   if (lifecycleModal === "END_AUCTION") {
                     void runEngineAction("end-auction", async () => {
-                      await endAuctionLifecycle(db!);
+                      const { markedUnsoldCount } = await endAuctionLifecycle(
+                        db!,
+                        { markRemainingUnsold: markRemainingUnsoldOnEnd }
+                      );
                       setLifecycleModal(null);
                       onNotice?.({
                         kind: "success",
-                        text: "Auction marked ENDED. Live bidding closed while all results, squads, News, and Schedule stay preserved.",
+                        text:
+                          markedUnsoldCount > 0
+                            ? `Auction marked ENDED and ${markedUnsoldCount} remaining player(s) marked UNSOLD.`
+                            : "Auction marked ENDED. Live bidding closed while all results, squads, News, and Schedule stay preserved.",
                       });
                     });
                   } else if (lifecycleModal === "RESTART_NEXT_YEAR") {
@@ -1968,6 +2083,16 @@ export function AdminAuctionConsole({
                       onNotice?.({
                         kind: "success",
                         text: "Fresh auction cycle initialized! Live auction stage is now active on /.",
+                      });
+                    });
+                  } else if (lifecycleModal === "MARK_UPCOMING_UNSOLD") {
+                    void runEngineAction("mark-upcoming-unsold", async () => {
+                      const { updatedCount } =
+                        await markRemainingUpcomingAsUnsold(db!);
+                      setLifecycleModal(null);
+                      onNotice?.({
+                        kind: "success",
+                        text: `Marked ${updatedCount} remaining UPCOMING player${updatedCount === 1 ? "" : "s"} as UNSOLD.`,
                       });
                     });
                   } else {
@@ -1986,7 +2111,9 @@ export function AdminAuctionConsole({
                     ? "bg-indigo-500 text-white hover:bg-indigo-400"
                     : lifecycleModal === "RESTART_NEXT_YEAR"
                       ? "bg-emerald-500 text-slate-950 hover:bg-emerald-400"
-                      : "bg-rose-500 text-white hover:bg-rose-400"
+                      : lifecycleModal === "MARK_UPCOMING_UNSOLD"
+                        ? "bg-amber-500 text-slate-950 hover:bg-amber-400"
+                        : "bg-rose-500 text-white hover:bg-rose-400"
                 }`}
               >
                 {busyAction
@@ -1995,7 +2122,9 @@ export function AdminAuctionConsole({
                     ? "Yes, End Auction"
                     : lifecycleModal === "RESTART_NEXT_YEAR"
                       ? "Yes, Restart for Next Year"
-                      : "Yes, Wipe Test Bids"}
+                      : lifecycleModal === "MARK_UPCOMING_UNSOLD"
+                        ? "Yes, Mark All Unsold"
+                        : "Yes, Wipe Test Bids"}
               </button>
             </div>
           </div>

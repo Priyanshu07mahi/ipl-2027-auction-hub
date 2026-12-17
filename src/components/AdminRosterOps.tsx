@@ -9,11 +9,15 @@ import {
   History,
   RotateCcw,
   Search,
+  Sparkles,
+  Trash2,
   UserPlus,
 } from "lucide-react";
 import { db } from "@/lib/firebase";
 import { formatRupeesFromLakh } from "@/lib/formatters";
 import {
+  deleteTradeBanner,
+  isTradeBannerActive,
   previewInjuryReplacement,
   previewTrade,
   undoTradeTransaction,
@@ -25,6 +29,7 @@ import {
   PlayerRole,
   RosterTransaction,
   TeamDoc,
+  TradeBannerDoc,
 } from "@/types/ipl";
 import { PlayerAvatar } from "@/components/PlayerAvatar";
 import { TeamLogoBadge } from "@/components/TeamLogoBadge";
@@ -33,6 +38,7 @@ interface AdminRosterOpsProps {
   teams: TeamDoc[];
   players: AuctionPlayer[];
   transactions: RosterTransaction[];
+  tradeBanner?: TradeBannerDoc | null;
   onNotice?: (notice: { kind: "success" | "error"; text: string }) => void;
 }
 
@@ -48,6 +54,7 @@ export function AdminRosterOps({
   teams,
   players,
   transactions,
+  tradeBanner,
   onNotice,
 }: AdminRosterOpsProps) {
   // --- TRADE STATE ---
@@ -80,6 +87,12 @@ export function AdminRosterOps({
   // --- UNDO TRADE STATE ---
   const [confirmUndoTxId, setConfirmUndoTxId] = useState<string | null>(null);
   const [undoingTxId, setUndoingTxId] = useState<string | null>(null);
+
+  // --- TRADE BANNER DELETE STATE ---
+  const [confirmDeleteBanner, setConfirmDeleteBanner] = useState(false);
+  const [deletingBanner, setDeletingBanner] = useState(false);
+
+  const hasActiveTradeBanner = isTradeBannerActive(tradeBanner);
 
   const teamA = useMemo(
     () => teams.find((t) => t.code === teamACode) ?? teams[0] ?? null,
@@ -320,6 +333,29 @@ export function AdminRosterOps({
     }
   }
 
+  async function handleDeleteTradeBanner() {
+    if (!db) return;
+    setDeletingBanner(true);
+    try {
+      await deleteTradeBanner(db);
+      setConfirmDeleteBanner(false);
+      onNotice?.({
+        kind: "success",
+        text: "Trade spotlight banner removed from the public portal. Squad rosters were not changed.",
+      });
+    } catch (err) {
+      onNotice?.({
+        kind: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : "Failed to delete trade banner.",
+      });
+    } finally {
+      setDeletingBanner(false);
+    }
+  }
+
   if (teams.length < 2) {
     return (
       <div className="mt-5 rounded-2xl border border-dashed border-slate-800 bg-slate-900/50 p-10 text-center text-sm text-slate-400">
@@ -331,6 +367,61 @@ export function AdminRosterOps({
 
   return (
     <div className="mt-5 space-y-6 overflow-x-hidden">
+      {/* ACTIVE TRADE SPOTLIGHT BANNER MANAGEMENT */}
+      {hasActiveTradeBanner && tradeBanner && (
+        <section className="flex flex-col gap-3 rounded-2xl border border-indigo-400/40 bg-indigo-500/10 p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0">
+            <div className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-indigo-200">
+              <Sparkles className="h-3.5 w-3.5 text-amber-300" />
+              Active Public Trade Spotlight Banner (Auto-expires{" "}
+              {new Date(tradeBanner.expiresAt).toLocaleDateString()})
+            </div>
+            <p className="mt-1 text-xs font-bold text-white">
+              {tradeBanner.headline}
+            </p>
+            <p className="mt-0.5 text-[11px] text-slate-300">
+              {tradeBanner.summary}
+            </p>
+          </div>
+
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            {!confirmDeleteBanner ? (
+              <button
+                type="button"
+                disabled={deletingBanner}
+                onClick={() => setConfirmDeleteBanner(true)}
+                className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-rose-500/45 bg-rose-500/15 px-3.5 py-2 text-xs font-bold text-rose-200 transition hover:bg-rose-500/25 disabled:opacity-40 sm:min-h-0"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Delete Trade Banner
+              </button>
+            ) : (
+              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-rose-500/45 bg-slate-950/90 p-2">
+                <span className="text-[11px] font-semibold text-rose-200">
+                  Remove banner only (keep squads)?
+                </span>
+                <button
+                  type="button"
+                  disabled={deletingBanner}
+                  onClick={handleDeleteTradeBanner}
+                  className="min-h-[40px] rounded-lg bg-rose-500 px-3 py-1.5 text-xs font-black text-white hover:bg-rose-400 disabled:opacity-50 sm:min-h-0"
+                >
+                  {deletingBanner ? "Deleting..." : "Confirm Delete"}
+                </button>
+                <button
+                  type="button"
+                  disabled={deletingBanner}
+                  onClick={() => setConfirmDeleteBanner(false)}
+                  className="min-h-[40px] rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-300 hover:bg-slate-800 sm:min-h-0"
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+
       {/* A. TWO-TEAM TRADE WINDOW */}
       <section className="rounded-2xl border border-indigo-500/25 bg-slate-900/65 p-4 shadow-[0_8px_32px_rgba(0,0,0,0.4)] backdrop-blur-md sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">

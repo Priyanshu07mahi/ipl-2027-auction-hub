@@ -109,9 +109,12 @@ function getStatusAcquisitionLabel(player: SquadPlayer): string {
   }
 
   if (player.acquiredType === "TRADED") {
-    parts.push(
-      player.replacementNote ? `Traded (${player.replacementNote})` : "Traded"
-    );
+    const fromTeam =
+      player.tradedFromTeam?.trim() ||
+      (player.replacementNote?.startsWith("Traded from ")
+        ? player.replacementNote.replace(/^Traded from\s+/i, "").trim()
+        : "");
+    parts.push(fromTeam ? `Traded from '${fromTeam}'` : "Traded");
   } else if (player.acquiredType === "REPLACEMENT") {
     parts.push(
       player.replacedPlayerName

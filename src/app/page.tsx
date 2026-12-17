@@ -56,6 +56,7 @@ import {
   PlayerRole,
   RosterTransaction,
   TeamDoc,
+  TradeBannerDoc,
 } from "@/types/ipl";
 import { PlayerAvatar } from "@/components/PlayerAvatar";
 import { TeamLogoBadge } from "@/components/TeamLogoBadge";
@@ -71,6 +72,7 @@ import {
 import { BreakCountdownOverlay } from "@/components/BreakCountdownOverlay";
 import { AuctionStartOverlay } from "@/components/AuctionStartOverlay";
 import { AcceleratedStartOverlay } from "@/components/AcceleratedStartOverlay";
+import { TradeSpotlightBanner } from "@/components/TradeSpotlightBanner";
 
 type PublicTab =
   | "overview"
@@ -201,7 +203,11 @@ export default function HomePage() {
     number | null
   >(null);
   const [trumpetPlaying, setTrumpetPlaying] = useState(false);
+  const [tradeBanner, setTradeBanner] = useState<TradeBannerDoc | null>(null);
+  const [bannerNowMs, setBannerNowMs] = useState<number | null>(null);
 
+  const teamsSectionRef = useRef<HTMLDivElement | null>(null);
+  const scheduleSectionRef = useRef<HTMLDivElement | null>(null);
   const hasInitialLiveSnapshotRef = useRef(false);
   const lastHandledHammerKeyRef = useRef<string | null>(null);
   const lastHandledStartAtRef = useRef<number | null>(null);
@@ -383,6 +389,21 @@ export default function HomePage() {
       (err) => setListenerError(err.message)
     );
 
+    const unsubTradeBanner = onSnapshot(
+      doc(db, "trade_banner", "active"),
+      (snap) => {
+        if (snap.exists()) {
+          setTradeBanner(snap.data() as TradeBannerDoc);
+          setBannerNowMs(Date.now());
+        } else {
+          setTradeBanner(null);
+        }
+      },
+      () => {
+        setTradeBanner(null);
+      }
+    );
+
     return () => {
       unsubLive();
       unsubTeams();
@@ -391,8 +412,23 @@ export default function HomePage() {
       unsubRoster();
       unsubNews();
       unsubMatches();
+      unsubTradeBanner();
     };
   }, [configured]);
+
+  useEffect(() => {
+    if (!tradeBanner) return;
+    const initTimer = window.setTimeout(() => {
+      setBannerNowMs(Date.now());
+    }, 0);
+    const interval = window.setInterval(() => {
+      setBannerNowMs(Date.now());
+    }, 60_000);
+    return () => {
+      window.clearTimeout(initTimer);
+      window.clearInterval(interval);
+    };
+  }, [tradeBanner]);
 
   const auctionFeed = useMemo(
     () =>
@@ -711,6 +747,32 @@ export default function HomePage() {
       .filter((entry) => !hasSquadFilters || entry.matchingPlayers.length > 0);
   }, [teams, squadSearch, squadStatusFilter, squadRoleFilter, hasSquadFilters]);
 
+  function handleJumpToTab(
+    targetTab: "teams" | "schedule",
+    e?: React.MouseEvent<HTMLButtonElement>
+  ) {
+    e?.preventDefault();
+    e?.stopPropagation();
+    if (targetTab === "teams") {
+      setSquadSearch("");
+      setSquadStatusFilter("ALL");
+      setSquadRoleFilter("ALL");
+    } else {
+      setScheduleFilter("ALL");
+      setScheduleTeamFilter("ALL");
+    }
+    setActiveTab(targetTab);
+    window.requestAnimationFrame(() => {
+      window.setTimeout(() => {
+        const targetEl =
+          targetTab === "teams"
+            ? teamsSectionRef.current
+            : scheduleSectionRef.current;
+        targetEl?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 60);
+    });
+  }
+
   async function handleExportAllSquadsPdf() {
     if (teams.length === 0) return;
     setExportingAllPdf(true);
@@ -804,15 +866,15 @@ export default function HomePage() {
           <div className="flex shrink-0 flex-wrap gap-2">
             <button
               type="button"
-              onClick={() => setActiveTab("teams")}
-              className="min-h-[44px] rounded-xl border border-amber-400/50 bg-amber-500/15 px-3.5 py-2 text-xs font-bold text-amber-200 transition hover:bg-amber-500/25 sm:min-h-0"
+              onClick={(e) => handleJumpToTab("teams", e)}
+              className="min-h-[44px] cursor-pointer rounded-xl border border-amber-400/50 bg-amber-500/15 px-3.5 py-2 text-xs font-bold text-amber-200 transition hover:bg-amber-500/25 sm:min-h-0"
             >
               View Present Squads
             </button>
             <button
               type="button"
-              onClick={() => setActiveTab("schedule")}
-              className="min-h-[44px] rounded-xl border border-sky-400/50 bg-sky-500/15 px-3.5 py-2 text-xs font-bold text-sky-200 transition hover:bg-sky-500/25 sm:min-h-0"
+              onClick={(e) => handleJumpToTab("schedule", e)}
+              className="min-h-[44px] cursor-pointer rounded-xl border border-sky-400/50 bg-sky-500/15 px-3.5 py-2 text-xs font-bold text-sky-200 transition hover:bg-sky-500/25 sm:min-h-0"
             >
               Upcoming Schedule
             </button>
@@ -870,6 +932,9 @@ export default function HomePage() {
           />
         </>
       )}
+
+      {/* Live Official Trade Spotlight Banner (auto-expires in 7 days or on next trade) */}
+      <TradeSpotlightBanner banner={tradeBanner} nowMs={bannerNowMs} />
 
       {/* Top Auction Buys Leaderboard */}
       <section className="mt-4 rounded-2xl border border-amber-500/20 bg-slate-900/65 p-4 shadow-[0_8px_32px_rgba(0,0,0,0.4)] backdrop-blur-md sm:p-5">
@@ -1669,7 +1734,11 @@ export default function HomePage() {
 
       {/* TAB: TEAMS & SQUADS */}
       {activeTab === "teams" && (
-        <div className="mt-5 space-y-4">
+        <div
+          ref={teamsSectionRef}
+          id="present-squads-section"
+          className="mt-5 scroll-mt-4 space-y-4"
+        >
           {teams.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-slate-800 bg-slate-900/50 p-10 text-center text-sm text-slate-400">
               No franchise documents found. Seed the 10 teams from{" "}
@@ -2146,7 +2215,11 @@ export default function HomePage() {
 
       {/* TAB: SCHEDULE, SCORES & PLAYOFFS BRACKET */}
       {activeTab === "schedule" && (
-        <div className="mt-5 space-y-5">
+        <div
+          ref={scheduleSectionRef}
+          id="upcoming-schedule-section"
+          className="mt-5 scroll-mt-4 space-y-5"
+        >
           {matches.length === 0 ? (
             <div className="rounded-2xl border border-amber-500/35 bg-gradient-to-br from-slate-900/85 via-[#0b132b]/85 to-slate-950/90 p-6 text-center shadow-[0_12px_36px_rgba(0,0,0,0.45)] backdrop-blur-md sm:p-10">
               <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-amber-400/40 bg-amber-500/15 text-amber-300">

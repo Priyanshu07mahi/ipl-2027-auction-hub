@@ -64,6 +64,7 @@ import {
   RosterTransaction,
   SquadPlayer,
   TeamDoc,
+  TradeBannerDoc,
 } from "@/types/ipl";
 import { PlayerAvatar } from "@/components/PlayerAvatar";
 import {
@@ -251,6 +252,7 @@ export default function AdminPage() {
   >([]);
   const [newsItems, setNewsItems] = useState<NewsItem[]>([]);
   const [matches, setMatches] = useState<MatchDoc[]>([]);
+  const [tradeBanner, setTradeBanner] = useState<TradeBannerDoc | null>(null);
 
   // Feedback banners
   const [banner, setBanner] = useState<{
@@ -416,6 +418,13 @@ export default function AdminPage() {
       setMatches(list);
     });
 
+    const unsubTradeBanner = onSnapshot(
+      doc(db, "trade_banner", "active"),
+      (snap) => {
+        setTradeBanner(snap.exists() ? (snap.data() as TradeBannerDoc) : null);
+      }
+    );
+
     return () => {
       unsubLive();
       unsubTeams();
@@ -423,6 +432,7 @@ export default function AdminPage() {
       unsubRoster();
       unsubNews();
       unsubMatches();
+      unsubTradeBanner();
     };
   }, [configured, user]);
 
@@ -1082,6 +1092,7 @@ export default function AdminPage() {
           teams={teams}
           players={players}
           liveState={liveState}
+          tradeBanner={tradeBanner}
           onNotice={setBanner}
           onLocalTrumpetTriggered={handleLocalTrumpetTriggered}
         />
@@ -2161,11 +2172,24 @@ export default function AdminPage() {
                                         Traded Out
                                       </span>
                                     )}
-                                    {sp.acquiredType === "TRADED" && (
-                                      <span className="rounded border border-indigo-500/40 bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-bold text-indigo-300">
-                                        Traded
-                                      </span>
-                                    )}
+                                    {sp.acquiredType === "TRADED" && (() => {
+                                      const fromTeam =
+                                        sp.tradedFromTeam?.trim() ||
+                                        (sp.replacementNote?.startsWith(
+                                          "Traded from "
+                                        )
+                                          ? sp.replacementNote
+                                              .replace(/^Traded from\s+/i, "")
+                                              .trim()
+                                          : "");
+                                      return (
+                                        <span className="rounded border border-indigo-500/40 bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-bold text-indigo-300">
+                                          {fromTeam
+                                            ? `Traded from '${fromTeam}'`
+                                            : "Traded"}
+                                        </span>
+                                      );
+                                    })()}
                                     {sp.acquiredType === "REPLACEMENT" && (
                                       <span className="rounded border border-cyan-500/40 bg-cyan-500/15 px-1.5 py-0.5 text-[10px] font-bold text-cyan-200">
                                         Replaced
@@ -2197,7 +2221,8 @@ export default function AdminPage() {
                                     {sp.availabilityNote
                                       ? ` • ${sp.availabilityNote}`
                                       : sp.replacementNote &&
-                                          sp.acquiredType !== "REPLACEMENT"
+                                          sp.acquiredType !== "REPLACEMENT" &&
+                                          sp.acquiredType !== "TRADED"
                                         ? ` • ${sp.replacementNote}`
                                         : ""}
                                   </div>
@@ -2295,6 +2320,7 @@ export default function AdminPage() {
           teams={teams}
           players={players}
           transactions={rosterTransactions}
+          tradeBanner={tradeBanner}
           onNotice={setBanner}
         />
       )}
