@@ -50,6 +50,11 @@ import {
 import { playIplTrumpetCue } from "@/lib/soundEffects";
 import { sanitizeTeamLeadership } from "@/lib/auctionEngine";
 import {
+  isIndiaCricketMatch,
+  resolveEffectiveMatchStatus,
+} from "@/lib/matchesEngine";
+import { CricketMatchDoc } from "@/types/matches";
+import {
   ActivityItem,
   AuctionPlayer,
   AuctionPlayerStatus,
@@ -211,6 +216,7 @@ export default function HomePage() {
   const [trumpetPlaying, setTrumpetPlaying] = useState(false);
   const [tradeBanner, setTradeBanner] = useState<TradeBannerDoc | null>(null);
   const [bannerNowMs, setBannerNowMs] = useState<number | null>(null);
+  const [cricketMatches, setCricketMatches] = useState<CricketMatchDoc[]>([]);
   const [activeOverviewTarget, setActiveOverviewTarget] = useState<
     "home" | "live" | "top-buys"
   >("home");
@@ -421,6 +427,18 @@ export default function HomePage() {
       }
     );
 
+    const unsubCricketMatches = onSnapshot(
+      collection(db, "cricket_matches"),
+      (snap) => {
+        const list = snap.docs.map((d) => ({
+          ...(d.data() as CricketMatchDoc),
+          id: d.id,
+        }));
+        setCricketMatches(list);
+      },
+      () => setCricketMatches([])
+    );
+
     return () => {
       unsubLive();
       unsubTeams();
@@ -430,22 +448,46 @@ export default function HomePage() {
       unsubNews();
       unsubMatches();
       unsubTradeBanner();
+      unsubCricketMatches();
     };
   }, [configured]);
 
   useEffect(() => {
-    if (!tradeBanner) return;
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const tabParam = params.get("tab");
+    const validTabs: PublicTab[] = [
+      "overview",
+      "schedule",
+      "points",
+      "news",
+      "sets",
+      "teams",
+      "players",
+      "roster_ops",
+      "feed",
+    ];
+    if (tabParam && validTabs.includes(tabParam as PublicTab)) {
+      const targetTab = tabParam as PublicTab;
+      const t = window.setTimeout(() => {
+        setActiveTab(targetTab);
+      }, 0);
+      return () => window.clearTimeout(t);
+    }
+  }, []);
+
+  useEffect(() => {
     const initTimer = window.setTimeout(() => {
       setBannerNowMs(Date.now());
     }, 0);
     const interval = window.setInterval(() => {
       setBannerNowMs(Date.now());
-    }, 60_000);
+    }, 30_000);
     return () => {
       window.clearTimeout(initTimer);
       window.clearInterval(interval);
     };
-  }, [tradeBanner]);
+  }, []);
 
   const auctionFeed = useMemo(
     () =>
@@ -771,10 +813,27 @@ export default function HomePage() {
     e?.preventDefault();
     e?.stopPropagation();
 
-    if (target === "home") {
-      setActiveOverviewTarget("home");
+    if (target === "home" || target === "auction") {
+      setActiveOverviewTarget(target === "auction" ? "live" : "home");
       setActiveTab("overview");
-      window.scrollTo({ top: 0, behavior: "smooth" });
+      if (target === "home") {
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      } else if (liveStageSectionRef.current) {
+        window.requestAnimationFrame(() => {
+          window.setTimeout(() => {
+            liveStageSectionRef.current?.scrollIntoView({
+              behavior: "smooth",
+              block: "start",
+            });
+          }, 60);
+        });
+      } else {
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
+      return;
+    }
+
+    if (target === "matches") {
       return;
     }
 
@@ -819,7 +878,10 @@ export default function HomePage() {
     window.requestAnimationFrame(() => {
       window.setTimeout(() => {
         const sectionMap: Record<
-          Exclude<PortalNavTarget, "home" | "live" | "top-buys">,
+          Exclude<
+            PortalNavTarget,
+            "home" | "live" | "top-buys" | "matches" | "auction"
+          >,
           HTMLElement | null
         > = {
           teams: teamsSectionRef.current,
@@ -860,6 +922,31 @@ export default function HomePage() {
       setExportingAllPdf(false);
     }
   }
+
+  const liveCricketMatchesCount = useMemo(
+    () =>
+      cricketMatches.filter(
+        (m) => resolveEffectiveMatchStatus(m, bannerNowMs) === "LIVE"
+      ).length,
+    [cricketMatches, bannerNowMs]
+  );
+
+  const featuredCricketMatches = useMemo(() => {
+    const live = cricketMatches.filter(
+      (m) => resolveEffectiveMatchStatus(m, bannerNowMs) === "LIVE"
+    );
+    const upcoming = cricketMatches
+      .filter(
+        (m) => resolveEffectiveMatchStatus(m, bannerNowMs) === "UPCOMING"
+      )
+      .sort((a, b) => {
+        const aInd = isIndiaCricketMatch(a) ? 0 : 1;
+        const bInd = isIndiaCricketMatch(b) ? 0 : 1;
+        if (aInd !== bInd) return aInd - bInd;
+        return (a.startTimeMs || 0) - (b.startTimeMs || 0);
+      });
+    return [...live, ...upcoming].slice(0, 3);
+  }, [cricketMatches, bannerNowMs]);
 
   if (!configured) {
     return (
@@ -929,8 +1016,10 @@ export default function HomePage() {
 
       {/* Sleek Sticky Desktop Bar + Mobile Bottom Nav & Drawer */}
       <PortalNavMenu
+        mode="auction"
         activeTarget={activePortalTarget}
         isAuctionEnded={isAuctionEnded}
+        liveMatchesCount={liveCricketMatchesCount}
         counts={{
           teams: teams.length,
           feed: auctionFeed.length,
@@ -942,6 +1031,73 @@ export default function HomePage() {
         }}
         onNavigate={handlePortalNavigate}
       />
+
+      {/* Live & Upcoming Matches Spotlight Strip */}
+      {featuredCricketMatches.length > 0 && (
+        <section
+          aria-label="Live and upcoming cricket matches strip"
+          className="mb-4 rounded-2xl border border-emerald-500/30 bg-slate-900/70 p-3.5 shadow-[0_8px_28px_rgba(0,0,0,0.4)] backdrop-blur-md"
+        >
+          <div className="mb-2.5 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-400" />
+              <span className="text-xs font-black uppercase tracking-wider text-emerald-200">
+                Live &amp; Upcoming Matches
+              </span>
+            </div>
+            <Link
+              href="/matches"
+              className="text-xs font-extrabold text-amber-300 hover:text-amber-200"
+            >
+              All Matches &amp; Scorecards →
+            </Link>
+          </div>
+          <div className="grid grid-cols-1 gap-2.5 md:grid-cols-3">
+            {featuredCricketMatches.map((cm) => {
+              const eff = resolveEffectiveMatchStatus(cm, bannerNowMs);
+              const isInd = isIndiaCricketMatch(cm);
+              const latestInn =
+                cm.innings.length > 0
+                  ? cm.innings[cm.innings.length - 1]
+                  : null;
+              return (
+                <Link
+                  key={cm.id}
+                  href={`/matches/${cm.id}`}
+                  className="rounded-xl border border-slate-800 bg-slate-950/80 p-3 transition hover:border-emerald-400/50"
+                >
+                  <div className="flex items-center justify-between gap-1.5 text-[10px]">
+                    <span className="truncate font-bold text-slate-400">
+                      {cm.seriesName} • {cm.matchTitle}
+                    </span>
+                    <span
+                      className={`shrink-0 rounded px-1.5 py-0.5 font-black uppercase ${
+                        eff === "LIVE"
+                          ? "bg-rose-500/20 text-rose-300"
+                          : isInd
+                            ? "bg-sky-500/20 text-sky-200"
+                            : "bg-amber-500/15 text-amber-200"
+                      }`}
+                    >
+                      {eff === "LIVE" ? "LIVE" : isInd ? "INDIA" : eff}
+                    </span>
+                  </div>
+                  <div className="mt-1.5 flex items-center justify-between gap-2">
+                    <span className="text-xs font-extrabold text-white">
+                      {cm.teamACode} vs {cm.teamBCode}
+                    </span>
+                    <span className="font-mono text-xs font-bold text-emerald-300">
+                      {latestInn
+                        ? `${latestInn.battingTeamCode} ${latestInn.runs}/${latestInn.wickets} (${latestInn.overs})`
+                        : cm.startTimeDisplayIst}
+                    </span>
+                  </div>
+                </Link>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Season Opener Countdown Banner */}
       <SeasonCountdownBanner

@@ -3,7 +3,7 @@
 import React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Radio, ShieldCheck } from "lucide-react";
+import { Gavel, Radio, ShieldCheck, Trophy } from "lucide-react";
 import { isFirebaseConfigured } from "@/lib/firebase";
 
 interface NavbarProps {
@@ -15,6 +15,7 @@ export function Navbar({ isConnected }: NavbarProps) {
   const configured = isFirebaseConfigured();
   const liveReady = isConnected ?? configured;
   const onAdmin = pathname?.startsWith("/admin");
+  const onMatches = pathname?.startsWith("/matches");
 
   return (
     <header className="sticky top-0 z-40 border-b border-amber-500/20 bg-[#050811]/85 shadow-[0_6px_30px_rgba(0,0,0,0.45)] backdrop-blur-xl">
@@ -30,19 +31,46 @@ export function Navbar({ isConnected }: NavbarProps) {
           <div className="min-w-0 border-l border-slate-800 pl-2.5 sm:pl-3">
             <div className="flex items-center gap-2">
               <span className="truncate text-xs font-black tracking-wider text-white sm:text-sm">
-                IPL 2027 LIVE HUB
+                CRICKET &amp; IPL 2027 HUB
               </span>
               <span className="hidden rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-300 md:inline-block">
-                Season &amp; Auction
+                Matches &amp; Auction
               </span>
             </div>
             <p className="hidden text-[11px] text-slate-400 sm:block">
-              Franchise Purses, Squads &amp; Schedule
+              Live Scorecards, India Fixtures &amp; IPL 2027 Hub
             </p>
           </div>
         </Link>
 
-        <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+        <div className="flex shrink-0 items-center gap-2 sm:gap-2.5">
+          {!onAdmin && (
+            <div className="hidden items-center gap-1.5 lg:flex">
+              <Link
+                href="/matches"
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
+                  onMatches
+                    ? "border-emerald-400/60 bg-emerald-500/15 text-emerald-200"
+                    : "border-slate-800 bg-slate-900/75 text-slate-300 hover:border-slate-700 hover:text-white"
+                }`}
+              >
+                <Trophy className="h-3.5 w-3.5 text-emerald-400" />
+                <span>Matches</span>
+              </Link>
+              <Link
+                href="/"
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
+                  !onMatches
+                    ? "border-amber-400/60 bg-amber-500/15 text-amber-200"
+                    : "border-slate-800 bg-slate-900/75 text-slate-300 hover:border-slate-700 hover:text-white"
+                }`}
+              >
+                <Gavel className="h-3.5 w-3.5 text-amber-400" />
+                <span>IPL 2027 Auction</span>
+              </Link>
+            </div>
+          )}
+
           <div
             className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold backdrop-blur-sm ${
               liveReady
@@ -56,7 +84,7 @@ export function Navbar({ isConnected }: NavbarProps) {
               }`}
             />
             <Radio className="hidden h-3 w-3 sm:inline" />
-            <span className="hidden xs:inline sm:inline">
+            <span className="hidden sm:inline">
               {liveReady ? "Firestore Live" : "Setup Needed"}
             </span>
             <span className="sm:hidden">{liveReady ? "Live" : "Setup"}</span>

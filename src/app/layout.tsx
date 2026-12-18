@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import React, { Suspense } from "react";
 import "./globals.css";
 import { Navbar } from "@/components/Navbar";
 
@@ -25,7 +26,13 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           aria-hidden="true"
           className="pitch-crease-ring pointer-events-none fixed inset-x-0 top-0 -z-10 h-96"
         />
-        <Navbar />
+        <Suspense
+          fallback={
+            <header className="sticky top-0 z-40 h-[66px] border-b border-amber-500/20 bg-[#050811]/85 backdrop-blur-xl" />
+          }
+        >
+          <Navbar />
+        </Suspense>
         <main className="flex-1 overflow-x-clip">{children}</main>
       </body>
     </html>

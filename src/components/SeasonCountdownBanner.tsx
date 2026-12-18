@@ -8,6 +8,7 @@ const SEASON_END_MS = Date.parse("2027-05-30T23:59:59+05:30");
 
 interface SeasonCountdownBannerProps {
   onViewSchedule?: (e: React.MouseEvent<HTMLButtonElement>) => void;
+  compact?: boolean;
 }
 
 function padTwo(val: number): string {
@@ -16,6 +17,7 @@ function padTwo(val: number): string {
 
 export function SeasonCountdownBanner({
   onViewSchedule,
+  compact = false,
 }: SeasonCountdownBannerProps) {
   const [nowMs, setNowMs] = useState<number | null>(null);
 
@@ -69,13 +71,87 @@ export function SeasonCountdownBanner({
       ? "IPL 2027 SEASON COMPLETE"
       : "IPL 2027 SEASON OPENER";
 
+  if (compact) {
+    return (
+      <section
+        aria-label="IPL 2027 Season Countdown"
+        className="relative mb-4 overflow-hidden rounded-xl border border-amber-500/35 bg-gradient-to-r from-[#070e20]/95 via-slate-900/90 to-[#0d1933]/95 px-3.5 py-2.5 shadow-[0_8px_24px_rgba(0,0,0,0.45)] backdrop-blur-md sm:px-4"
+      >
+        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex min-w-0 items-center gap-2.5">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/IPL-logo.png"
+              alt="IPL 2027"
+              className="h-7 w-auto shrink-0 object-contain"
+            />
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/50 bg-amber-500/15 px-2 py-0.5 text-[9px] font-black uppercase tracking-wider text-amber-300">
+                  <Trophy className="h-2.5 w-2.5 text-amber-400" />
+                  {statusPillText}
+                </span>
+                <span className="text-[10px] font-bold uppercase tracking-wider text-sky-200">
+                  MAR 27 – MAY 30, 2027
+                </span>
+              </div>
+              <p className="mt-0.5 truncate text-[11px] text-slate-300">
+                {isBeforeOpener
+                  ? "Season opener • Mar 27, 2027 at 7:30 PM IST"
+                  : isDuringSeason
+                    ? "IPL 2027 season window active"
+                    : "IPL 2027 season concluded"}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 sm:justify-end">
+            {isBeforeOpener ? (
+              <div className="grid grid-cols-4 gap-1.5">
+                {units.map((unit) => (
+                  <div
+                    key={unit.label}
+                    className="flex min-w-[44px] items-baseline justify-center gap-0.5 rounded-lg border border-amber-400/25 bg-slate-950/85 px-2 py-1"
+                  >
+                    <span className="font-mono text-xs font-black tabular-nums text-amber-300 sm:text-sm">
+                      {unit.value}
+                    </span>
+                    <span className="text-[9px] font-bold uppercase text-slate-400">
+                      {unit.label[0]}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-1 text-[10px] font-extrabold uppercase text-emerald-300">
+                <Clock className="h-3 w-3" />
+                {statusPillText}
+              </span>
+            )}
+
+            {onViewSchedule && (
+              <button
+                type="button"
+                onClick={onViewSchedule}
+                className="inline-flex min-h-[36px] cursor-pointer items-center gap-1 rounded-lg border border-sky-400/45 bg-sky-500/15 px-2.5 py-1 text-[11px] font-bold text-sky-200 transition hover:bg-sky-500/25"
+              >
+                <Calendar className="h-3 w-3" />
+                <span>IPL Schedule</span>
+              </button>
+            )}
+          </div>
+        </div>
+      </section>
+    );
+  }
+
   return (
     <section
       aria-label="IPL 2027 Season Countdown"
       className="relative mb-5 overflow-hidden rounded-2xl border border-amber-500/40 bg-[#060c1b] shadow-[0_14px_40px_rgba(0,0,0,0.6)]"
     >
       {/* Mobile & Tablet Top Stadium Artwork Header (< lg) */}
-      <div className="relative h-36 w-full overflow-hidden sm:h-44 lg:hidden">
+      <div className="relative h-28 w-full overflow-hidden sm:h-36 lg:hidden">
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
           src="/season-opener-banner.jpg"
