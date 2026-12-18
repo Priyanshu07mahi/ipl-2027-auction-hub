@@ -6,22 +6,24 @@ import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
   ArrowRight,
+  Award,
   Calendar,
   Clock,
   Flag,
   MapPin,
   Radio,
-  ShieldCheck,
   Trophy,
 } from "lucide-react";
 import { collection, doc, onSnapshot, orderBy, query } from "firebase/firestore";
 import { db, isFirebaseConfigured } from "@/lib/firebase";
 import {
   computeInningsRunRate,
+  getMatchSeriesSlug,
   isIndiaCricketMatch,
+  OFFICIAL_SEEDED_CRICKET_MATCHES,
   resolveEffectiveMatchStatus,
 } from "@/lib/matchesEngine";
-import { CricketMatchDoc } from "@/types/matches";
+import { CricketGender, CricketMatchDoc } from "@/types/matches";
 import { TradeBannerDoc } from "@/types/ipl";
 import { PortalNavMenu } from "@/components/PortalNavMenu";
 import { SeasonCountdownBanner } from "@/components/SeasonCountdownBanner";
@@ -68,8 +70,10 @@ export default function MatchesHubPage() {
   const configured = isFirebaseConfigured();
 
   const [matches, setMatches] = useState<CricketMatchDoc[]>([]);
+  const [hasLoadedMatches, setHasLoadedMatches] = useState(false);
   const [tradeBanner, setTradeBanner] = useState<TradeBannerDoc | null>(null);
   const [filterTab, setFilterTab] = useState<MatchFilterTab>("ALL");
+  const [genderFilter, setGenderFilter] = useState<"ALL" | CricketGender>("ALL");
   const [nowMs, setNowMs] = useState<number | null>(null);
   const [listenerError, setListenerError] = useState<string | null>(null);
 
@@ -97,9 +101,13 @@ export default function MatchesHubPage() {
           id: d.id,
         }));
         setMatches(list);
+        setHasLoadedMatches(true);
         setListenerError(null);
       },
-      (err) => setListenerError(err.message)
+      (err) => {
+        setHasLoadedMatches(true);
+        setListenerError(err.message);
+      }
     );
 
     const unsubBanner = onSnapshot(
@@ -116,12 +124,21 @@ export default function MatchesHubPage() {
     };
   }, [configured]);
 
+  const effectiveMatches = useMemo(() => {
+    const base =
+      !configured || (hasLoadedMatches && matches.length === 0)
+        ? OFFICIAL_SEEDED_CRICKET_MATCHES
+        : matches;
+    if (genderFilter === "ALL") return base;
+    return base.filter((m) => (m.gender ?? "MEN") === genderFilter);
+  }, [configured, hasLoadedMatches, matches, genderFilter]);
+
   const categorized = useMemo(() => {
     const live: CricketMatchDoc[] = [];
     const upcoming: CricketMatchDoc[] = [];
     const completed: CricketMatchDoc[] = [];
 
-    for (const m of matches) {
+    for (const m of effectiveMatches) {
       const effective = resolveEffectiveMatchStatus(m, nowMs);
       if (effective === "LIVE") live.push(m);
       else if (effective === "COMPLETED") completed.push(m);
@@ -145,10 +162,14 @@ export default function MatchesHubPage() {
     });
 
     // Completed: most recent first
-    completed.sort((a, b) => (b.startTimeMs || 0) - (a.startTimeMs || 0));
+    completed.sort(
+      (a, b) =>
+        (b.completedAt ?? b.startTimeMs ?? 0) -
+        (a.completedAt ?? a.startTimeMs ?? 0)
+    );
 
     return { live, upcoming, completed };
-  }, [matches, nowMs]);
+  }, [effectiveMatches, nowMs]);
 
   const displayedMatches = useMemo(() => {
     if (filterTab === "LIVE") return categorized.live;
@@ -179,7 +200,7 @@ export default function MatchesHubPage() {
       {/* Sleek Compact Season Countdown Strip */}
       <SeasonCountdownBanner
         compact
-        onViewSchedule={() => router.push("/?tab=schedule")}
+        onViewSchedule={() => router.push("/auction?tab=schedule")}
       />
 
       {/* Live Trade Spotlight Banner (auto-expires after 7 days or next trade) */}
@@ -203,30 +224,31 @@ export default function MatchesHubPage() {
           </div>
 
           <Link
-            href="/admin/matches"
-            className="inline-flex min-h-[40px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2 text-xs font-bold text-amber-200 transition hover:bg-amber-500/20"
+            href="/series/sl-in-ind-2026"
+            className="inline-flex min-h-[40px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-sky-500/35 bg-sky-500/10 px-3.5 py-2 text-xs font-bold text-sky-200 transition hover:bg-sky-500/20"
           >
-            <ShieldCheck className="h-3.5 w-3.5 text-amber-400" />
-            <span>Update Scorecards (Admin)</span>
+            <Calendar className="h-3.5 w-3.5 text-sky-400" />
+            <span>SL in India 2026 Series</span>
           </Link>
         </div>
 
-        {/* Filter Tabs: All, Live, Upcoming, Recent / Completed */}
-        <div className="mt-4 flex flex-wrap gap-2 border-t border-slate-800 pt-3">
-          {(
-            [
-              { key: "ALL", label: `All (${matches.length})` },
-              { key: "LIVE", label: `Live (${categorized.live.length})` },
-              {
-                key: "UPCOMING",
-                label: `Upcoming (${categorized.upcoming.length})`,
-              },
-              {
-                key: "COMPLETED",
-                label: `Recent / Completed (${categorized.completed.length})`,
-              },
-            ] as const
-          ).map((tab) => {
+        {/* Filter Tabs: All, Live, Upcoming, Recent / Completed + Gender */}
+        <div className="mt-4 flex flex-col gap-2.5 border-t border-slate-800 pt-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-wrap gap-2">
+            {(
+              [
+                { key: "ALL", label: `All (${effectiveMatches.length})` },
+                { key: "LIVE", label: `Live (${categorized.live.length})` },
+                {
+                  key: "UPCOMING",
+                  label: `Upcoming (${categorized.upcoming.length})`,
+                },
+                {
+                  key: "COMPLETED",
+                  label: `Recent / Completed (${categorized.completed.length})`,
+                },
+              ] as const
+            ).map((tab) => {
             const active = filterTab === tab.key;
             return (
               <button
@@ -248,16 +270,36 @@ export default function MatchesHubPage() {
               </button>
             );
           })}
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            {(
+              [
+                { key: "ALL", label: "All Cricket" },
+                { key: "MEN", label: "Men's" },
+                { key: "WOMEN", label: "Women's" },
+              ] as const
+            ).map((g) => (
+              <button
+                key={g.key}
+                type="button"
+                onClick={() => setGenderFilter(g.key)}
+                className={`cursor-pointer rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
+                  genderFilter === g.key
+                    ? "border-sky-400 bg-sky-500/20 text-sky-200"
+                    : "border-slate-800 bg-slate-950/75 text-slate-400 hover:text-slate-200"
+                }`}
+              >
+                {g.label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
       {/* Matches Grid */}
       <div className="mt-5">
-        {!configured ? (
-          <div className="rounded-2xl border border-amber-500/40 bg-slate-900/75 p-6 text-center text-xs text-amber-200">
-            Configure Firebase in <code>.env.local</code> to load live matches.
-          </div>
-        ) : displayedMatches.length === 0 ? (
+        {displayedMatches.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-slate-800 bg-slate-900/55 p-10 text-center">
             <Trophy className="mx-auto h-8 w-8 text-amber-400/70" />
             <h2 className="mt-3 text-base font-bold text-white">
@@ -303,9 +345,8 @@ export default function MatchesHubPage() {
                   .join(" & ");
 
               return (
-                <Link
+                <article
                   key={match.id}
-                  href={`/matches/${match.id}`}
                   className={`group flex flex-col justify-between rounded-2xl border p-4 transition hover:-translate-y-0.5 sm:p-5 ${
                     isLive
                       ? "border-rose-500/50 bg-gradient-to-br from-rose-500/10 via-slate-900/85 to-slate-950/90 shadow-[0_10px_30px_rgba(244,63,94,0.12)]"
@@ -318,12 +359,20 @@ export default function MatchesHubPage() {
                     {/* Top Row: Series, Format & Badges */}
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                        <span className="truncate text-[11px] font-bold text-slate-300">
+                        <Link
+                          href={`/matches/${match.id}`}
+                          className="truncate text-[11px] font-bold text-slate-300 hover:text-amber-300"
+                        >
                           {match.seriesName} • {match.matchTitle}
-                        </span>
+                        </Link>
                         <span className="rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 text-[9px] font-black uppercase text-slate-300">
                           {match.format}
                         </span>
+                        {match.gender === "WOMEN" && (
+                          <span className="rounded border border-fuchsia-500/40 bg-fuchsia-500/15 px-1.5 py-0.5 text-[9px] font-black uppercase text-fuchsia-200">
+                            WOMEN
+                          </span>
+                        )}
                         {isIndia && (
                           <span className="inline-flex items-center gap-1 rounded border border-sky-400/50 bg-sky-500/20 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-sky-200">
                             <Flag className="h-2.5 w-2.5 text-amber-300" />
@@ -409,6 +458,12 @@ export default function MatchesHubPage() {
                         {match.resultSummary}
                       </p>
                     )}
+                    {match.playerOfTheMatch && (
+                      <p className="mt-2 inline-flex items-center gap-1.5 text-[11px] font-bold text-amber-300">
+                        <Award className="h-3.5 w-3.5 shrink-0" />
+                        Player of the Match: {match.playerOfTheMatch}
+                      </p>
+                    )}
                   </div>
 
                   {/* Footer Meta & Link */}
@@ -424,10 +479,22 @@ export default function MatchesHubPage() {
                       </span>
                     </div>
 
-                    <span className="inline-flex items-center gap-1 font-extrabold text-amber-300 group-hover:translate-x-0.5 transition">
-                      <span>Scorecard</span>
-                      <ArrowRight className="h-3.5 w-3.5" />
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <Link
+                        href={`/series/${getMatchSeriesSlug(match)}`}
+                        className="inline-flex items-center gap-1 rounded-lg border border-sky-500/35 bg-sky-500/10 px-2.5 py-1 font-bold text-sky-200 hover:bg-sky-500/20"
+                      >
+                        <Calendar className="h-3 w-3" />
+                        <span>View Schedule</span>
+                      </Link>
+                      <Link
+                        href={`/matches/${match.id}`}
+                        className="inline-flex items-center gap-1 rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-1 font-extrabold text-amber-300 transition hover:bg-amber-500/20"
+                      >
+                        <span>Scorecard</span>
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </Link>
+                    </div>
                   </div>
 
                   {match.updatedAt > 0 && isLive && (
@@ -436,7 +503,7 @@ export default function MatchesHubPage() {
                       Snapshot updated {new Date(match.updatedAt).toLocaleString()}
                     </div>
                   )}
-                </Link>
+                </article>
               );
             })}
           </div>

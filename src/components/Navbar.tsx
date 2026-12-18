@@ -3,7 +3,7 @@
 import React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Gavel, Radio, ShieldCheck, Trophy } from "lucide-react";
+import { Gavel, Home, Radio, ShieldCheck, Trophy } from "lucide-react";
 import { isFirebaseConfigured } from "@/lib/firebase";
 
 interface NavbarProps {
@@ -15,7 +15,10 @@ export function Navbar({ isConnected }: NavbarProps) {
   const configured = isFirebaseConfigured();
   const liveReady = isConnected ?? configured;
   const onAdmin = pathname?.startsWith("/admin");
-  const onMatches = pathname?.startsWith("/matches");
+  const onMatches =
+    pathname?.startsWith("/matches") || pathname?.startsWith("/series");
+  const onAuction = pathname?.startsWith("/auction");
+  const onHome = pathname === "/";
 
   return (
     <header className="sticky top-0 z-40 border-b border-amber-500/20 bg-[#050811]/85 shadow-[0_6px_30px_rgba(0,0,0,0.45)] backdrop-blur-xl">
@@ -47,6 +50,17 @@ export function Navbar({ isConnected }: NavbarProps) {
           {!onAdmin && (
             <div className="hidden items-center gap-1.5 lg:flex">
               <Link
+                href="/"
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
+                  onHome
+                    ? "border-amber-400/60 bg-amber-500/15 text-amber-200"
+                    : "border-slate-800 bg-slate-900/75 text-slate-300 hover:border-slate-700 hover:text-white"
+                }`}
+              >
+                <Home className="h-3.5 w-3.5 text-amber-400" />
+                <span>Home</span>
+              </Link>
+              <Link
                 href="/matches"
                 className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
                   onMatches
@@ -58,9 +72,9 @@ export function Navbar({ isConnected }: NavbarProps) {
                 <span>Matches</span>
               </Link>
               <Link
-                href="/"
+                href="/auction"
                 className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
-                  !onMatches
+                  onAuction
                     ? "border-amber-400/60 bg-amber-500/15 text-amber-200"
                     : "border-slate-800 bg-slate-900/75 text-slate-300 hover:border-slate-700 hover:text-white"
                 }`}

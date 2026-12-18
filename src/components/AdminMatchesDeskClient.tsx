@@ -4,13 +4,16 @@ import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
+  Award,
   Calendar,
   CheckCircle2,
   ClipboardList,
   Edit3,
   ExternalLink,
   Flag,
+  Layers,
   Plus,
+  RefreshCw,
   Save,
   Trash2,
   Trophy,
@@ -21,14 +24,19 @@ import { db } from "@/lib/firebase";
 import {
   computeBatterStrikeRate,
   computeBowlerEconomy,
+  createBatchSeriesFixtures,
   deleteCricketMatch,
+  INDIA_ODI_SQUAD_TEMPLATE,
+  INDIA_T20I_SQUAD_TEMPLATE,
   isIndiaCricketMatch,
   saveCricketFixture,
   saveMatchScorecardSnapshot,
   saveMatchSquads,
+  syncOfficialCricketSchedules,
 } from "@/lib/matchesEngine";
 import {
   CricketFormat,
+  CricketGender,
   CricketMatchDoc,
   CricketMatchStatus,
   MatchBatterLine,
@@ -39,7 +47,7 @@ import {
 
 type MatchesDeskTab = "fixtures" | "scorecard" | "squads";
 
-const FORMATS: CricketFormat[] = ["T20", "ODI", "Test"];
+const FORMATS: CricketFormat[] = ["T20I", "T20", "ODI", "Test"];
 const STATUSES: CricketMatchStatus[] = ["UPCOMING", "LIVE", "COMPLETED"];
 const LIVE_NOTE_PRESETS = [
   "End of 10 overs — 1st Innings",
@@ -65,6 +73,7 @@ interface FixtureFormState {
   seriesName: string;
   matchTitle: string;
   format: CricketFormat;
+  gender: CricketGender;
   teamACode: string;
   teamAName: string;
   teamALogoUrl: string;
@@ -85,7 +94,8 @@ function emptyFixtureForm(): FixtureFormState {
     id: "",
     seriesName: "India International Series 2027",
     matchTitle: "1st T20I",
-    format: "T20",
+    format: "T20I",
+    gender: "MEN",
     teamACode: "IND",
     teamAName: "India",
     teamALogoUrl: "",
@@ -115,6 +125,25 @@ export function AdminMatchesDeskClient() {
     useState<FixtureFormState>(emptyFixtureForm);
   const [savingFixture, setSavingFixture] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [syncingSchedules, setSyncingSchedules] = useState(false);
+
+  // Batch Series Creator state
+  const [showBatchSeries, setShowBatchSeries] = useState(false);
+  const [batchSeriesName, setBatchSeriesName] = useState("");
+  const [batchFormat, setBatchFormat] = useState<CricketFormat>("T20I");
+  const [batchGender, setBatchGender] = useState<CricketGender>("MEN");
+  const [batchTeamACode, setBatchTeamACode] = useState("IND");
+  const [batchTeamAName, setBatchTeamAName] = useState("India");
+  const [batchTeamBCode, setBatchTeamBCode] = useState("AUS");
+  const [batchTeamBName, setBatchTeamBName] = useState("Australia");
+  const [batchStartTime, setBatchStartTime] = useState("2027-03-10T19:00");
+  const [batchMatchCount, setBatchMatchCount] = useState(3);
+  const [batchIntervalDays, setBatchIntervalDays] = useState(2);
+  const [batchVenuesText, setBatchVenuesText] = useState("TBA\nTBA\nTBA");
+  const [batchIsIndia, setBatchIsIndia] = useState(true);
+  const [batchReplaceExisting, setBatchReplaceExisting] = useState(false);
+  const [confirmBatchReplace, setConfirmBatchReplace] = useState(false);
+  const [savingBatchSeries, setSavingBatchSeries] = useState(false);
 
   // Selected match for Scorecard / Squads editors
   const [selectedMatchId, setSelectedMatchId] = useState<string>("");
@@ -125,13 +154,21 @@ export function AdminMatchesDeskClient() {
   const [scoreLiveNote, setScoreLiveNote] = useState("");
   const [scoreToss, setScoreToss] = useState("");
   const [scoreResult, setScoreResult] = useState("");
+  const [scorePotm, setScorePotm] = useState("");
+  const [scoreBallByBall, setScoreBallByBall] = useState("");
   const [scoreInnings, setScoreInnings] = useState<MatchInningsSnapshot[]>([]);
   const [savingScorecard, setSavingScorecard] = useState(false);
 
-  // Squads draft state
+  // Squads & Playing XI draft state
   const [squadDeclared, setSquadDeclared] = useState(false);
   const [teamASquad, setTeamASquad] = useState<MatchSquadMember[]>([]);
   const [teamBSquad, setTeamBSquad] = useState<MatchSquadMember[]>([]);
+  const [playingXIA, setPlayingXIA] = useState<string[]>([]);
+  const [playingXIB, setPlayingXIB] = useState<string[]>([]);
+  const [playingXICaptainA, setPlayingXICaptainA] = useState("");
+  const [playingXIKeeperA, setPlayingXIKeeperA] = useState("");
+  const [playingXICaptainB, setPlayingXICaptainB] = useState("");
+  const [playingXIKeeperB, setPlayingXIKeeperB] = useState("");
   const [bulkTextA, setBulkTextA] = useState("");
   const [bulkTextB, setBulkTextB] = useState("");
   const [savingSquads, setSavingSquads] = useState(false);
@@ -163,18 +200,131 @@ export function AdminMatchesDeskClient() {
     setScoreLiveNote(m.liveNote ?? "");
     setScoreToss(m.tossSummary ?? "");
     setScoreResult(m.resultSummary ?? "");
+    setScorePotm(m.playerOfTheMatch ?? "");
+    setScoreBallByBall(m.ballByBallNotes ?? "");
     setScoreInnings(
       Array.isArray(m.innings)
         ? m.innings.map((inn) => ({
             ...inn,
+            fallOfWickets: [...(inn.fallOfWickets ?? [])],
             batting: [...(inn.batting ?? [])],
             bowling: [...(inn.bowling ?? [])],
           }))
         : []
     );
+
+    const poolA =
+      m.teamASquadPool && m.teamASquadPool.length > 0
+        ? [...m.teamASquadPool]
+        : [...(m.teamASquad ?? [])];
+    const poolB =
+      m.teamBSquadPool && m.teamBSquadPool.length > 0
+        ? [...m.teamBSquadPool]
+        : [...(m.teamBSquad ?? [])];
+
+    const xiA =
+      m.playingXIA && m.playingXIA.length > 0
+        ? [...m.playingXIA]
+        : poolA.filter((p) => p.isPlayingXI).map((p) => p.id);
+    const xiB =
+      m.playingXIB && m.playingXIB.length > 0
+        ? [...m.playingXIB]
+        : poolB.filter((p) => p.isPlayingXI).map((p) => p.id);
+
     setSquadDeclared(Boolean(m.squadDeclared));
-    setTeamASquad([...(m.teamASquad ?? [])]);
-    setTeamBSquad([...(m.teamBSquad ?? [])]);
+    setTeamASquad(poolA);
+    setTeamBSquad(poolB);
+    setPlayingXIA(xiA);
+    setPlayingXIB(xiB);
+    setPlayingXICaptainA(
+      m.playingXICaptainA ??
+        poolA.find((p) => p.isCaptain)?.id ??
+        ""
+    );
+    setPlayingXIKeeperA(
+      m.playingXIKeeperA ??
+        poolA.find((p) => p.isWicketkeeper)?.id ??
+        ""
+    );
+    setPlayingXICaptainB(
+      m.playingXICaptainB ??
+        poolB.find((p) => p.isCaptain)?.id ??
+        ""
+    );
+    setPlayingXIKeeperB(
+      m.playingXIKeeperB ??
+        poolB.find((p) => p.isWicketkeeper)?.id ??
+        ""
+    );
+  }
+
+  async function handleSyncOfficialSchedules() {
+    if (!db) return;
+    setSyncingSchedules(true);
+    setNotice(null);
+    try {
+      const res = await syncOfficialCricketSchedules(db);
+      setNotice({
+        kind: "success",
+        text: `Official schedules synced: ${res.createdCount} new fixture(s) seeded, ${res.skippedCount} existing fixture(s) preserved untouched.`,
+      });
+    } catch (err) {
+      setNotice({
+        kind: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : "Failed to sync official cricket schedules.",
+      });
+    } finally {
+      setSyncingSchedules(false);
+    }
+  }
+
+  async function handleCreateBatchSeries(e: React.FormEvent) {
+    e.preventDefault();
+    if (!db) return;
+    if (batchReplaceExisting && !confirmBatchReplace) {
+      setConfirmBatchReplace(true);
+      return;
+    }
+    setSavingBatchSeries(true);
+    setNotice(null);
+    try {
+      const venues = batchVenuesText
+        .split(/\n+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const res = await createBatchSeriesFixtures(db, {
+        seriesName: batchSeriesName,
+        format: batchFormat,
+        gender: batchGender,
+        teamACode: batchTeamACode,
+        teamAName: batchTeamAName,
+        teamBCode: batchTeamBCode,
+        teamBName: batchTeamBName,
+        startTimeInput: batchStartTime,
+        matchCount: batchMatchCount,
+        intervalDays: batchIntervalDays,
+        venues,
+        isIndiaMatch: batchIsIndia,
+        replaceExistingInSeries: batchReplaceExisting,
+      });
+      setConfirmBatchReplace(false);
+      setShowBatchSeries(false);
+      setNotice({
+        kind: "success",
+        text: `Series "${batchSeriesName}" saved: ${res.createdCount} fixture(s) created${res.deletedCount > 0 ? `, ${res.deletedCount} existing series fixture(s) replaced` : ""}.`,
+      });
+    } catch (err) {
+      setNotice({
+        kind: "error",
+        text:
+          err instanceof Error ? err.message : "Failed to create series batch.",
+      });
+    } finally {
+      setSavingBatchSeries(false);
+    }
   }
 
   async function handleSaveFixture(e: React.FormEvent) {
@@ -188,6 +338,7 @@ export function AdminMatchesDeskClient() {
         seriesName: fixtureForm.seriesName,
         matchTitle: fixtureForm.matchTitle,
         format: fixtureForm.format,
+        gender: fixtureForm.gender,
         teamACode: fixtureForm.teamACode,
         teamAName: fixtureForm.teamAName,
         teamALogoUrl: fixtureForm.teamALogoUrl,
@@ -254,6 +405,7 @@ export function AdminMatchesDeskClient() {
         wickets: 0,
         overs: "0.0",
         note: "",
+        fallOfWickets: [],
         batting: [],
         bowling: [],
       },
@@ -374,6 +526,8 @@ export function AdminMatchesDeskClient() {
         liveNote: scoreLiveNote,
         resultSummary: scoreResult,
         tossSummary: scoreToss,
+        playerOfTheMatch: scorePotm,
+        ballByBallNotes: scoreBallByBall,
         innings: scoreInnings,
       });
       setNotice({
@@ -408,6 +562,57 @@ export function AdminMatchesDeskClient() {
       }));
   }
 
+  function togglePlayingXIMember(side: "A" | "B", playerId: string) {
+    if (side === "A") {
+      setPlayingXIA((prev) =>
+        prev.includes(playerId)
+          ? prev.filter((id) => id !== playerId)
+          : [...prev, playerId]
+      );
+      setTeamASquad((prev) =>
+        prev.map((p) =>
+          p.id === playerId ? { ...p, isPlayingXI: !p.isPlayingXI } : p
+        )
+      );
+    } else {
+      setPlayingXIB((prev) =>
+        prev.includes(playerId)
+          ? prev.filter((id) => id !== playerId)
+          : [...prev, playerId]
+      );
+      setTeamBSquad((prev) =>
+        prev.map((p) =>
+          p.id === playerId ? { ...p, isPlayingXI: !p.isPlayingXI } : p
+        )
+      );
+    }
+  }
+
+  function applySquadTemplate(
+    side: "A" | "B",
+    template: MatchSquadMember[],
+    mode: "ODI" | "T20I"
+  ) {
+    const cloned = template.map((p) => ({
+      ...p,
+      id: `${side.toLowerCase()}-${mode.toLowerCase()}-${p.id}-${Date.now()}`,
+      isPlayingXI: false,
+    }));
+    const cap = cloned.find((p) => p.isCaptain)?.id ?? "";
+    const wk = cloned.find((p) => p.isWicketkeeper)?.id ?? "";
+    if (side === "A") {
+      setTeamASquad(cloned);
+      setPlayingXIA([]);
+      setPlayingXICaptainA(cap);
+      setPlayingXIKeeperA(wk);
+    } else {
+      setTeamBSquad(cloned);
+      setPlayingXIB([]);
+      setPlayingXICaptainB(cap);
+      setPlayingXIKeeperB(wk);
+    }
+  }
+
   async function handleSaveSquads(e: React.FormEvent) {
     e.preventDefault();
     if (!db || !selectedMatch) return;
@@ -416,8 +621,14 @@ export function AdminMatchesDeskClient() {
     try {
       await saveMatchSquads(db, selectedMatch.id, {
         squadDeclared,
-        teamASquad,
-        teamBSquad,
+        teamASquadPool: teamASquad,
+        teamBSquadPool: teamBSquad,
+        playingXIA,
+        playingXIB,
+        playingXICaptainA,
+        playingXIKeeperA,
+        playingXICaptainB,
+        playingXIKeeperB,
       });
       setNotice({
         kind: "success",
@@ -452,13 +663,31 @@ export function AdminMatchesDeskClient() {
           </div>
         </div>
 
-        <Link
-          href="/matches"
-          className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-sky-400/40 bg-sky-500/15 px-3.5 py-2 text-xs font-bold text-sky-200 transition hover:bg-sky-500/25"
-        >
-          <ExternalLink className="h-3.5 w-3.5" />
-          <span>View Public Matches</span>
-        </Link>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleSyncOfficialSchedules}
+            disabled={syncingSchedules}
+            className="inline-flex min-h-[40px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-emerald-400/45 bg-emerald-500/15 px-3.5 py-2 text-xs font-bold text-emerald-200 transition hover:bg-emerald-500/25 disabled:opacity-50"
+          >
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${syncingSchedules ? "animate-spin" : ""}`}
+            />
+            <span>
+              {syncingSchedules
+                ? "Syncing Schedules..."
+                : "Seed / Sync Official Schedules"}
+            </span>
+          </button>
+
+          <Link
+            href="/matches"
+            className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-sky-400/40 bg-sky-500/15 px-3.5 py-2 text-xs font-bold text-sky-200 transition hover:bg-sky-500/25"
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
+            <span>View Public Matches</span>
+          </Link>
+        </div>
       </div>
 
       {notice && (
@@ -522,7 +751,249 @@ export function AdminMatchesDeskClient() {
 
       {/* TAB 1: FIXTURES */}
       {tab === "fixtures" && (
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+        <div className="space-y-5">
+          {/* Batch Series Builder Toggle + Panel */}
+          <div className="rounded-2xl border border-sky-500/30 bg-slate-900/75 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Layers className="h-4 w-4 text-sky-400" />
+                <div>
+                  <h2 className="text-sm font-bold text-white">
+                    Create New Series (Batch Fixtures)
+                  </h2>
+                  <p className="text-[11px] text-slate-400">
+                    Generate an entire multi-match bilateral series in one click
+                    with optional series replacement.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowBatchSeries((prev) => !prev);
+                  setConfirmBatchReplace(false);
+                }}
+                className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-xl border border-sky-400/45 bg-sky-500/15 px-3 py-1.5 text-xs font-bold text-sky-200 hover:bg-sky-500/25"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {showBatchSeries ? "Close Batch Builder" : "Open Batch Builder"}
+              </button>
+            </div>
+
+            {showBatchSeries && (
+              <form
+                onSubmit={handleCreateBatchSeries}
+                className="mt-4 space-y-3 border-t border-slate-800 pt-4"
+              >
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
+                  <div className="sm:col-span-2">
+                    <label className="text-[11px] font-semibold text-slate-400">
+                      Series Name *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={batchSeriesName}
+                      onChange={(e) => setBatchSeriesName(e.target.value)}
+                      placeholder="e.g. India in England 2027"
+                      className="mt-1 w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-semibold text-slate-400">
+                      Format
+                    </label>
+                    <select
+                      value={batchFormat}
+                      onChange={(e) =>
+                        setBatchFormat(e.target.value as CricketFormat)
+                      }
+                      className="mt-1 w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white"
+                    >
+                      {FORMATS.map((fmt) => (
+                        <option key={fmt} value={fmt}>
+                          {fmt}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-semibold text-slate-400">
+                      Category
+                    </label>
+                    <select
+                      value={batchGender}
+                      onChange={(e) =>
+                        setBatchGender(e.target.value as CricketGender)
+                      }
+                      className="mt-1 w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white"
+                    >
+                      <option value="MEN">Men&apos;s</option>
+                      <option value="WOMEN">Women&apos;s</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="text-[11px] font-semibold text-slate-400">
+                      Team A Code *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={batchTeamACode}
+                      onChange={(e) =>
+                        setBatchTeamACode(e.target.value.toUpperCase())
+                      }
+                      className="mt-1 w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs font-bold uppercase text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-semibold text-slate-400">
+                      Team A Name *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={batchTeamAName}
+                      onChange={(e) => setBatchTeamAName(e.target.value)}
+                      className="mt-1 w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-semibold text-slate-400">
+                      Team B Code *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={batchTeamBCode}
+                      onChange={(e) =>
+                        setBatchTeamBCode(e.target.value.toUpperCase())
+                      }
+                      className="mt-1 w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs font-bold uppercase text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-semibold text-slate-400">
+                      Team B Name *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={batchTeamBName}
+                      onChange={(e) => setBatchTeamBName(e.target.value)}
+                      className="mt-1 w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <label className="text-[11px] font-semibold text-slate-400">
+                      Match 1 Start Date &amp; Time (IST) *
+                    </label>
+                    <input
+                      type="datetime-local"
+                      required
+                      value={batchStartTime}
+                      onChange={(e) => setBatchStartTime(e.target.value)}
+                      className="mt-1 w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-semibold text-slate-400">
+                      Match Count
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={10}
+                      value={batchMatchCount}
+                      onChange={(e) =>
+                        setBatchMatchCount(
+                          Math.max(1, Math.min(10, Number(e.target.value) || 1))
+                        )
+                      }
+                      className="mt-1 w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-semibold text-slate-400">
+                      Days Between Matches
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={30}
+                      value={batchIntervalDays}
+                      onChange={(e) =>
+                        setBatchIntervalDays(
+                          Math.max(1, Number(e.target.value) || 2)
+                        )
+                      }
+                      className="mt-1 w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-4">
+                    <label className="text-[11px] font-semibold text-slate-400">
+                      Venues (one per line; missing lines default to &ldquo;TBA&rdquo;)
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={batchVenuesText}
+                      onChange={(e) => setBatchVenuesText(e.target.value)}
+                      className="mt-1 w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                  <div className="flex flex-wrap items-center gap-4">
+                    <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-sky-200">
+                      <input
+                        type="checkbox"
+                        checked={batchIsIndia}
+                        onChange={(e) => setBatchIsIndia(e.target.checked)}
+                        className="h-4 w-4 accent-sky-500"
+                      />
+                      Pin as India Series
+                    </label>
+
+                    <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-amber-200">
+                      <input
+                        type="checkbox"
+                        checked={batchReplaceExisting}
+                        onChange={(e) => {
+                          setBatchReplaceExisting(e.target.checked);
+                          setConfirmBatchReplace(false);
+                        }}
+                        className="h-4 w-4 accent-amber-500"
+                      />
+                      Replace existing fixtures in this series
+                    </label>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={savingBatchSeries}
+                    className={`inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-xl px-4 py-2 text-xs font-black transition disabled:opacity-50 ${
+                      confirmBatchReplace
+                        ? "bg-rose-500 text-white hover:bg-rose-400"
+                        : "bg-sky-500 text-slate-950 hover:bg-sky-400"
+                    }`}
+                  >
+                    <Layers className="h-4 w-4" />
+                    {savingBatchSeries
+                      ? "Creating Series..."
+                      : confirmBatchReplace
+                        ? "Confirm Replace & Create Series"
+                        : `Create ${batchMatchCount} Series Fixtures`}
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
           <form
             onSubmit={handleSaveFixture}
             className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/75 p-5 lg:col-span-5"
@@ -600,6 +1071,25 @@ export function AdminMatchesDeskClient() {
                       {fmt}
                     </option>
                   ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="text-[11px] font-semibold text-slate-400">
+                  Category
+                </label>
+                <select
+                  value={fixtureForm.gender}
+                  onChange={(e) =>
+                    setFixtureForm((f) => ({
+                      ...f,
+                      gender: e.target.value as CricketGender,
+                    }))
+                  }
+                  className="mt-1 w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white focus:border-emerald-400 focus:outline-none"
+                >
+                  <option value="MEN">Men&apos;s</option>
+                  <option value="WOMEN">Women&apos;s</option>
                 </select>
               </div>
 
@@ -737,6 +1227,25 @@ export function AdminMatchesDeskClient() {
                   ))}
                 </select>
               </div>
+
+              <div>
+                <label className="text-[11px] font-semibold text-slate-400">
+                  Category
+                </label>
+                <select
+                  value={fixtureForm.gender}
+                  onChange={(e) =>
+                    setFixtureForm((f) => ({
+                      ...f,
+                      gender: e.target.value as CricketGender,
+                    }))
+                  }
+                  className="mt-1 w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white focus:border-emerald-400 focus:outline-none"
+                >
+                  <option value="MEN">Men&apos;s</option>
+                  <option value="WOMEN">Women&apos;s</option>
+                </select>
+              </div>
             </div>
 
             <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-sky-200">
@@ -855,6 +1364,7 @@ export function AdminMatchesDeskClient() {
                               seriesName: m.seriesName,
                               matchTitle: m.matchTitle,
                               format: m.format,
+                              gender: m.gender ?? "MEN",
                               teamACode: m.teamACode,
                               teamAName: m.teamAName,
                               teamALogoUrl: m.teamALogoUrl ?? "",
@@ -910,6 +1420,7 @@ export function AdminMatchesDeskClient() {
               </div>
             )}
           </div>
+        </div>
         </div>
       )}
 
@@ -1020,6 +1531,34 @@ export function AdminMatchesDeskClient() {
                         className="mt-1 w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white focus:border-emerald-400 focus:outline-none"
                       />
                     </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-amber-300">
+                      <Award className="h-3.5 w-3.5" />
+                      Player of the Match (POTM)
+                    </label>
+                    <input
+                      type="text"
+                      value={scorePotm}
+                      onChange={(e) => setScorePotm(e.target.value)}
+                      placeholder="e.g. Virat Kohli (102 off 89)"
+                      className="mt-1 w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white focus:border-amber-400 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-semibold text-slate-400">
+                      Key Overs / Ball-by-Ball Highlights
+                    </label>
+                    <input
+                      type="text"
+                      value={scoreBallByBall}
+                      onChange={(e) => setScoreBallByBall(e.target.value)}
+                      placeholder="e.g. PP1: 58/1 • Kohli 50 off 44 • Bumrah 3/31"
+                      className="mt-1 w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white focus:border-emerald-400 focus:outline-none"
+                    />
                   </div>
                 </div>
 
@@ -1273,6 +1812,27 @@ export function AdminMatchesDeskClient() {
                     </div>
                   </div>
 
+                  {/* Fall of Wickets */}
+                  <div>
+                    <label className="text-[11px] font-semibold text-slate-400">
+                      Fall of Wickets (separate entries with ; or new line)
+                    </label>
+                    <input
+                      type="text"
+                      value={(inn.fallOfWickets ?? []).join("; ")}
+                      onChange={(e) =>
+                        updateInningsField(innIdx, {
+                          fallOfWickets: e.target.value
+                            .split(/[;\n]+/)
+                            .map((s) => s.trim())
+                            .filter(Boolean),
+                        })
+                      }
+                      placeholder="e.g. 1-53 (Rohit, 6.2); 2-112 (Gill, 14.4)"
+                      className="mt-1 w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white focus:border-amber-400 focus:outline-none"
+                    />
+                  </div>
+
                   {/* Bowling Rows */}
                   <div>
                     <div className="mb-2 flex items-center justify-between">
@@ -1437,18 +1997,30 @@ export function AdminMatchesDeskClient() {
                   {(
                     [
                       {
+                        sideKey: "A" as const,
                         label: `${selectedMatch.teamAName} (${selectedMatch.teamACode})`,
                         prefix: "sq-a",
                         list: teamASquad,
                         setList: setTeamASquad,
+                        xiIds: playingXIA,
+                        captainId: playingXICaptainA,
+                        setCaptainId: setPlayingXICaptainA,
+                        keeperId: playingXIKeeperA,
+                        setKeeperId: setPlayingXIKeeperA,
                         bulk: bulkTextA,
                         setBulk: setBulkTextA,
                       },
                       {
+                        sideKey: "B" as const,
                         label: `${selectedMatch.teamBName} (${selectedMatch.teamBCode})`,
                         prefix: "sq-b",
                         list: teamBSquad,
                         setList: setTeamBSquad,
+                        xiIds: playingXIB,
+                        captainId: playingXICaptainB,
+                        setCaptainId: setPlayingXICaptainB,
+                        keeperId: playingXIKeeperB,
+                        setKeeperId: setPlayingXIKeeperB,
                         bulk: bulkTextB,
                         setBulk: setBulkTextB,
                       },
@@ -1458,31 +2030,105 @@ export function AdminMatchesDeskClient() {
                       key={side.prefix}
                       className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/75 p-4"
                     >
-                      <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
-                        <h3 className="text-sm font-black text-white">
-                          {side.label} ({side.list.length})
-                        </h3>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            side.setList((prev) => [
-                              ...prev,
-                              {
-                                id: `${side.prefix}-${Date.now()}`,
-                                name: "",
-                                role: "Batter",
-                                isCaptain: false,
-                                isWicketkeeper: false,
-                                isPlayingXI: prev.length < 11,
-                              },
-                            ])
-                          }
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-[11px] font-bold text-slate-200 hover:border-amber-400"
-                        >
-                          <Plus className="h-3 w-3" />
-                          Add Player
-                        </button>
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2.5">
+                        <div>
+                          <h3 className="text-sm font-black text-white">
+                            {side.label} ({side.list.length} pool)
+                          </h3>
+                          <p className="text-[11px] font-bold text-emerald-300">
+                            Playing XI Selected: {side.xiIds.length} / 11
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              applySquadTemplate(
+                                side.sideKey,
+                                INDIA_ODI_SQUAD_TEMPLATE,
+                                "ODI"
+                              )
+                            }
+                            className="rounded-lg border border-sky-500/35 bg-sky-500/10 px-2 py-1 text-[10px] font-bold text-sky-200 hover:bg-sky-500/20"
+                          >
+                            Load IND ODI
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              applySquadTemplate(
+                                side.sideKey,
+                                INDIA_T20I_SQUAD_TEMPLATE,
+                                "T20I"
+                              )
+                            }
+                            className="rounded-lg border border-sky-500/35 bg-sky-500/10 px-2 py-1 text-[10px] font-bold text-sky-200 hover:bg-sky-500/20"
+                          >
+                            Load IND T20I
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              side.setList((prev) => [
+                                ...prev,
+                                {
+                                  id: `${side.prefix}-${Date.now()}`,
+                                  name: "",
+                                  role: "Batter",
+                                  isCaptain: false,
+                                  isViceCaptain: false,
+                                  isWicketkeeper: false,
+                                  isPlayingXI: false,
+                                },
+                              ])
+                            }
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-[11px] font-bold text-slate-200 hover:border-amber-400"
+                          >
+                            <Plus className="h-3 w-3" />
+                            Add Player
+                          </button>
+                        </div>
                       </div>
+
+                      {/* Playing XI Captain & Keeper Selectors */}
+                      {side.list.length > 0 && (
+                        <div className="grid grid-cols-1 gap-2 rounded-xl border border-slate-800 bg-slate-950/60 p-2.5 sm:grid-cols-2">
+                          <div>
+                            <label className="text-[10px] font-bold text-amber-300">
+                              Playing XI Captain (C)
+                            </label>
+                            <select
+                              value={side.captainId}
+                              onChange={(e) => side.setCaptainId(e.target.value)}
+                              className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-[11px] text-white"
+                            >
+                              <option value="">-- Select Captain --</option>
+                              {side.list.map((p) => (
+                                <option key={p.id} value={p.id}>
+                                  {p.name || "Unnamed"}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label className="text-[10px] font-bold text-purple-300">
+                              Playing XI Wicketkeeper (WK)
+                            </label>
+                            <select
+                              value={side.keeperId}
+                              onChange={(e) => side.setKeeperId(e.target.value)}
+                              className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-[11px] text-white"
+                            >
+                              <option value="">-- Select Keeper --</option>
+                              {side.list.map((p) => (
+                                <option key={p.id} value={p.id}>
+                                  {p.name || "Unnamed"}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+                      )}
 
                       {/* Quick Bulk Paste */}
                       <div className="flex gap-2">
@@ -1567,6 +2213,25 @@ export function AdminMatchesDeskClient() {
                               />
                               C
                             </label>
+                            <label className="inline-flex items-center gap-1 text-[10px] font-bold text-sky-300">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(player.isViceCaptain)}
+                                onChange={(e) =>
+                                  side.setList((prev) =>
+                                    prev.map((p, i) =>
+                                      i === idx
+                                        ? {
+                                            ...p,
+                                            isViceCaptain: e.target.checked,
+                                          }
+                                        : p
+                                    )
+                                  )
+                                }
+                              />
+                              VC
+                            </label>
                             <label className="inline-flex items-center gap-1 text-[10px] font-bold text-purple-300">
                               <input
                                 type="checkbox"
@@ -1589,17 +2254,11 @@ export function AdminMatchesDeskClient() {
                             <label className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-300">
                               <input
                                 type="checkbox"
-                                checked={Boolean(player.isPlayingXI)}
-                                onChange={(e) =>
-                                  side.setList((prev) =>
-                                    prev.map((p, i) =>
-                                      i === idx
-                                        ? {
-                                            ...p,
-                                            isPlayingXI: e.target.checked,
-                                          }
-                                        : p
-                                    )
+                                checked={side.xiIds.includes(player.id)}
+                                onChange={() =>
+                                  togglePlayingXIMember(
+                                    side.sideKey,
+                                    player.id
                                   )
                                 }
                               />

@@ -14,7 +14,6 @@ import {
   Menu,
   Newspaper,
   Radio,
-  ShieldCheck,
   TrendingUp,
   Trophy,
   Users,
@@ -37,7 +36,7 @@ export type PortalNavTarget =
   | "roster_ops";
 
 interface PortalNavMenuProps {
-  mode?: "auction" | "matches";
+  mode?: "home" | "auction" | "matches";
   activeTarget: PortalNavTarget;
   isAuctionEnded?: boolean;
   liveMatchesCount?: number;
@@ -85,25 +84,28 @@ export function PortalNavMenu({
       router.push("/matches");
       return;
     }
-    if (mode === "matches") {
-      if (target === "home" || target === "auction") {
+    if (target === "home") {
+      if (mode === "home") {
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      } else {
         router.push("/");
-        return;
       }
-      if (
-        target === "teams" ||
-        target === "news" ||
-        target === "points" ||
-        target === "schedule" ||
-        target === "feed" ||
-        target === "sets" ||
-        target === "players" ||
-        target === "roster_ops"
-      ) {
-        router.push(`/?tab=${target}`);
-        return;
+      return;
+    }
+    if (target === "auction") {
+      if (mode === "auction") {
+        onNavigate?.("auction", e);
+      } else {
+        router.push("/auction");
       }
-      router.push("/");
+      return;
+    }
+    if (mode !== "auction") {
+      if (target === "top-buys" || target === "live") {
+        router.push("/auction");
+      } else {
+        router.push(`/auction?tab=${target}`);
+      }
       return;
     }
 
@@ -322,11 +324,11 @@ export function PortalNavMenu({
             </div>
 
             <Link
-              href="/admin"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs font-extrabold text-amber-200 transition hover:border-amber-400 hover:bg-amber-500/20"
+              href="/series/sl-in-ind-2026"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-sky-500/35 bg-sky-500/10 px-3 py-2 text-xs font-extrabold text-sky-200 transition hover:border-sky-400 hover:bg-sky-500/20"
             >
-              <ShieldCheck className="h-3.5 w-3.5 text-amber-400" />
-              <span>Admin</span>
+              <Calendar className="h-3.5 w-3.5 text-sky-400" />
+              <span>SL in India 2026</span>
             </Link>
           </div>
 
@@ -398,6 +400,28 @@ export function PortalNavMenu({
             </div>
 
             <div className="grid grid-cols-1 gap-2">
+              <Link
+                href="/series/sl-in-ind-2026"
+                onClick={() => setMoreOpen(false)}
+                className="flex min-h-[48px] w-full items-center justify-between gap-3 rounded-xl border border-sky-500/35 bg-sky-500/10 px-3.5 py-2.5 text-left text-sky-100 transition hover:border-sky-400"
+              >
+                <div className="flex min-w-0 items-center gap-3">
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-sky-500/20 text-sky-300">
+                    <Calendar className="h-4 w-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold">
+                      SL in India 2026 Series
+                    </div>
+                    <div className="truncate text-[11px] text-sky-200/80">
+                      ODIs, T20Is, venues, scores &amp; India squads
+                    </div>
+                  </div>
+                </div>
+                <span className="shrink-0 rounded-full border border-sky-400/40 bg-sky-500/20 px-2 py-0.5 text-[10px] font-bold text-sky-200">
+                  Series
+                </span>
+              </Link>
               {mobileMoreItems.map((item) => {
                 const Icon = item.icon;
                 const active = activeTarget === item.id;
@@ -450,7 +474,7 @@ export function PortalNavMenu({
         aria-label="Mobile quick navigation"
         className="fixed inset-x-0 bottom-0 z-50 border-t border-white/10 bg-[#0a1020]/95 pb-[env(safe-area-inset-bottom)] shadow-[0_-10px_30px_rgba(0,0,0,0.75)] backdrop-blur-xl md:hidden"
       >
-        <div className="grid grid-cols-6 items-stretch">
+        <div className="grid grid-cols-5 items-stretch">
           <button
             type="button"
             onClick={(e) => handleAction("home", e)}
@@ -533,16 +557,6 @@ export function PortalNavMenu({
             </span>
             <span className="text-[10px] font-bold leading-none">News</span>
           </button>
-
-          <Link
-            href="/admin"
-            className="flex min-h-[56px] flex-col items-center justify-center gap-1 px-0.5 py-1.5 text-slate-400 transition hover:text-amber-300"
-          >
-            <span className="flex h-7 w-9 items-center justify-center rounded-full">
-              <ShieldCheck className="h-4 w-4" />
-            </span>
-            <span className="text-[10px] font-bold leading-none">Admin</span>
-          </Link>
 
           <button
             type="button"
