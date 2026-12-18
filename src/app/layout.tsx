@@ -16,7 +16,7 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="en" className="h-full dark antialiased">
-      <body className="min-h-full flex flex-col overflow-x-hidden bg-[#050811] text-slate-100 selection:bg-amber-500/30 selection:text-amber-200">
+      <body className="min-h-full flex flex-col overflow-x-clip bg-[#050811] text-slate-100 selection:bg-amber-500/30 selection:text-amber-200">
         <div
           aria-hidden="true"
           className="stadium-atmosphere pointer-events-none fixed inset-0 -z-10"
@@ -26,7 +26,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           className="pitch-crease-ring pointer-events-none fixed inset-x-0 top-0 -z-10 h-96"
         />
         <Navbar />
-        <main className="flex-1 overflow-x-hidden">{children}</main>
+        <main className="flex-1 overflow-x-clip">{children}</main>
       </body>
     </html>
   );

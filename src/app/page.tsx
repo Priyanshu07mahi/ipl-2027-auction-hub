@@ -78,6 +78,7 @@ import { AuctionStartOverlay } from "@/components/AuctionStartOverlay";
 import { AcceleratedStartOverlay } from "@/components/AcceleratedStartOverlay";
 import { TradeSpotlightBanner } from "@/components/TradeSpotlightBanner";
 import { SeasonCountdownBanner } from "@/components/SeasonCountdownBanner";
+import { PortalNavMenu, PortalNavTarget } from "@/components/PortalNavMenu";
 
 type PublicTab =
   | "overview"
@@ -210,9 +211,20 @@ export default function HomePage() {
   const [trumpetPlaying, setTrumpetPlaying] = useState(false);
   const [tradeBanner, setTradeBanner] = useState<TradeBannerDoc | null>(null);
   const [bannerNowMs, setBannerNowMs] = useState<number | null>(null);
+  const [activeOverviewTarget, setActiveOverviewTarget] = useState<
+    "home" | "live" | "top-buys"
+  >("home");
 
+  const liveStageSectionRef = useRef<HTMLDivElement | null>(null);
+  const topBuysSectionRef = useRef<HTMLElement | null>(null);
   const teamsSectionRef = useRef<HTMLDivElement | null>(null);
   const scheduleSectionRef = useRef<HTMLDivElement | null>(null);
+  const newsSectionRef = useRef<HTMLDivElement | null>(null);
+  const pointsSectionRef = useRef<HTMLDivElement | null>(null);
+  const feedSectionRef = useRef<HTMLDivElement | null>(null);
+  const setsSectionRef = useRef<HTMLDivElement | null>(null);
+  const playersSectionRef = useRef<HTMLDivElement | null>(null);
+  const rosterOpsSectionRef = useRef<HTMLDivElement | null>(null);
   const hasInitialLiveSnapshotRef = useRef(false);
   const lastHandledHammerKeyRef = useRef<string | null>(null);
   const lastHandledStartAtRef = useRef<number | null>(null);
@@ -752,30 +764,86 @@ export default function HomePage() {
       .filter((entry) => !hasSquadFilters || entry.matchingPlayers.length > 0);
   }, [teams, squadSearch, squadStatusFilter, squadRoleFilter, hasSquadFilters]);
 
-  function handleJumpToTab(
-    targetTab: "teams" | "schedule",
+  function handlePortalNavigate(
+    target: PortalNavTarget,
     e?: React.MouseEvent<HTMLButtonElement>
   ) {
     e?.preventDefault();
     e?.stopPropagation();
-    if (targetTab === "teams") {
+
+    if (target === "home") {
+      setActiveOverviewTarget("home");
+      setActiveTab("overview");
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
+
+    if (target === "live") {
+      setActiveOverviewTarget("live");
+      setActiveTab("overview");
+      window.requestAnimationFrame(() => {
+        window.setTimeout(() => {
+          liveStageSectionRef.current?.scrollIntoView({
+            behavior: "smooth",
+            block: "start",
+          });
+        }, 60);
+      });
+      return;
+    }
+
+    if (target === "top-buys") {
+      setActiveOverviewTarget("top-buys");
+      setActiveTab("overview");
+      window.requestAnimationFrame(() => {
+        window.setTimeout(() => {
+          topBuysSectionRef.current?.scrollIntoView({
+            behavior: "smooth",
+            block: "start",
+          });
+        }, 60);
+      });
+      return;
+    }
+
+    if (target === "teams") {
       setSquadSearch("");
       setSquadStatusFilter("ALL");
       setSquadRoleFilter("ALL");
-    } else {
+    } else if (target === "schedule") {
       setScheduleFilter("ALL");
       setScheduleTeamFilter("ALL");
     }
-    setActiveTab(targetTab);
+
+    setActiveTab(target);
     window.requestAnimationFrame(() => {
       window.setTimeout(() => {
-        const targetEl =
-          targetTab === "teams"
-            ? teamsSectionRef.current
-            : scheduleSectionRef.current;
-        targetEl?.scrollIntoView({ behavior: "smooth", block: "start" });
+        const sectionMap: Record<
+          Exclude<PortalNavTarget, "home" | "live" | "top-buys">,
+          HTMLElement | null
+        > = {
+          teams: teamsSectionRef.current,
+          schedule: scheduleSectionRef.current,
+          news: newsSectionRef.current,
+          points: pointsSectionRef.current,
+          feed: feedSectionRef.current,
+          sets: setsSectionRef.current,
+          players: playersSectionRef.current,
+          roster_ops: rosterOpsSectionRef.current,
+        };
+        sectionMap[target]?.scrollIntoView({
+          behavior: "smooth",
+          block: "start",
+        });
       }, 60);
     });
+  }
+
+  function handleJumpToTab(
+    targetTab: "teams" | "schedule",
+    e?: React.MouseEvent<HTMLButtonElement>
+  ) {
+    handlePortalNavigate(targetTab, e);
   }
 
   async function handleExportAllSquadsPdf() {
@@ -844,15 +912,36 @@ export default function HomePage() {
   }
 
   const isAuctionEnded = liveState?.status === "ENDED";
+  const activePortalTarget: PortalNavTarget =
+    activeTab === "overview" ? activeOverviewTarget : activeTab;
 
   return (
-    <div className="mx-auto max-w-7xl overflow-x-hidden px-3 py-4 sm:px-6 sm:py-7">
+    <div
+      id="portal-top"
+      className="mx-auto max-w-7xl overflow-x-clip px-3 py-4 pb-24 sm:px-6 sm:py-7 md:pb-8"
+    >
       {listenerError && (
         <div className="mb-4 flex items-center gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
           <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
           <span>Firestore sync notice: {listenerError}</span>
         </div>
       )}
+
+      {/* Sleek Sticky Desktop Bar + Mobile Bottom Nav & Drawer */}
+      <PortalNavMenu
+        activeTarget={activePortalTarget}
+        isAuctionEnded={isAuctionEnded}
+        counts={{
+          teams: teams.length,
+          feed: auctionFeed.length,
+          news: newsItems.length,
+          matches: matches.length,
+          sets: groupedSets.length,
+          players: players.length,
+          rosterOps: visibleRosterTransactions.length,
+        }}
+        onNavigate={handlePortalNavigate}
+      />
 
       {/* Season Opener Countdown Banner */}
       <SeasonCountdownBanner
@@ -918,12 +1007,18 @@ export default function HomePage() {
           <BreakCountdownOverlay liveState={liveState} />
 
           {/* Live Broadcast Auction Stage */}
-          <LiveAuctionStage
-            liveState={liveState}
-            teams={teams}
-            totalPoolCount={players.length}
-            optedInCount={stats.optedInCount}
-          />
+          <div
+            ref={liveStageSectionRef}
+            id="live-stage-section"
+            className="scroll-mt-24 md:scroll-mt-36"
+          >
+            <LiveAuctionStage
+              liveState={liveState}
+              teams={teams}
+              totalPoolCount={players.length}
+              optedInCount={stats.optedInCount}
+            />
+          </div>
 
           <HammerCelebrationOverlay
             event={hammerEvent}
@@ -947,7 +1042,11 @@ export default function HomePage() {
       <TradeSpotlightBanner banner={tradeBanner} nowMs={bannerNowMs} />
 
       {/* Top Auction Buys Leaderboard */}
-      <section className="mt-4 rounded-2xl border border-amber-500/20 bg-slate-900/65 p-4 shadow-[0_8px_32px_rgba(0,0,0,0.4)] backdrop-blur-md sm:p-5">
+      <section
+        ref={topBuysSectionRef}
+        id="top-buys-section"
+        className="mt-4 scroll-mt-24 rounded-2xl border border-amber-500/20 bg-slate-900/65 p-4 shadow-[0_8px_32px_rgba(0,0,0,0.4)] backdrop-blur-md sm:p-5 md:scroll-mt-36"
+      >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Trophy className="h-4 w-4 text-amber-400" />
@@ -1222,7 +1321,10 @@ export default function HomePage() {
             <button
               key={tab.id}
               type="button"
-              onClick={() => setActiveTab(tab.id)}
+              onClick={() => {
+                if (tab.id === "overview") setActiveOverviewTarget("home");
+                setActiveTab(tab.id);
+              }}
               className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-3 py-2 text-xs font-bold transition sm:min-h-0 sm:px-3.5 sm:text-sm ${
                 active
                   ? "border-amber-500/60 bg-amber-500/15 text-amber-300 shadow"
@@ -1473,7 +1575,11 @@ export default function HomePage() {
 
       {/* TAB: NEWS & ALERTS */}
       {activeTab === "news" && (
-        <div className="mt-5 rounded-2xl border border-slate-800/80 bg-slate-900/65 p-4 backdrop-blur-md shadow-[0_8px_32px_rgba(0,0,0,0.4)] sm:p-6">
+        <div
+          ref={newsSectionRef}
+          id="news-alerts-section"
+          className="mt-5 scroll-mt-24 rounded-2xl border border-slate-800/80 bg-slate-900/65 p-4 backdrop-blur-md shadow-[0_8px_32px_rgba(0,0,0,0.4)] sm:p-6 md:scroll-mt-36"
+        >
           <div className="flex flex-col gap-3 border-b border-slate-800 pb-4 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-center gap-2">
               <Newspaper className="h-4 w-4 text-amber-400" />
@@ -1566,7 +1672,11 @@ export default function HomePage() {
 
       {/* TAB: OFFICIAL IPL SET-BY-SET TRACKER (SETS 1-39) */}
       {activeTab === "sets" && (
-        <div className="mt-5 space-y-3.5">
+        <div
+          ref={setsSectionRef}
+          id="set-tracker-section"
+          className="mt-5 scroll-mt-24 space-y-3.5 md:scroll-mt-36"
+        >
           <div className="flex flex-col gap-2 rounded-2xl border border-slate-800/80 bg-slate-900/65 p-4 backdrop-blur-md sm:flex-row sm:items-center sm:justify-between">
             <div>
               <h2 className="text-base font-bold text-white">
@@ -1747,7 +1857,7 @@ export default function HomePage() {
         <div
           ref={teamsSectionRef}
           id="present-squads-section"
-          className="mt-5 scroll-mt-4 space-y-4"
+          className="mt-5 scroll-mt-24 space-y-4 md:scroll-mt-36"
         >
           {teams.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-slate-800 bg-slate-900/50 p-10 text-center text-sm text-slate-400">
@@ -1889,7 +1999,11 @@ export default function HomePage() {
 
       {/* TAB: PLAYER POOL */}
       {activeTab === "players" && (
-        <div className="mt-5 space-y-4">
+        <div
+          ref={playersSectionRef}
+          id="player-pool-section"
+          className="mt-5 scroll-mt-24 space-y-4 md:scroll-mt-36"
+        >
           <div className="rounded-2xl border border-slate-800/80 bg-slate-900/65 p-4 backdrop-blur-md shadow-[0_8px_32px_rgba(0,0,0,0.4)]">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
               <div className="relative lg:col-span-1">
@@ -2099,7 +2213,11 @@ export default function HomePage() {
 
       {/* TAB: TRADES & INJURY REPLACEMENTS */}
       {activeTab === "roster_ops" && (
-        <div className="mt-5 rounded-2xl border border-slate-800/80 bg-slate-900/65 p-4 backdrop-blur-md shadow-[0_8px_32px_rgba(0,0,0,0.4)] sm:p-6">
+        <div
+          ref={rosterOpsSectionRef}
+          id="roster-ops-section"
+          className="mt-5 scroll-mt-24 rounded-2xl border border-slate-800/80 bg-slate-900/65 p-4 backdrop-blur-md shadow-[0_8px_32px_rgba(0,0,0,0.4)] sm:p-6 md:scroll-mt-36"
+        >
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
             <div className="flex items-center gap-2">
               <ArrowLeftRight className="h-4 w-4 text-sky-400" />
@@ -2228,7 +2346,7 @@ export default function HomePage() {
         <div
           ref={scheduleSectionRef}
           id="upcoming-schedule-section"
-          className="mt-5 scroll-mt-4 space-y-5"
+          className="mt-5 scroll-mt-24 space-y-5 md:scroll-mt-36"
         >
           {matches.length === 0 ? (
             <div className="rounded-2xl border border-amber-500/35 bg-gradient-to-br from-slate-900/85 via-[#0b132b]/85 to-slate-950/90 p-6 text-center shadow-[0_12px_36px_rgba(0,0,0,0.45)] backdrop-blur-md sm:p-10">
@@ -2421,14 +2539,22 @@ export default function HomePage() {
 
       {/* TAB: POINTS TABLE */}
       {activeTab === "points" && (
-        <div className="mt-5">
+        <div
+          ref={pointsSectionRef}
+          id="points-table-section"
+          className="mt-5 scroll-mt-24 md:scroll-mt-36"
+        >
           <PointsTableView teams={teams} matches={matches} />
         </div>
       )}
 
       {/* TAB: LIVE FEED */}
       {activeTab === "feed" && (
-        <div className="mt-5 rounded-2xl border border-slate-800/80 bg-slate-900/65 p-4 backdrop-blur-md shadow-[0_8px_32px_rgba(0,0,0,0.4)] sm:p-6">
+        <div
+          ref={feedSectionRef}
+          id="activity-feed-section"
+          className="mt-5 scroll-mt-24 rounded-2xl border border-slate-800/80 bg-slate-900/65 p-4 backdrop-blur-md shadow-[0_8px_32px_rgba(0,0,0,0.4)] sm:p-6 md:scroll-mt-36"
+        >
           <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-3">
             <div className="flex items-center gap-2">
               <ShieldCheck className="h-4 w-4 text-amber-400" />
