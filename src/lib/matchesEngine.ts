@@ -534,6 +534,17 @@ export function buildCanonicalSeriesMediaMaps(
         entries.push({ name, avatarUrl: url });
       }
     }
+
+    for (const award of [m.manOfTheMatch, m.manOfTheSeries]) {
+      const name = award?.name?.trim();
+      const url = award?.avatarUrl?.trim();
+      if (!name || !url) continue;
+      const lower = name.toLowerCase();
+      if (!playerPhotoByName.has(lower)) {
+        playerPhotoByName.set(lower, url);
+        entries.push({ name, avatarUrl: url });
+      }
+    }
   }
 
   const resolvePlayerPhoto = (name?: string): string | undefined => {
@@ -570,26 +581,45 @@ function applyPhotosToSquad(
   });
 }
 
+function isSlIndDec2026Odi(m: CricketMatchDoc): boolean {
+  const fmt = (m.format ?? "").trim().toUpperCase();
+  if (fmt !== "ODI") return false;
+  const slug = getMatchSeriesSlug(m);
+  if (slug === "sl-in-ind-2026") return true;
+  if (
+    m.id === "sl-ind-2026-odi-1" ||
+    m.id === "sl-ind-2026-odi-2" ||
+    m.id === "sl-ind-2026-odi-3"
+  ) {
+    return true;
+  }
+  const codes = new Set([
+    (m.teamACode ?? "").trim().toUpperCase(),
+    (m.teamBCode ?? "").trim().toUpperCase(),
+  ]);
+  const isIndSlPair = codes.has("IND") && codes.has("SL");
+  const isDec2026 = (m.startTimeIso ?? "").startsWith("2026-12-");
+  return isIndSlPair && isDec2026;
+}
+
 /**
  * Normalize IND vs SL 2026 ODI series grouping (ensuring 3rd ODI is always present
- * under ODI SERIES with seriesLength = 3) and propagate missing player photos and
- * team logos from the canonical series maps without overwriting custom per-match media.
+ * under ODI SERIES with seriesLength = 3 and canonical seriesSlug/seriesName) and
+ * propagate missing player photos and team logos from the canonical series maps
+ * without overwriting custom per-match media.
  */
 export function enrichMatchesWithSeriesMediaAndDefaults(
   rawMatches: CricketMatchDoc[]
 ): CricketMatchDoc[] {
   const list = [...rawMatches];
-  const hasSlIndOdi1Or2 = list.some(
-    (m) =>
-      getMatchSeriesSlug(m) === "sl-in-ind-2026" &&
-      (m.format ?? "").toUpperCase() === "ODI"
-  );
+  const hasSlIndOdi1Or2 = list.some(isSlIndDec2026Odi);
   const hasSlIndOdi3 = list.some(
     (m) =>
-      m.id === "sl-ind-2026-odi-3" ||
-      (getMatchSeriesSlug(m) === "sl-in-ind-2026" &&
-        (m.format ?? "").toUpperCase() === "ODI" &&
-        /3rd/i.test(m.matchTitle))
+      isSlIndDec2026Odi(m) &&
+      (m.id === "sl-ind-2026-odi-3" ||
+        /3rd/i.test(m.matchTitle) ||
+        /ahmedabad/i.test(m.venue ?? "") ||
+        (m.startTimeIso ?? "").startsWith("2026-12-19"))
   );
 
   if (hasSlIndOdi1Or2 && !hasSlIndOdi3) {
@@ -604,22 +634,39 @@ export function enrichMatchesWithSeriesMediaAndDefaults(
   const media = buildCanonicalSeriesMediaMaps(list);
 
   return list.map((m) => {
-    const slug = getMatchSeriesSlug(m);
-    const fmt = (m.format ?? "").toUpperCase();
-    const isSlIndOdi = slug === "sl-in-ind-2026" && fmt === "ODI";
+    const isSlIndOdi = isSlIndDec2026Odi(m);
 
+    let seriesSlug = m.seriesSlug;
+    let seriesName = m.seriesName;
     let matchNumber = m.matchNumber;
     let seriesLength = m.seriesLength;
     let isSeriesFinale = m.isSeriesFinale;
     if (isSlIndOdi) {
+      seriesSlug = "sl-in-ind-2026";
+      seriesName = "Sri Lanka in India 2026";
       seriesLength = 3;
-      if (/1st/i.test(m.matchTitle) || m.id === "sl-ind-2026-odi-1") {
+      if (
+        /1st/i.test(m.matchTitle) ||
+        m.id === "sl-ind-2026-odi-1" ||
+        /visakhapatnam/i.test(m.venue ?? "") ||
+        (m.startTimeIso ?? "").startsWith("2026-12-13")
+      ) {
         matchNumber = 1;
         isSeriesFinale = false;
-      } else if (/2nd/i.test(m.matchTitle) || m.id === "sl-ind-2026-odi-2") {
+      } else if (
+        /2nd/i.test(m.matchTitle) ||
+        m.id === "sl-ind-2026-odi-2" ||
+        /bengaluru/i.test(m.venue ?? "") ||
+        (m.startTimeIso ?? "").startsWith("2026-12-16")
+      ) {
         matchNumber = 2;
         isSeriesFinale = false;
-      } else if (/3rd/i.test(m.matchTitle) || m.id === "sl-ind-2026-odi-3") {
+      } else if (
+        /3rd/i.test(m.matchTitle) ||
+        m.id === "sl-ind-2026-odi-3" ||
+        /ahmedabad/i.test(m.venue ?? "") ||
+        (m.startTimeIso ?? "").startsWith("2026-12-19")
+      ) {
         matchNumber = 3;
         isSeriesFinale = true;
       }
@@ -630,8 +677,21 @@ export function enrichMatchesWithSeriesMediaAndDefaults(
     const teamBLogoUrl =
       m.teamBLogoUrl?.trim() || media.resolveTeamLogo(m.teamBCode);
 
+    const motmAvatar =
+      m.manOfTheMatch?.avatarUrl?.trim() ||
+      (m.manOfTheMatch?.name
+        ? media.resolvePlayerPhoto(m.manOfTheMatch.name)
+        : undefined);
+    const mosAvatar =
+      m.manOfTheSeries?.avatarUrl?.trim() ||
+      (m.manOfTheSeries?.name
+        ? media.resolvePlayerPhoto(m.manOfTheSeries.name)
+        : undefined);
+
     return {
       ...m,
+      seriesName,
+      ...(seriesSlug ? { seriesSlug } : {}),
       ...(typeof matchNumber === "number" ? { matchNumber } : {}),
       ...(typeof seriesLength === "number" ? { seriesLength } : {}),
       ...(typeof isSeriesFinale === "boolean" ? { isSeriesFinale } : {}),
@@ -655,9 +715,28 @@ export function enrichMatchesWithSeriesMediaAndDefaults(
             ),
           }
         : {}),
+      ...(m.manOfTheMatch && motmAvatar
+        ? {
+            manOfTheMatch: {
+              ...m.manOfTheMatch,
+              avatarUrl: motmAvatar,
+            },
+          }
+        : {}),
+      ...(m.manOfTheSeries && mosAvatar
+        ? {
+            manOfTheSeries: {
+              ...m.manOfTheSeries,
+              avatarUrl: mosAvatar,
+            },
+          }
+        : {}),
     };
   });
 }
+
+export const hydrateMatchesWithCanonicalAssets =
+  enrichMatchesWithSeriesMediaAndDefaults;
 
 export function formatFielderDismissalLabel(
   fielderName: string,

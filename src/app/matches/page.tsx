@@ -19,6 +19,7 @@ import { db, isFirebaseConfigured } from "@/lib/firebase";
 import {
   computeInningsRunRate,
   getMatchSeriesSlug,
+  hydrateMatchesWithCanonicalAssets,
   isIndiaCricketMatch,
   OFFICIAL_SEEDED_CRICKET_MATCHES,
   resolveEffectiveMatchStatus,
@@ -125,13 +126,24 @@ export default function MatchesHubPage() {
   }, [configured]);
 
   const effectiveMatches = useMemo(() => {
-    const base =
+    const raw =
       !configured || (hasLoadedMatches && matches.length === 0)
         ? OFFICIAL_SEEDED_CRICKET_MATCHES
         : matches;
+    const base = hydrateMatchesWithCanonicalAssets(raw);
     if (genderFilter === "ALL") return base;
     return base.filter((m) => (m.gender ?? "MEN") === genderFilter);
   }, [configured, hasLoadedMatches, matches, genderFilter]);
+
+  const slIndOdiCount = useMemo(
+    () =>
+      effectiveMatches.filter(
+        (m) =>
+          getMatchSeriesSlug(m) === "sl-in-ind-2026" &&
+          (m.format ?? "").toUpperCase() === "ODI"
+      ).length,
+    [effectiveMatches]
+  );
 
   const categorized = useMemo(() => {
     const live: CricketMatchDoc[] = [];
@@ -228,7 +240,12 @@ export default function MatchesHubPage() {
             className="inline-flex min-h-[40px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-sky-500/35 bg-sky-500/10 px-3.5 py-2 text-xs font-bold text-sky-200 transition hover:bg-sky-500/20"
           >
             <Calendar className="h-3.5 w-3.5 text-sky-400" />
-            <span>SL in India 2026 Series</span>
+            <span>
+              SL in India 2026 Series
+              {slIndOdiCount > 0
+                ? ` (${slIndOdiCount} ODI${slIndOdiCount === 1 ? "" : "s"})`
+                : ""}
+            </span>
           </Link>
         </div>
 

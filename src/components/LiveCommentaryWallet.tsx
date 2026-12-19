@@ -8,6 +8,7 @@ import {
   buildMatchPlayerAvatarLookup,
   computeSecondInningsChaseMetrics,
   getPlayerInitials,
+  hydrateMatchesWithCanonicalAssets,
   isMatchWinnerBannerVisible,
   isSeriesFinaleMatch,
   isSeriesWinnerBannerVisible,
@@ -592,10 +593,12 @@ export function LiveCommentaryWalletDrawer({
       (snap) => {
         if (snap.docs.length > 0) {
           setMatchesList(
-            snap.docs.map((d) => ({
-              ...(d.data() as CricketMatchDoc),
-              id: d.id,
-            }))
+            hydrateMatchesWithCanonicalAssets(
+              snap.docs.map((d) => ({
+                ...(d.data() as CricketMatchDoc),
+                id: d.id,
+              }))
+            )
           );
         }
       },
