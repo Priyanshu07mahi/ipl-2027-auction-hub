@@ -602,6 +602,69 @@ function isSlIndDec2026Odi(m: CricketMatchDoc): boolean {
   return isIndSlPair && isDec2026;
 }
 
+export function isMatchHidden(
+  match?: Pick<CricketMatchDoc, "isHidden" | "archived"> | null
+): boolean {
+  return Boolean(match?.isHidden || match?.archived);
+}
+
+/**
+ * Deduplicate repeated fixtures by normalized `id` and fallback composite key
+ * (`normalize(seriesName)|format|matchNumber|startDate`), keeping the richer /
+ * completed / more recently updated record.
+ */
+export function dedupeMatches(matches: CricketMatchDoc[]): CricketMatchDoc[] {
+  const scoreDoc = (m: CricketMatchDoc): number => {
+    let score = 0;
+    if (String(m.status).toUpperCase() === "COMPLETED") score += 1000;
+    else if (String(m.status).toUpperCase() === "LIVE") score += 500;
+    score += (m.innings?.length ?? 0) * 100;
+    if (m.manOfTheMatch?.name || m.playerOfTheMatch) score += 25;
+    if (m.manOfTheSeries?.name || m.playerOfTheSeries) score += 25;
+    if (m.teamALogoUrl || m.teamBLogoUrl) score += 10;
+    if ((m.teamASquad?.length ?? 0) > 0 || (m.teamBSquad?.length ?? 0) > 0) score += 10;
+    return score;
+  };
+
+  const pickBetter = (a: CricketMatchDoc, b: CricketMatchDoc): CricketMatchDoc => {
+    const sa = scoreDoc(a);
+    const sb = scoreDoc(b);
+    if (sa !== sb) return sb > sa ? b : a;
+    return (b.updatedAt || 0) >= (a.updatedAt || 0) ? b : a;
+  };
+
+  const byId = new Map<string, CricketMatchDoc>();
+  for (const m of matches) {
+    const normId = (m.id ?? "").trim().toLowerCase();
+    if (!normId) continue;
+    const prev = byId.get(normId);
+    byId.set(normId, prev ? pickBetter(prev, m) : m);
+  }
+
+  const byComposite = new Map<string, CricketMatchDoc>();
+  for (const m of byId.values()) {
+    const normSeries = (m.seriesName ?? "")
+      .trim()
+      .toLowerCase()
+      .replace(/\s+/g, " ");
+    const normFmt = (m.format ?? "").trim().toUpperCase();
+    const mNum =
+      typeof m.matchNumber === "number" && m.matchNumber > 0
+        ? String(Math.round(m.matchNumber))
+        : String(parseMatchOrdinalFromTitle(m.matchTitle) ?? m.matchTitle ?? "")
+            .trim()
+            .toLowerCase();
+    const datePart = (m.startTimeIso ?? "").slice(0, 10) || "no-date";
+    const key = `${normSeries}|${normFmt}|${mNum}|${datePart}`;
+    const prev = byComposite.get(key);
+    byComposite.set(key, prev ? pickBetter(prev, m) : m);
+  }
+
+  return Array.from(byComposite.values()).sort(
+    (a, b) => (a.startTimeMs || 0) - (b.startTimeMs || 0)
+  );
+}
+
 /**
  * Normalize IND vs SL 2026 ODI series grouping (ensuring 3rd ODI is always present
  * under ODI SERIES with seriesLength = 3 and canonical seriesSlug/seriesName) and
@@ -611,7 +674,7 @@ function isSlIndDec2026Odi(m: CricketMatchDoc): boolean {
 export function enrichMatchesWithSeriesMediaAndDefaults(
   rawMatches: CricketMatchDoc[]
 ): CricketMatchDoc[] {
-  const list = [...rawMatches];
+  const list = dedupeMatches(rawMatches);
   const hasSlIndOdi1Or2 = list.some(isSlIndDec2026Odi);
   const hasSlIndOdi3 = list.some(
     (m) =>
@@ -2754,6 +2817,9 @@ function makeSeedMatch(params: {
   resultSummary?: string;
   tossSummary?: string;
   playerOfTheMatch?: string;
+  manOfTheMatch?: MatchAwardDetails | null;
+  playerOfTheSeries?: string;
+  manOfTheSeries?: MatchAwardDetails | null;
   innings?: MatchInningsSnapshot[];
   squadDeclared?: boolean;
   teamASquad?: MatchSquadMember[];
@@ -2800,6 +2866,13 @@ function makeSeedMatch(params: {
     ...(params.tossSummary ? { tossSummary: params.tossSummary } : {}),
     ...(params.playerOfTheMatch
       ? { playerOfTheMatch: params.playerOfTheMatch }
+      : {}),
+    ...(params.manOfTheMatch ? { manOfTheMatch: params.manOfTheMatch } : {}),
+    ...(params.playerOfTheSeries
+      ? { playerOfTheSeries: params.playerOfTheSeries }
+      : {}),
+    ...(params.manOfTheSeries
+      ? { manOfTheSeries: params.manOfTheSeries }
       : {}),
     ...(typeof params.matchNumber === "number"
       ? { matchNumber: params.matchNumber }
@@ -3294,6 +3367,18 @@ export const OFFICIAL_SEEDED_CRICKET_MATCHES: CricketMatchDoc[] = [
     startTimeIsoInput: "2026-12-19T14:00:00+05:30",
     status: "COMPLETED",
     resultSummary: "India won by 9 wickets",
+    playerOfTheMatch: "Shubman Gill",
+    manOfTheMatch: {
+      name: "Shubman Gill",
+      teamCode: "IND",
+      matchContribution: "172* off 157",
+    },
+    playerOfTheSeries: "Rohit Sharma",
+    manOfTheSeries: {
+      name: "Rohit Sharma",
+      teamCode: "IND",
+      seriesContribution: "320 runs in series",
+    },
     matchNumber: 3,
     seriesLength: 3,
     isSeriesFinale: true,
@@ -3498,9 +3583,15 @@ export const OFFICIAL_SEEDED_CRICKET_MATCHES: CricketMatchDoc[] = [
           penalty: 0,
           total: 0,
         },
-        fallOfWickets: [],
-        fallOfWicketsList: [],
-        batting: [],
+        fallOfWickets: ["44-1 (Rohit Sharma, 5.2)"],
+        fallOfWicketsList: [
+          { player: "Rohit Sharma", score: "44-1", over: "5.2" },
+        ],
+        batting: [
+          bat("o3-i1", "Rohit Sharma", "b Asitha Fernando", 25, 16, 4, 1),
+          bat("o3-i2", "Shubman Gill", "not out", 172, 157, 22, 3),
+          bat("o3-i3", "Virat Kohli", "not out", 107, 111, 10, 1),
+        ],
         bowling: [],
       },
     ],
@@ -4087,26 +4178,56 @@ export async function forceRefreshMatchSquadPreset(
  * squads & Playing XIs) to Firestore so stale partial snapshots are replaced,
  * while preserving any team logos already uploaded on those documents.
  */
+export async function setMatchVisibility(
+  db: Firestore,
+  matchId: string,
+  hidden: boolean
+): Promise<void> {
+  await updateDoc(doc(db, "cricket_matches", matchId), {
+    isHidden: hidden,
+    archived: hidden,
+    updatedAt: Date.now(),
+  });
+}
+
 export async function forceReseedSl2026Matches(
-  db: Firestore
-): Promise<number> {
+  db: Firestore,
+  options?: { forceOverwriteCompleted?: boolean }
+): Promise<{ updatedCount: number; skippedCompletedCount: number }> {
   const slMatches = OFFICIAL_SEEDED_CRICKET_MATCHES.filter(
     (m) => m.seriesSlug === "sl-in-ind-2026"
   );
   const batch = writeBatch(db);
+  let updatedCount = 0;
+  let skippedCompletedCount = 0;
+
   for (const seed of slMatches) {
     const ref = doc(db, "cricket_matches", seed.id);
     const snap = await getDoc(ref);
     const existing = snap.exists() ? (snap.data() as CricketMatchDoc) : null;
+    const isExistingProtected =
+      existing &&
+      (String(existing.status).toUpperCase() === "COMPLETED" ||
+        existing.isLocked === true);
+
+    if (isExistingProtected && !options?.forceOverwriteCompleted) {
+      skippedCompletedCount += 1;
+      continue;
+    }
+
     batch.set(ref, {
       ...seed,
       ...(existing?.teamALogoUrl ? { teamALogoUrl: existing.teamALogoUrl } : {}),
       ...(existing?.teamBLogoUrl ? { teamBLogoUrl: existing.teamBLogoUrl } : {}),
       updatedAt: Date.now(),
     });
+    updatedCount += 1;
   }
-  await batch.commit();
-  return slMatches.length;
+
+  if (updatedCount > 0) {
+    await batch.commit();
+  }
+  return { updatedCount, skippedCompletedCount };
 }
 
 export interface SaveFixtureInput {

@@ -77,6 +77,7 @@ import {
   INDIA_ODI_SQUAD_TEMPLATE,
   INDIA_T20I_SQUAD_TEMPLATE,
   isIndiaCricketMatch,
+  isMatchHidden,
   isSeriesFinaleMatch,
   oversStringToTotalBalls,
   prefillMatchContributionFromScorecard,
@@ -92,6 +93,7 @@ import {
   saveMatchLiveCenter,
   saveMatchScorecardSnapshot,
   saveMatchSquads,
+  setMatchVisibility,
   SL_ODI_SQUAD_2026,
   SL_T20I_SQUAD_2026,
   sortFallOfWicketsEntries,
@@ -417,6 +419,8 @@ export function AdminMatchesDeskClient() {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [syncingSchedules, setSyncingSchedules] = useState(false);
   const [confirmForceReseedSl, setConfirmForceReseedSl] = useState(false);
+  const [forceOverwriteCompletedSl, setForceOverwriteCompletedSl] =
+    useState(false);
   const [reSeedingSl, setReSeedingSl] = useState(false);
 
   // Batch Series Creator state
@@ -2080,11 +2084,19 @@ export function AdminMatchesDeskClient() {
     setReSeedingSl(true);
     setNotice(null);
     try {
-      const count = await forceReseedSl2026Matches(db);
+      const { updatedCount, skippedCompletedCount } =
+        await forceReseedSl2026Matches(db, {
+          forceOverwriteCompleted: forceOverwriteCompletedSl,
+        });
       setConfirmForceReseedSl(false);
+      setForceOverwriteCompletedSl(false);
       setNotice({
         kind: "success",
-        text: `Force re-seeded ${count} Sri Lanka in India 2026 fixtures (1st & 2nd ODI full scorecards + India & Sri Lanka squads and Playing XIs).`,
+        text: `Re-seeded ${updatedCount} SL 2026 fixture${updatedCount === 1 ? "" : "s"}${
+          skippedCompletedCount > 0
+            ? ` (skipped ${skippedCompletedCount} completed/locked match${skippedCompletedCount === 1 ? "" : "es"}).`
+            : "."
+        }`,
       });
     } catch (err) {
       setNotice({
@@ -3164,7 +3176,18 @@ export function AdminMatchesDeskClient() {
               <span>Force Re-Seed SL 2026 Scorecards &amp; Squads</span>
             </button>
           ) : (
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-rose-500/35 bg-rose-950/30 px-2.5 py-1.5 text-[11px] font-semibold text-rose-200">
+                <input
+                  type="checkbox"
+                  checked={forceOverwriteCompletedSl}
+                  onChange={(e) =>
+                    setForceOverwriteCompletedSl(e.target.checked)
+                  }
+                  className="h-3.5 w-3.5 accent-rose-500"
+                />
+                Overwrite completed/locked
+              </label>
               <button
                 type="button"
                 onClick={() => void handleForceReseedSl2026()}
@@ -3177,7 +3200,10 @@ export function AdminMatchesDeskClient() {
               </button>
               <button
                 type="button"
-                onClick={() => setConfirmForceReseedSl(false)}
+                onClick={() => {
+                  setConfirmForceReseedSl(false);
+                  setForceOverwriteCompletedSl(false);
+                }}
                 className="inline-flex min-h-[40px] cursor-pointer items-center justify-center rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-2 text-xs font-semibold text-slate-300"
               >
                 Cancel
@@ -3875,6 +3901,11 @@ export function AdminMatchesDeskClient() {
                               INDIA PINNED
                             </span>
                           )}
+                          {isMatchHidden(m) && (
+                            <span className="rounded border border-slate-500/60 bg-slate-800 px-1.5 py-0.5 text-[10px] font-black uppercase text-slate-300">
+                              Hidden
+                            </span>
+                          )}
                         </div>
 
                         <div className="mt-1 text-sm font-extrabold text-white">
@@ -3890,6 +3921,35 @@ export function AdminMatchesDeskClient() {
                       </div>
 
                       <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            if (!db) return;
+                            const nextHidden = !isMatchHidden(m);
+                            try {
+                              await setMatchVisibility(db, m.id, nextHidden);
+                              setNotice({
+                                kind: "success",
+                                text: `${nextHidden ? "Hidden" : "Restored"} ${m.seriesName} • ${m.matchTitle} from public views.`,
+                              });
+                            } catch (err) {
+                              setNotice({
+                                kind: "error",
+                                text:
+                                  err instanceof Error
+                                    ? err.message
+                                    : "Failed to toggle match visibility.",
+                              });
+                            }
+                          }}
+                          className={`min-h-[38px] rounded-lg border px-2.5 py-1 text-[11px] font-bold ${
+                            isMatchHidden(m)
+                              ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25"
+                              : "border-slate-700 bg-slate-900 text-slate-300 hover:border-amber-400/50 hover:text-amber-200"
+                          }`}
+                        >
+                          {isMatchHidden(m) ? "Unhide" : "Hide"}
+                        </button>
                         <button
                           type="button"
                           onClick={() => {

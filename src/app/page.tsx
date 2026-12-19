@@ -29,6 +29,7 @@ import {
   getPlayerInitials,
   isCompletedMatchWithinHomeWindow,
   isIndiaCricketMatch,
+  isMatchHidden,
   isMatchWinnerBannerVisible,
   isSeriesFinaleMatch,
   isSeriesWinnerBannerVisible,
@@ -357,7 +358,9 @@ export default function HomePage() {
       : hasLoadedMatches && firestoreMatches.length === 0
         ? OFFICIAL_SEEDED_CRICKET_MATCHES
         : firestoreMatches;
-    return enrichMatchesWithSeriesMediaAndDefaults(raw);
+    return enrichMatchesWithSeriesMediaAndDefaults(raw).filter(
+      (m) => !isMatchHidden(m)
+    );
   }, [configured, hasLoadedMatches, firestoreMatches]);
 
   const { liveMatches, upcomingMatches, recentMatches } = useMemo(() => {

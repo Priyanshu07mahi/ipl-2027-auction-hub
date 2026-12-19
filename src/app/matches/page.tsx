@@ -21,6 +21,7 @@ import {
   getMatchSeriesSlug,
   hydrateMatchesWithCanonicalAssets,
   isIndiaCricketMatch,
+  isMatchHidden,
   OFFICIAL_SEEDED_CRICKET_MATCHES,
   resolveEffectiveMatchStatus,
 } from "@/lib/matchesEngine";
@@ -130,7 +131,9 @@ export default function MatchesHubPage() {
       !configured || (hasLoadedMatches && matches.length === 0)
         ? OFFICIAL_SEEDED_CRICKET_MATCHES
         : matches;
-    const base = hydrateMatchesWithCanonicalAssets(raw);
+    const base = hydrateMatchesWithCanonicalAssets(raw).filter(
+      (m) => !isMatchHidden(m)
+    );
     if (genderFilter === "ALL") return base;
     return base.filter((m) => (m.gender ?? "MEN") === genderFilter);
   }, [configured, hasLoadedMatches, matches, genderFilter]);

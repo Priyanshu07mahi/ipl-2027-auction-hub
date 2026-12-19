@@ -399,6 +399,9 @@ export interface CricketMatchDoc {
   matchNumber?: number;
   seriesLength?: number;
   isSeriesFinale?: boolean;
+  isHidden?: boolean;
+  archived?: boolean;
+  isLocked?: boolean;
   ballByBallNotes?: string;
   completedAt?: number;
   innings: MatchInningsSnapshot[];
