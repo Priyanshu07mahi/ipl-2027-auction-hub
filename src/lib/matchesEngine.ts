@@ -28,6 +28,7 @@ import {
   MatchDrsReviews,
   MatchDrsReviewType,
   MatchDrsStatus,
+  MatchDroppedCatchEvent,
   MatchExtras,
   MatchFallOfWicketEntry,
   MatchInningsSnapshot,
@@ -40,18 +41,34 @@ import {
   MatchTossInfo,
 } from "@/types/matches";
 
+export function formatFielderDismissalLabel(
+  fielderName: string,
+  isSubstitute?: boolean
+): string {
+  const clean = (fielderName ?? "").trim();
+  if (!clean) return "";
+  if (!isSubstitute) return clean;
+  if (/\(sub\)$/i.test(clean)) return clean;
+  return `${clean} (sub)`;
+}
+
 export function formatDismissalLine(
   line: Pick<
     MatchBatterLine,
     | "dismissalType"
     | "dismissedByFielder"
+    | "fielderIsSubstitute"
     | "dismissedByBowler"
     | "dismissalText"
     | "status"
   >
 ): string {
   const type = line.dismissalType;
-  const fielder = (line.dismissedByFielder ?? "").trim();
+  const rawFielder = (line.dismissedByFielder ?? "").trim();
+  const fielder = formatFielderDismissalLabel(
+    rawFielder,
+    line.fielderIsSubstitute
+  );
   const bowler = (line.dismissedByBowler ?? "").trim();
 
   if (!type) {
@@ -464,8 +481,71 @@ export function derivePowerplaysFromInnings(
   ];
 }
 
+export interface DerivePartnershipsOptions {
+  preservePerStandExtras?: MatchPartnershipEntry[];
+  activePairBeforeWicket?: [string, string];
+  activeStandExtraDelta?: {
+    wides?: number;
+    noBalls?: number;
+    byes?: number;
+    legByes?: number;
+    penalty?: number;
+  };
+}
+
+export function normalizePartnershipEntry(
+  pt: MatchPartnershipEntry,
+  recomputeTotal = true
+): MatchPartnershipEntry {
+  const b1R = Math.max(0, Math.round(Number(pt.batter1Runs) || 0));
+  const b1B = Math.max(0, Math.round(Number(pt.batter1Balls) || 0));
+  const b2R = Math.max(0, Math.round(Number(pt.batter2Runs) || 0));
+  const b2B = Math.max(0, Math.round(Number(pt.batter2Balls) || 0));
+  const batterRuns = b1R + b2R;
+  const wides = Math.max(0, Math.round(Number(pt.wides) || 0));
+  const noBalls = Math.max(0, Math.round(Number(pt.noBalls) || 0));
+  const byes = Math.max(0, Math.round(Number(pt.byes) || 0));
+  const legByes = Math.max(0, Math.round(Number(pt.legByes) || 0));
+  const penalty = Math.max(0, Math.round(Number(pt.penalty) || 0));
+  const compSum = wides + noBalls + byes + legByes + penalty;
+  const rawTotal = Math.max(0, Math.round(Number(pt.totalRuns) || 0));
+  const extrasIncluded =
+    compSum > 0
+      ? compSum
+      : typeof pt.extrasIncluded === "number" && pt.extrasIncluded > 0
+        ? Math.round(pt.extrasIncluded)
+        : !recomputeTotal && rawTotal > batterRuns
+          ? rawTotal - batterRuns
+          : 0;
+  const totalRuns = recomputeTotal
+    ? batterRuns + extrasIncluded
+    : rawTotal > 0
+      ? rawTotal
+      : batterRuns + extrasIncluded;
+
+  return {
+    batter1Name: pt.batter1Name.trim(),
+    batter1Runs: b1R,
+    batter1Balls: b1B,
+    totalRuns,
+    totalBalls: Math.max(0, Math.round(Number(pt.totalBalls) || 0)) || b1B + b2B,
+    batter2Name: pt.batter2Name.trim(),
+    batter2Runs: b2R,
+    batter2Balls: b2B,
+    batterRuns,
+    wides,
+    noBalls,
+    byes,
+    legByes,
+    penalty,
+    extrasIncluded,
+  };
+}
+
 export function derivePartnershipsFromInnings(
-  innings: MatchInningsSnapshot
+  innings: MatchInningsSnapshot,
+  extrasOverride?: MatchExtras,
+  options?: DerivePartnershipsOptions
 ): MatchPartnershipEntry[] {
   const batting = (innings.batting ?? []).filter((b) => b.name.trim().length > 0);
   if (batting.length < 2) return [];
@@ -527,6 +607,13 @@ export function derivePartnershipsFromInnings(
         batter2Name: batting[i2].name.trim(),
         batter2Runs: b2R,
         batter2Balls: b2B,
+        batterRuns: b1R + b2R,
+        wides: 0,
+        noBalls: 0,
+        byes: 0,
+        legByes: 0,
+        penalty: 0,
+        extrasIncluded: 0,
       });
       break;
     }
@@ -591,6 +678,13 @@ export function derivePartnershipsFromInnings(
       batter2Name: batting[i2].name.trim(),
       batter2Runs: b2Runs,
       batter2Balls: b2Balls,
+      batterRuns: b1Runs + b2Runs,
+      wides: 0,
+      noBalls: 0,
+      byes: 0,
+      legByes: 0,
+      penalty: 0,
+      extrasIncluded: 0,
     });
 
     if (nextIdx >= batting.length) {
@@ -604,7 +698,108 @@ export function derivePartnershipsFromInnings(
     nextIdx += 1;
   }
 
-  return partnerships;
+  if (partnerships.length === 0) return partnerships;
+
+  const pairKey = (a: string, b: string) =>
+    [a.trim().toLowerCase(), b.trim().toLowerCase()].sort().join("|");
+
+  // 1. Restore previously attributed per-stand extras
+  const preservedList = options?.preservePerStandExtras ?? innings.partnerships ?? [];
+  const preservedByKey = new Map<string, MatchPartnershipEntry>();
+  for (const prev of preservedList) {
+    const key = pairKey(prev.batter1Name, prev.batter2Name);
+    if (key && !preservedByKey.has(key)) {
+      preservedByKey.set(key, prev);
+    }
+  }
+
+  for (let idx = 0; idx < partnerships.length; idx++) {
+    const pt = partnerships[idx];
+    const matchPrev =
+      preservedByKey.get(pairKey(pt.batter1Name, pt.batter2Name)) ??
+      preservedList[idx];
+    if (matchPrev) {
+      pt.wides = Math.max(0, Math.round(Number(matchPrev.wides) || 0));
+      pt.noBalls = Math.max(0, Math.round(Number(matchPrev.noBalls) || 0));
+      pt.byes = Math.max(0, Math.round(Number(matchPrev.byes) || 0));
+      pt.legByes = Math.max(0, Math.round(Number(matchPrev.legByes) || 0));
+      pt.penalty = Math.max(0, Math.round(Number(matchPrev.penalty) || 0));
+    }
+  }
+
+  // 2. Apply live ball extra delta onto the stand active during this ball
+  const delta = options?.activeStandExtraDelta;
+  if (delta) {
+    const targetKey = options?.activePairBeforeWicket
+      ? pairKey(options.activePairBeforeWicket[0], options.activePairBeforeWicket[1])
+      : "";
+    const targetStand =
+      (targetKey
+        ? partnerships.find((p) => pairKey(p.batter1Name, p.batter2Name) === targetKey)
+        : undefined) ?? partnerships[partnerships.length - 1];
+
+    targetStand.wides = (targetStand.wides ?? 0) + Math.max(0, delta.wides ?? 0);
+    targetStand.noBalls = (targetStand.noBalls ?? 0) + Math.max(0, delta.noBalls ?? 0);
+    targetStand.byes = (targetStand.byes ?? 0) + Math.max(0, delta.byes ?? 0);
+    targetStand.legByes = (targetStand.legByes ?? 0) + Math.max(0, delta.legByes ?? 0);
+    targetStand.penalty = (targetStand.penalty ?? 0) + Math.max(0, delta.penalty ?? 0);
+  }
+
+  // 3. Attribute any unallocated innings-level extras delta cleanly to the active/latest stand
+  const effectiveExtras = extrasOverride ?? innings.extras;
+  const innW = Math.max(0, Math.round(Number(effectiveExtras?.wides) || 0));
+  const innNb = Math.max(0, Math.round(Number(effectiveExtras?.noBalls) || 0));
+  const innB = Math.max(0, Math.round(Number(effectiveExtras?.byes) || 0));
+  const innLb = Math.max(0, Math.round(Number(effectiveExtras?.legByes) || 0));
+  const innPen = Math.max(0, Math.round(Number(effectiveExtras?.penalty) || 0));
+
+  const sumW = partnerships.reduce((s, p) => s + (p.wides ?? 0), 0);
+  const sumNb = partnerships.reduce((s, p) => s + (p.noBalls ?? 0), 0);
+  const sumB = partnerships.reduce((s, p) => s + (p.byes ?? 0), 0);
+  const sumLb = partnerships.reduce((s, p) => s + (p.legByes ?? 0), 0);
+  const sumPen = partnerships.reduce((s, p) => s + (p.penalty ?? 0), 0);
+
+  const latestStand = partnerships[partnerships.length - 1];
+  if (innW > sumW) latestStand.wides = (latestStand.wides ?? 0) + (innW - sumW);
+  if (innNb > sumNb) latestStand.noBalls = (latestStand.noBalls ?? 0) + (innNb - sumNb);
+  if (innB > sumB) latestStand.byes = (latestStand.byes ?? 0) + (innB - sumB);
+  if (innLb > sumLb) latestStand.legByes = (latestStand.legByes ?? 0) + (innLb - sumLb);
+  if (innPen > sumPen) latestStand.penalty = (latestStand.penalty ?? 0) + (innPen - sumPen);
+
+  // Also carry uncategorized extras.total if legacy doc only set extras.total
+  const compGrandTotal = partnerships.reduce(
+    (s, p) =>
+      s +
+      (p.wides ?? 0) +
+      (p.noBalls ?? 0) +
+      (p.byes ?? 0) +
+      (p.legByes ?? 0) +
+      (p.penalty ?? 0),
+    0
+  );
+  const rawExtrasTotal = Math.max(
+    0,
+    Math.round(Number(effectiveExtras?.total) || 0)
+  );
+  const uncategorizedDelta = Math.max(0, rawExtrasTotal - compGrandTotal);
+
+  return partnerships.map((pt, idx) => {
+    const compSum =
+      (pt.wides ?? 0) +
+      (pt.noBalls ?? 0) +
+      (pt.byes ?? 0) +
+      (pt.legByes ?? 0) +
+      (pt.penalty ?? 0);
+    const extraAdd = idx === partnerships.length - 1 ? uncategorizedDelta : 0;
+    const extrasIncluded = compSum + extraAdd;
+    const batterRuns = pt.batter1Runs + pt.batter2Runs;
+    return {
+      ...pt,
+      batterRuns,
+      extrasIncluded,
+      totalRuns: batterRuns + extrasIncluded,
+    };
+  });
 }
 
 export function formatIstDisplayFromIso(isoInput: string): {
@@ -2133,6 +2328,12 @@ export async function saveCricketFixture(
     ...(existing?.drsReviews ? { drsReviews: existing.drsReviews } : {}),
     ...(existing?.activeDrs !== undefined ? { activeDrs: existing.activeDrs } : {}),
     ...(existing?.drsHistory ? { drsHistory: existing.drsHistory } : {}),
+    ...(existing?.activeSubstituteFielders
+      ? { activeSubstituteFielders: existing.activeSubstituteFielders }
+      : {}),
+    ...(existing?.droppedCatches
+      ? { droppedCatches: existing.droppedCatches }
+      : {}),
     ...(existing?.matchOfficials ? { matchOfficials: existing.matchOfficials } : {}),
     createdAt: existing?.createdAt ?? now,
     updatedAt: now,
@@ -2314,10 +2515,12 @@ export async function saveMatchScorecardSnapshot(
         (bLine, bIdx) => {
           const validType: DismissalType | undefined = bLine.dismissalType;
           const fielder = (bLine.dismissedByFielder ?? "").trim();
+          const fielderIsSub = Boolean(bLine.fielderIsSubstitute);
           const bowler = (bLine.dismissedByBowler ?? "").trim();
           const computedText = formatDismissalLine({
             dismissalType: validType,
             dismissedByFielder: fielder,
+            fielderIsSubstitute: fielderIsSub,
             dismissedByBowler: bowler,
             dismissalText: bLine.dismissalText,
             status: bLine.status,
@@ -2330,6 +2533,7 @@ export async function saveMatchScorecardSnapshot(
             status: finalText || "not out",
             ...(validType ? { dismissalType: validType } : {}),
             ...(fielder ? { dismissedByFielder: fielder } : {}),
+            ...(fielderIsSub ? { fielderIsSubstitute: true } : {}),
             ...(bowler ? { dismissedByBowler: bowler } : {}),
             dismissalText: finalText || "not out",
             runs: Math.max(0, Math.round(Number(bLine.runs) || 0)),
@@ -2381,16 +2585,12 @@ export async function saveMatchScorecardSnapshot(
           })),
         partnerships: (inn.partnerships ?? [])
           .filter((pt) => pt.batter1Name.trim() || pt.batter2Name.trim())
-          .map((pt) => ({
-            batter1Name: pt.batter1Name.trim(),
-            batter1Runs: Math.max(0, Math.round(Number(pt.batter1Runs) || 0)),
-            batter1Balls: Math.max(0, Math.round(Number(pt.batter1Balls) || 0)),
-            totalRuns: Math.max(0, Math.round(Number(pt.totalRuns) || 0)),
-            totalBalls: Math.max(0, Math.round(Number(pt.totalBalls) || 0)),
-            batter2Name: pt.batter2Name.trim(),
-            batter2Runs: Math.max(0, Math.round(Number(pt.batter2Runs) || 0)),
-            batter2Balls: Math.max(0, Math.round(Number(pt.batter2Balls) || 0)),
-          })),
+          .map((pt) =>
+            normalizePartnershipEntry(
+              pt,
+              Boolean(params.autoSyncDerived?.partnerships)
+            )
+          ),
         batting: cleanBatting,
         bowling: (inn.bowling ?? []).map((bw, bwIdx) => ({
           id: bw.id?.trim() || `bowl-${idx}-${bwIdx}-${Date.now()}`,
@@ -2433,7 +2633,11 @@ export async function saveMatchScorecardSnapshot(
         }
       }
       if (shouldSyncPart && baseSanitized.batting.length >= 2) {
-        const derivedPart = derivePartnershipsFromInnings(baseSanitized);
+        const derivedPart = derivePartnershipsFromInnings(
+          baseSanitized,
+          baseSanitized.extras,
+          { preservePerStandExtras: baseSanitized.partnerships }
+        );
         if (derivedPart.length > 0) {
           baseSanitized.partnerships = derivedPart;
         }
@@ -2621,6 +2825,8 @@ export async function saveMatchLiveCenter(
     ballByBallNotes?: string;
     innings?: MatchInningsSnapshot[];
     checkpoints?: MatchCheckpoint[];
+    activeSubstituteFielders?: string[];
+    droppedCatches?: MatchDroppedCatchEvent[];
   }
 ): Promise<void> {
   const payload: Record<string, unknown> = {
@@ -2674,7 +2880,26 @@ export async function saveMatchLiveCenter(
       ...(ls.projectedScore?.trim()
         ? { projectedScore: ls.projectedScore.trim() }
         : {}),
+      ...(Array.isArray(params.activeSubstituteFielders ?? ls.activeSubstituteFielders)
+        ? {
+            activeSubstituteFielders: (
+              params.activeSubstituteFielders ??
+              ls.activeSubstituteFielders ??
+              []
+            )
+              .map((n) => n.trim())
+              .filter(Boolean),
+          }
+        : {}),
     };
+  }
+  if (Array.isArray(params.activeSubstituteFielders)) {
+    payload.activeSubstituteFielders = params.activeSubstituteFielders
+      .map((n) => n.trim())
+      .filter(Boolean);
+  }
+  if (Array.isArray(params.droppedCatches)) {
+    payload.droppedCatches = params.droppedCatches.slice(0, 60);
   }
   if (params.commentaryFeed) {
     payload.commentaryFeed = params.commentaryFeed
@@ -2750,6 +2975,7 @@ export type BallOutcomeToken =
 export interface ApplyBallWicketDetails {
   dismissalType: DismissalType;
   fielder?: string;
+  fielderIsSubstitute?: boolean;
   bowler?: string;
   dismissedRole?: "striker" | "nonStriker";
   incomingBatter?: string;
@@ -2952,6 +3178,12 @@ export function applyLiveBallToMatchState(
   let recentChip: string = token;
   let commKind: MatchCommentaryKind = hasWicket ? "wicket" : "ball";
   let commText = "";
+  let ballWides = 0;
+  let ballNoBalls = 0;
+  let ballByes = 0;
+  let ballLegByes = 0;
+  let ballPenalty = 0;
+  const activePairBeforeWicket: [string, string] = [striker, nonStriker];
 
   const batLabel = striker || "Batter";
   const bowlLabel = bowlerName || "Bowler";
@@ -2995,6 +3227,7 @@ export function applyLiveBallToMatchState(
     const wideTotal = 1 + wideExtra;
     inn.runs += wideTotal;
     extras.wides = (extras.wides ?? 0) + wideTotal;
+    ballWides = wideTotal;
     if (bowlerRow) {
       bowlerRow.wides = (bowlerRow.wides ?? 0) + wideTotal;
       bowlerRow.runs += wideTotal;
@@ -3010,6 +3243,7 @@ export function applyLiveBallToMatchState(
     const nbTotal = 1 + nbBatRuns;
     inn.runs += nbTotal;
     extras.noBalls = (extras.noBalls ?? 0) + 1;
+    ballNoBalls = 1;
     if (strikerRow && nbBatRuns > 0) {
       strikerRow.runs += nbBatRuns;
       if (nbBatRuns === 4) strikerRow.fours += 1;
@@ -3035,6 +3269,10 @@ export function applyLiveBallToMatchState(
     inn.runs += overrideTotal;
     extras.wides = (extras.wides ?? 0) + 1;
     extras.noBalls = (extras.noBalls ?? 0) + 1;
+    extras.penalty = (extras.penalty ?? 0) + overrideExtra;
+    ballWides = 1;
+    ballNoBalls = 1;
+    ballPenalty = overrideExtra;
     if (bowlerRow) {
       bowlerRow.wides = (bowlerRow.wides ?? 0) + 1;
       bowlerRow.noBalls = (bowlerRow.noBalls ?? 0) + 1;
@@ -3048,10 +3286,12 @@ export function applyLiveBallToMatchState(
     inn.runs += byeAmt;
     if (deliveryKind === "bye") {
       extras.byes = (extras.byes ?? 0) + byeAmt;
+      ballByes = byeAmt;
       recentChip = byeAmt > 1 ? `${byeAmt}B` : "B";
       commText = `${bowlLabel} to ${batLabel}, ${byeAmt} bye${byeAmt === 1 ? "" : "s"}.`;
     } else {
       extras.legByes = (extras.legByes ?? 0) + byeAmt;
+      ballLegByes = byeAmt;
       recentChip = byeAmt > 1 ? `${byeAmt}LB` : "LB";
       commText = `${bowlLabel} to ${batLabel}, ${byeAmt} leg bye${byeAmt === 1 ? "" : "s"}.`;
     }
@@ -3072,6 +3312,7 @@ export function applyLiveBallToMatchState(
     const dismissalText = formatDismissalLine({
       dismissalType: dType,
       dismissedByFielder: wicketDetails?.fielder,
+      fielderIsSubstitute: wicketDetails?.fielderIsSubstitute,
       dismissedByBowler: bowlerName,
       status: "",
     });
@@ -3095,8 +3336,22 @@ export function applyLiveBallToMatchState(
 
     if (outRow) {
       outRow.dismissalType = dType;
-      outRow.dismissedByFielder = wicketDetails?.fielder?.trim() || undefined;
-      outRow.dismissedByBowler = bowlerName || undefined;
+      const cleanFielder = wicketDetails?.fielder?.trim();
+      if (cleanFielder) {
+        outRow.dismissedByFielder = cleanFielder;
+      } else {
+        delete outRow.dismissedByFielder;
+      }
+      if (wicketDetails?.fielderIsSubstitute) {
+        outRow.fielderIsSubstitute = true;
+      } else {
+        delete outRow.fielderIsSubstitute;
+      }
+      if (bowlerName) {
+        outRow.dismissedByBowler = bowlerName;
+      } else {
+        delete outRow.dismissedByBowler;
+      }
       outRow.dismissalText = dismissalText;
       outRow.status = dismissalText;
     }
@@ -3153,7 +3408,17 @@ export function applyLiveBallToMatchState(
     inn.powerplays = derivePowerplaysFromInnings(inn, input.checkpoints);
   }
   if (input.autoSyncDerived?.partnerships !== false) {
-    inn.partnerships = derivePartnershipsFromInnings(inn);
+    inn.partnerships = derivePartnershipsFromInnings(inn, extras, {
+      preservePerStandExtras: inn.partnerships,
+      activePairBeforeWicket,
+      activeStandExtraDelta: {
+        wides: ballWides,
+        noBalls: ballNoBalls,
+        byes: ballByes,
+        legByes: ballLegByes,
+        penalty: ballPenalty,
+      },
+    });
   }
 
   if (swapForRuns) {
@@ -3339,7 +3604,11 @@ export function upsertCheckpointIntoListAndInnings(params: {
     params.autoSyncDerived?.partnerships !== false &&
     targetInn.batting.length >= 2
   ) {
-    const derivedPart = derivePartnershipsFromInnings(targetInn);
+    const derivedPart = derivePartnershipsFromInnings(
+      targetInn,
+      targetInn.extras,
+      { preservePerStandExtras: targetInn.partnerships }
+    );
     if (derivedPart.length > 0) {
       targetInn.partnerships = derivedPart;
     }
@@ -3550,6 +3819,112 @@ export async function clearActiveDrsReview(
     activeDrs: null,
     updatedAt: Date.now(),
   });
+}
+
+export async function recordDroppedCatchEvent(
+  db: Firestore,
+  matchId: string,
+  params: {
+    inningsIndex: number;
+    over: string;
+    fielderName: string;
+    isSubstitute?: boolean;
+    batterName?: string;
+    bowlerName?: string;
+    runsOnChance?: number;
+  }
+): Promise<{
+  event: MatchDroppedCatchEvent;
+  droppedCatches: MatchDroppedCatchEvent[];
+  commentaryFeed: MatchCommentaryEntry[];
+}> {
+  const cleanFielder = params.fielderName.trim();
+  if (!cleanFielder) {
+    throw new Error("Select or enter the fielder who dropped the catch.");
+  }
+  const ref = doc(db, "cricket_matches", matchId);
+  const snap = await getDoc(ref);
+  if (!snap.exists()) {
+    throw new Error("Match not found in Firestore.");
+  }
+  const match = snap.data() as CricketMatchDoc;
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const runsOnChance = Math.max(0, Math.round(Number(params.runsOnChance) || 0));
+
+  const event: MatchDroppedCatchEvent = {
+    id: `drop-${nowMs}-${Math.random().toString(36).slice(2, 6)}`,
+    inningsIndex: Math.max(0, Math.round(Number(params.inningsIndex) || 0)),
+    over: params.over.trim() || "0.0",
+    fielderName: cleanFielder,
+    ...(params.isSubstitute ? { isSubstitute: true } : {}),
+    ...(params.batterName?.trim()
+      ? { batterName: params.batterName.trim() }
+      : {}),
+    ...(params.bowlerName?.trim()
+      ? { bowlerName: params.bowlerName.trim() }
+      : {}),
+    ...(runsOnChance > 0 ? { runsOnChance } : {}),
+    createdAt: nowIso,
+  };
+
+  const fielderLabel = formatFielderDismissalLabel(
+    cleanFielder,
+    params.isSubstitute
+  );
+  const batterLabel = params.batterName?.trim() || "the batter";
+  const bowlerPart = params.bowlerName?.trim()
+    ? ` off ${params.bowlerName.trim()}`
+    : "";
+  const runsPart =
+    runsOnChance > 0
+      ? ` (${runsOnChance} run${runsOnChance === 1 ? "" : "s"} scored on the chance)`
+      : "";
+
+  const commEntry: MatchCommentaryEntry = {
+    id: `comm-drop-${nowMs}`,
+    over: event.over,
+    kind: "note",
+    text: `DROPPED! ${fielderLabel} drops ${batterLabel}${bowlerPart}${runsPart}.`,
+    createdAt: nowIso,
+  };
+
+  const nextDrops = [event, ...(match.droppedCatches ?? [])].slice(0, 60);
+  const nextCommentary = [commEntry, ...(match.commentaryFeed ?? [])].slice(
+    0,
+    80
+  );
+
+  await updateDoc(ref, {
+    droppedCatches: nextDrops,
+    commentaryFeed: nextCommentary,
+    updatedAt: nowMs,
+  });
+
+  return {
+    event,
+    droppedCatches: nextDrops,
+    commentaryFeed: nextCommentary,
+  };
+}
+
+export async function deleteDroppedCatchEvent(
+  db: Firestore,
+  matchId: string,
+  eventId: string
+): Promise<MatchDroppedCatchEvent[]> {
+  const ref = doc(db, "cricket_matches", matchId);
+  const snap = await getDoc(ref);
+  if (!snap.exists()) return [];
+  const match = snap.data() as CricketMatchDoc;
+  const nextDrops = (match.droppedCatches ?? []).filter(
+    (d) => d.id !== eventId
+  );
+  await updateDoc(ref, {
+    droppedCatches: nextDrops,
+    updatedAt: Date.now(),
+  });
+  return nextDrops;
 }
 
 export async function deleteCricketMatch(

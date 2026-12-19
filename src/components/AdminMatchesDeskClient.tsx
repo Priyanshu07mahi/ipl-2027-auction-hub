@@ -50,6 +50,7 @@ import {
   computeBowlerEconomy,
   createBatchSeriesFixtures,
   deleteCricketMatch,
+  deleteDroppedCatchEvent,
   deriveFallOfWicketsFromInnings,
   deriveInningsExtrasTotal,
   derivePartnershipsFromInnings,
@@ -63,6 +64,7 @@ import {
   INDIA_ODI_SQUAD_TEMPLATE,
   INDIA_T20I_SQUAD_TEMPLATE,
   isIndiaCricketMatch,
+  recordDroppedCatchEvent,
   resolveLiveDrsReview,
   resolveTeamXINames,
   saveCricketFixture,
@@ -92,6 +94,7 @@ import {
   MatchDrsDecision,
   MatchDrsReviews,
   MatchDrsReviewType,
+  MatchDroppedCatchEvent,
   MatchExtras,
   MatchFallOfWicketEntry,
   MatchInningsSnapshot,
@@ -529,6 +532,21 @@ export function AdminMatchesDeskClient() {
   const [wicketDeliveryKind, setWicketDeliveryKind] = useState<
     "legal" | "wide" | "no_ball"
   >("legal");
+  const [wicketFielderIsSub, setWicketFielderIsSub] = useState(false);
+  const [activeSubstituteFielders, setActiveSubstituteFielders] = useState<
+    string[]
+  >([]);
+  const [subCustomInput, setSubCustomInput] = useState("");
+  const [droppedCatches, setDroppedCatches] = useState<
+    MatchDroppedCatchEvent[]
+  >([]);
+  const [dropFielderName, setDropFielderName] = useState("");
+  const [dropFielderIsSub, setDropFielderIsSub] = useState(false);
+  const [dropBatterName, setDropBatterName] = useState("");
+  const [dropBowlerName, setDropBowlerName] = useState("");
+  const [dropOver, setDropOver] = useState("");
+  const [dropRunsOnChance, setDropRunsOnChance] = useState(0);
+  const [savingDropCatch, setSavingDropCatch] = useState(false);
   const [autoSyncFow, setAutoSyncFow] = useState(true);
   const [autoSyncPowerplays, setAutoSyncPowerplays] = useState(true);
   const [autoSyncPartnerships, setAutoSyncPartnerships] = useState(true);
@@ -721,6 +739,14 @@ export function AdminMatchesDeskClient() {
       weather: m.matchOfficials?.weather ?? "",
     });
     setCommentaryFeed((m.commentaryFeed ?? []).map((c) => ({ ...c })));
+    setActiveSubstituteFielders([
+      ...(m.activeSubstituteFielders ??
+        m.liveStrip?.activeSubstituteFielders ??
+        []),
+    ]);
+    setDroppedCatches((m.droppedCatches ?? []).map((d) => ({ ...d })));
+    setWicketFielderIsSub(false);
+    setDropFielderIsSub(false);
   }
 
   function handleSelectToss(winnerSide: "A" | "B", decision: "BAT" | "BOWL") {
@@ -823,6 +849,7 @@ export function AdminMatchesDeskClient() {
     if (token === "W") {
       setWicketBowler(liveStrip.bowlerName ?? "");
       setWicketFielder("");
+      setWicketFielderIsSub(false);
       setWicketIncomingBatter("");
       setWicketOutRole("striker");
       setWicketDeliveryKind("legal");
@@ -838,6 +865,7 @@ export function AdminMatchesDeskClient() {
     wicketDetails?: {
       dismissalType: DismissalType;
       fielder?: string;
+      fielderIsSubstitute?: boolean;
       bowler?: string;
       dismissedRole?: "striker" | "nonStriker";
       incomingBatter?: string;
@@ -933,6 +961,7 @@ export function AdminMatchesDeskClient() {
           commentaryFeed: result.commentaryFeed,
           liveNote: result.liveNote,
           innings: result.inningsList,
+          activeSubstituteFielders,
         });
       } catch (err) {
         setNotice({
@@ -1016,6 +1045,90 @@ export function AdminMatchesDeskClient() {
     } finally {
       setSavingBrandingLogos(false);
     }
+  }
+
+  async function handleLogDroppedCatch() {
+    if (!db || !selectedMatch) return;
+    const cleanFielder = dropFielderName.trim();
+    if (!cleanFielder) {
+      setNotice({
+        kind: "error",
+        text: "Select or enter the fielder who dropped the catch.",
+      });
+      return;
+    }
+    setSavingDropCatch(true);
+    setNotice(null);
+    try {
+      const safeIdx = Math.min(
+        Math.max(0, liveInningsIndex),
+        Math.max(0, scoreInnings.length - 1)
+      );
+      const activeInn = scoreInnings[safeIdx];
+      const res = await recordDroppedCatchEvent(db, selectedMatch.id, {
+        inningsIndex: safeIdx,
+        over: dropOver.trim() || activeInn?.overs || commOverInput || "0.0",
+        fielderName: cleanFielder,
+        isSubstitute: dropFielderIsSub,
+        batterName: dropBatterName.trim() || liveStrip.strikerName,
+        bowlerName: dropBowlerName.trim() || liveStrip.bowlerName,
+        runsOnChance: dropRunsOnChance,
+      });
+      setDroppedCatches(res.droppedCatches);
+      setCommentaryFeed(res.commentaryFeed);
+      setDropFielderName("");
+      setDropFielderIsSub(false);
+      setDropRunsOnChance(0);
+      setNotice({
+        kind: "success",
+        text: `Logged dropped catch by ${cleanFielder}${dropFielderIsSub ? " (sub)" : ""}.`,
+      });
+    } catch (err) {
+      setNotice({
+        kind: "error",
+        text:
+          err instanceof Error ? err.message : "Failed to log dropped catch.",
+      });
+    } finally {
+      setSavingDropCatch(false);
+    }
+  }
+
+  async function handleDeleteDroppedCatch(eventId: string) {
+    if (!db || !selectedMatch) return;
+    try {
+      const next = await deleteDroppedCatchEvent(db, selectedMatch.id, eventId);
+      setDroppedCatches(next);
+    } catch (err) {
+      setNotice({
+        kind: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : "Failed to remove dropped catch entry.",
+      });
+    }
+  }
+
+  function toggleActiveSubstituteFielder(name: string) {
+    const clean = name.trim();
+    if (!clean) return;
+    setActiveSubstituteFielders((prev) =>
+      prev.some((n) => n.toLowerCase() === clean.toLowerCase())
+        ? prev.filter((n) => n.toLowerCase() !== clean.toLowerCase())
+        : [...prev, clean]
+    );
+  }
+
+  function addCustomSubstituteFielder() {
+    const clean = subCustomInput.trim();
+    if (!clean) return;
+    setActiveSubstituteFielders((prev) =>
+      prev.some((n) => n.toLowerCase() === clean.toLowerCase())
+        ? prev
+        : [...prev, clean]
+    );
+    setSubCustomInput("");
   }
 
   function handleAddCommentaryEntry() {
@@ -1172,6 +1285,7 @@ export function AdminMatchesDeskClient() {
         matchOfficials,
         liveNote: scoreLiveNote,
         innings: scoreInnings,
+        activeSubstituteFielders,
       });
       setNotice({
         kind: "success",
@@ -1623,7 +1737,9 @@ export function AdminMatchesDeskClient() {
       }
     }
     if (flags.partnerships && next.batting.length >= 2) {
-      next.partnerships = derivePartnershipsFromInnings(next);
+      next.partnerships = derivePartnershipsFromInnings(next, next.extras, {
+        preservePerStandExtras: next.partnerships,
+      });
     }
     return next;
   }
@@ -1781,6 +1897,13 @@ export function AdminMatchesDeskClient() {
       batter2Name: "",
       batter2Runs: 0,
       batter2Balls: 0,
+      batterRuns: 0,
+      wides: 0,
+      noBalls: 0,
+      byes: 0,
+      legByes: 0,
+      penalty: 0,
+      extrasIncluded: 0,
     };
     setScoreInnings((prev) =>
       prev.map((inn, i) =>
@@ -1796,18 +1919,51 @@ export function AdminMatchesDeskClient() {
     rowIdx: number,
     patch: Partial<MatchPartnershipEntry>
   ) {
-    setAutoSyncPartnerships(false);
+    const touchesComponents =
+      "batter1Runs" in patch ||
+      "batter2Runs" in patch ||
+      "wides" in patch ||
+      "noBalls" in patch ||
+      "byes" in patch ||
+      "legByes" in patch ||
+      "penalty" in patch;
+    if (!touchesComponents || "totalRuns" in patch) {
+      setAutoSyncPartnerships(false);
+    }
     setScoreInnings((prev) =>
-      prev.map((inn, i) =>
-        i === innIdx
-          ? {
-              ...inn,
-              partnerships: (inn.partnerships ?? []).map((pt, pi) =>
-                pi === rowIdx ? { ...pt, ...patch } : pt
-              ),
+      prev.map((inn, i) => {
+        if (i !== innIdx) return inn;
+        return {
+          ...inn,
+          partnerships: (inn.partnerships ?? []).map((pt, pi) => {
+            if (pi !== rowIdx) return pt;
+            const merged: MatchPartnershipEntry = { ...pt, ...patch };
+            const bRuns =
+              (Number(merged.batter1Runs) || 0) +
+              (Number(merged.batter2Runs) || 0);
+            const extrasInc =
+              (Number(merged.wides) || 0) +
+              (Number(merged.noBalls) || 0) +
+              (Number(merged.byes) || 0) +
+              (Number(merged.legByes) || 0) +
+              (Number(merged.penalty) || 0);
+            merged.batterRuns = bRuns;
+            merged.extrasIncluded = extrasInc;
+            if (!("totalRuns" in patch) && touchesComponents) {
+              merged.totalRuns = bRuns + extrasInc;
             }
-          : inn
-      )
+            if (
+              !("totalBalls" in patch) &&
+              ("batter1Balls" in patch || "batter2Balls" in patch)
+            ) {
+              merged.totalBalls =
+                (Number(merged.batter1Balls) || 0) +
+                (Number(merged.batter2Balls) || 0);
+            }
+            return merged;
+          }),
+        };
+      })
     );
   }
 
@@ -1899,6 +2055,7 @@ export function AdminMatchesDeskClient() {
           const touchedDismissalStruct =
             "dismissalType" in patch ||
             "dismissedByFielder" in patch ||
+            "fielderIsSubstitute" in patch ||
             "dismissedByBowler" in patch;
           if (touchedDismissalStruct) {
             const formatted = formatDismissalLine(merged);
@@ -1924,6 +2081,7 @@ export function AdminMatchesDeskClient() {
   function getRosterOptionsForInnings(battingTeamCode: string): {
     battingOptions: MatchSquadMember[];
     fieldingOptions: MatchSquadMember[];
+    substituteOptions: MatchSquadMember[];
   } {
     const cleanCode = battingTeamCode.trim().toUpperCase();
     const isTeamABatting =
@@ -1942,10 +2100,15 @@ export function AdminMatchesDeskClient() {
     const bowlXI = bowlPool.filter(
       (p) => bowlXiIds.has(p.id) || bowlXiIds.has(p.name) || p.isPlayingXI
     );
+    const bowlXiSet = new Set(bowlXI.map((p) => p.name.trim().toLowerCase()));
+    const substituteOptions = bowlPool.filter(
+      (p) => !bowlXiSet.has(p.name.trim().toLowerCase())
+    );
 
     return {
       battingOptions: batXI.length > 0 ? batXI : batPool,
       fieldingOptions: bowlXI.length > 0 ? bowlXI : bowlPool,
+      substituteOptions,
     };
   }
 
@@ -3636,10 +3799,22 @@ export function AdminMatchesDeskClient() {
                         const activeInn = scoreInnings[safeIdx];
                         const activeInnCode =
                           activeInn?.battingTeamCode || selectedMatch.teamACode;
-                        const { battingOptions, fieldingOptions } =
-                          getRosterOptionsForInnings(activeInnCode);
+                        const {
+                          battingOptions,
+                          fieldingOptions,
+                          substituteOptions,
+                        } = getRosterOptionsForInnings(activeInnCode);
                         const allNamesBat = battingOptions.map((p) => p.name);
                         const allNamesBowl = fieldingOptions.map((p) => p.name);
+                        const subPoolNames = substituteOptions.map(
+                          (p) => p.name
+                        );
+                        const subSetLower = new Set([
+                          ...subPoolNames.map((n) => n.toLowerCase()),
+                          ...activeSubstituteFielders.map((n) =>
+                            n.toLowerCase()
+                          ),
+                        ]);
 
                         const strikerLine = activeInn?.batting.find(
                           (b) =>
@@ -4169,28 +4344,94 @@ export function AdminMatchesDeskClient() {
                                     {(wicketType === "caught" ||
                                       wicketType === "stumped" ||
                                       wicketType === "run_out") && (
-                                      <div>
-                                        <label className="text-[10px] font-semibold text-rose-200">
-                                          {wicketType === "stumped"
-                                            ? "Wicketkeeper"
-                                            : "Fielder"}
-                                        </label>
+                                      <div className="space-y-1">
+                                        <div className="flex items-center justify-between">
+                                          <label className="text-[10px] font-semibold text-rose-200">
+                                            {wicketType === "stumped"
+                                              ? "Wicketkeeper"
+                                              : "Fielder"}
+                                          </label>
+                                          <label className="inline-flex cursor-pointer items-center gap-1 text-[10px] font-bold text-amber-300">
+                                            <input
+                                              type="checkbox"
+                                              checked={wicketFielderIsSub}
+                                              onChange={(e) =>
+                                                setWicketFielderIsSub(
+                                                  e.target.checked
+                                                )
+                                              }
+                                              className="h-3 w-3 accent-amber-400"
+                                            />
+                                            Sub (sub)
+                                          </label>
+                                        </div>
                                         <select
                                           value={wicketFielder}
-                                          onChange={(e) =>
-                                            setWicketFielder(e.target.value)
-                                          }
-                                          className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-white"
+                                          onChange={(e) => {
+                                            const val = e.target.value;
+                                            setWicketFielder(val);
+                                            setWicketFielderIsSub(
+                                              subSetLower.has(val.toLowerCase())
+                                            );
+                                          }}
+                                          className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-white"
                                         >
                                           <option value="">
                                             -- Select Fielder --
                                           </option>
-                                          {allNamesBowl.map((n) => (
-                                            <option key={`wf-${n}`} value={n}>
-                                              {n}
-                                            </option>
-                                          ))}
+                                          <optgroup label="Playing XI">
+                                            {allNamesBowl.map((n) => (
+                                              <option key={`wf-xi-${n}`} value={n}>
+                                                {n}
+                                              </option>
+                                            ))}
+                                          </optgroup>
+                                          {activeSubstituteFielders.length > 0 && (
+                                            <optgroup label="Active Substitutes on Field">
+                                              {activeSubstituteFielders.map(
+                                                (n) => (
+                                                  <option
+                                                    key={`wf-actsub-${n}`}
+                                                    value={n}
+                                                  >
+                                                    {n} (sub)
+                                                  </option>
+                                                )
+                                              )}
+                                            </optgroup>
+                                          )}
+                                          {subPoolNames.length > 0 && (
+                                            <optgroup label="Substitute / Squad Pool">
+                                              {subPoolNames.map((n) => (
+                                                <option
+                                                  key={`wf-sub-${n}`}
+                                                  value={n}
+                                                >
+                                                  {n} (sub)
+                                                </option>
+                                              ))}
+                                            </optgroup>
+                                          )}
+                                          {wicketFielder &&
+                                            !allNamesBowl.includes(wicketFielder) &&
+                                            !subPoolNames.includes(wicketFielder) &&
+                                            !activeSubstituteFielders.includes(
+                                              wicketFielder
+                                            ) && (
+                                              <option value={wicketFielder}>
+                                                {wicketFielder}
+                                              </option>
+                                            )}
                                         </select>
+                                        <input
+                                          type="text"
+                                          placeholder="Or custom fielder name..."
+                                          value={wicketFielder}
+                                          onChange={(e) =>
+                                            setWicketFielder(e.target.value)
+                                          }
+                                          className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2 py-1 text-[11px] text-white"
+                                        />
                                       </div>
                                     )}
 
@@ -4318,6 +4559,8 @@ export function AdminMatchesDeskClient() {
                                           {
                                             dismissalType: wicketType,
                                             fielder: wicketFielder,
+                                            fielderIsSubstitute:
+                                              wicketFielderIsSub,
                                             bowler:
                                               wicketBowler ||
                                               liveStrip.bowlerName ||
@@ -4368,6 +4611,82 @@ export function AdminMatchesDeskClient() {
                                   ))}
                                 </div>
                               )}
+                            </div>
+
+                            {/* Active Substitutes on Field Strip */}
+                            <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/75 p-3">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="text-[10px] font-black uppercase tracking-wider text-amber-300">
+                                  Active Substitutes on Field (
+                                  {activeSubstituteFielders.length})
+                                </span>
+                                <span className="text-[10px] text-slate-400">
+                                  Tap bench players or add a sub so they stay 1-click away
+                                </span>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {subPoolNames.map((name) => {
+                                  const isOn = activeSubstituteFielders.some(
+                                    (n) => n.toLowerCase() === name.toLowerCase()
+                                  );
+                                  return (
+                                    <button
+                                      key={`sub-pill-${name}`}
+                                      type="button"
+                                      onClick={() =>
+                                        toggleActiveSubstituteFielder(name)
+                                      }
+                                      className={`cursor-pointer rounded-full border px-2.5 py-0.5 text-[11px] font-bold transition ${
+                                        isOn
+                                          ? "border-amber-400 bg-amber-500/25 text-amber-200"
+                                          : "border-slate-700 bg-slate-900 text-slate-400 hover:border-slate-500 hover:text-white"
+                                      }`}
+                                    >
+                                      {name} {isOn ? "✓ (sub)" : "+ sub"}
+                                    </button>
+                                  );
+                                })}
+                                {activeSubstituteFielders
+                                  .filter(
+                                    (n) =>
+                                      !subPoolNames.some(
+                                        (sp) =>
+                                          sp.toLowerCase() === n.toLowerCase()
+                                      )
+                                  )
+                                  .map((customName) => (
+                                    <button
+                                      key={`sub-custom-${customName}`}
+                                      type="button"
+                                      onClick={() =>
+                                        toggleActiveSubstituteFielder(
+                                          customName
+                                        )
+                                      }
+                                      className="cursor-pointer rounded-full border border-amber-400 bg-amber-500/25 px-2.5 py-0.5 text-[11px] font-bold text-amber-200"
+                                    >
+                                      {customName} ✓ (sub)
+                                    </button>
+                                  ))}
+                              </div>
+                              <div className="flex flex-wrap gap-2">
+                                <input
+                                  type="text"
+                                  placeholder="Add unlisted substitute fielder..."
+                                  value={subCustomInput}
+                                  onChange={(e) =>
+                                    setSubCustomInput(e.target.value)
+                                  }
+                                  className="min-w-[180px] flex-1 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1 text-xs text-white"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={addCustomSubstituteFielder}
+                                  className="rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 py-1 text-[11px] font-bold text-amber-200 hover:bg-amber-500/25"
+                                >
+                                  + Add Sub On Field
+                                </button>
+                              </div>
                             </div>
                           </div>
                         );
@@ -4952,6 +5271,236 @@ export function AdminMatchesDeskClient() {
                     );
                   })()}
 
+                  {/* Log Catch Dropped Card */}
+                  {(() => {
+                    const safeIdx = Math.min(
+                      Math.max(0, liveInningsIndex),
+                      Math.max(0, scoreInnings.length - 1)
+                    );
+                    const activeInn = scoreInnings[safeIdx];
+                    const activeInnCode =
+                      activeInn?.battingTeamCode || selectedMatch.teamACode;
+                    const {
+                      battingOptions,
+                      fieldingOptions,
+                      substituteOptions,
+                    } = getRosterOptionsForInnings(activeInnCode);
+                    const dropSubPool = new Set([
+                      ...substituteOptions.map((s) => s.name.toLowerCase()),
+                      ...activeSubstituteFielders.map((s) => s.toLowerCase()),
+                    ]);
+                    return (
+                      <div className="space-y-3 rounded-xl border border-rose-500/30 bg-rose-950/10 p-3.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <div className="text-xs font-black uppercase tracking-wider text-rose-300">
+                              Log Catch Dropped ({droppedCatches.length})
+                            </div>
+                            <p className="text-[11px] text-slate-400">
+                              Record dropped chances (including substitute
+                              fielders) and push live commentary automatically.
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={savingDropCatch}
+                            onClick={() => void handleLogDroppedCatch()}
+                            className="inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-xl bg-rose-500 px-3.5 py-1.5 text-xs font-black text-white hover:bg-rose-400 disabled:opacity-50"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                            {savingDropCatch
+                              ? "Logging Drop..."
+                              : "Log Catch Dropped"}
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
+                          <div className="space-y-1">
+                            <div className="flex items-center justify-between">
+                              <label className="text-[10px] font-semibold text-slate-400">
+                                Fielder *
+                              </label>
+                              <label className="inline-flex cursor-pointer items-center gap-1 text-[10px] font-bold text-amber-300">
+                                <input
+                                  type="checkbox"
+                                  checked={dropFielderIsSub}
+                                  onChange={(e) =>
+                                    setDropFielderIsSub(e.target.checked)
+                                  }
+                                  className="h-3 w-3 accent-amber-400"
+                                />
+                                Sub (sub)
+                              </label>
+                            </div>
+                            <select
+                              value={dropFielderName}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setDropFielderName(val);
+                                setDropFielderIsSub(
+                                  dropSubPool.has(val.toLowerCase())
+                                );
+                              }}
+                              className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2 py-1.5 text-xs text-white"
+                            >
+                              <option value="">-- Select Fielder --</option>
+                              <optgroup label="Playing XI">
+                                {fieldingOptions.map((fp) => (
+                                  <option key={`dc-xi-${fp.id}`} value={fp.name}>
+                                    {fp.name}
+                                  </option>
+                                ))}
+                              </optgroup>
+                              {activeSubstituteFielders.length > 0 && (
+                                <optgroup label="Active Substitutes on Field">
+                                  {activeSubstituteFielders.map((n) => (
+                                    <option key={`dc-act-${n}`} value={n}>
+                                      {n} (sub)
+                                    </option>
+                                  ))}
+                                </optgroup>
+                              )}
+                              {substituteOptions.length > 0 && (
+                                <optgroup label="Substitute / Squad Pool">
+                                  {substituteOptions.map((sp) => (
+                                    <option
+                                      key={`dc-sub-${sp.id}`}
+                                      value={sp.name}
+                                    >
+                                      {sp.name} (sub)
+                                    </option>
+                                  ))}
+                                </optgroup>
+                              )}
+                            </select>
+                            <input
+                              type="text"
+                              placeholder="Or type fielder name..."
+                              value={dropFielderName}
+                              onChange={(e) =>
+                                setDropFielderName(e.target.value)
+                              }
+                              className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2 py-1 text-[11px] text-white"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="text-[10px] font-semibold text-slate-400">
+                              Batter
+                            </label>
+                            <select
+                              value={
+                                dropBatterName || liveStrip.strikerName || ""
+                              }
+                              onChange={(e) =>
+                                setDropBatterName(e.target.value)
+                              }
+                              className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950 px-2 py-1.5 text-xs text-white"
+                            >
+                              <option value="">-- Striker --</option>
+                              {battingOptions.map((bp) => (
+                                <option key={`dc-b-${bp.id}`} value={bp.name}>
+                                  {bp.name}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div>
+                            <label className="text-[10px] font-semibold text-slate-400">
+                              Bowler
+                            </label>
+                            <select
+                              value={
+                                dropBowlerName || liveStrip.bowlerName || ""
+                              }
+                              onChange={(e) =>
+                                setDropBowlerName(e.target.value)
+                              }
+                              className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950 px-2 py-1.5 text-xs text-white"
+                            >
+                              <option value="">-- Bowler --</option>
+                              {fieldingOptions.map((fp) => (
+                                <option key={`dc-bw-${fp.id}`} value={fp.name}>
+                                  {fp.name}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div>
+                            <label className="text-[10px] font-semibold text-slate-400">
+                              Over
+                            </label>
+                            <input
+                              type="text"
+                              placeholder={
+                                activeInn?.overs || commOverInput || "14.3"
+                              }
+                              value={dropOver}
+                              onChange={(e) => setDropOver(e.target.value)}
+                              className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950 px-2 py-1.5 font-mono text-xs text-white"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="text-[10px] font-semibold text-slate-400">
+                              Runs on Chance
+                            </label>
+                            <input
+                              type="number"
+                              min={0}
+                              max={6}
+                              value={dropRunsOnChance}
+                              onChange={(e) =>
+                                setDropRunsOnChance(Number(e.target.value) || 0)
+                              }
+                              className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950 px-2 py-1.5 text-center text-xs font-bold text-white"
+                            />
+                          </div>
+                        </div>
+
+                        {droppedCatches.length > 0 && (
+                          <div className="space-y-1.5 pt-1">
+                            {droppedCatches.map((dc) => (
+                              <div
+                                key={dc.id}
+                                className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/80 px-2.5 py-1.5 text-xs"
+                              >
+                                <div className="min-w-0">
+                                  <span className="mr-2 font-mono font-black text-rose-300">
+                                    {dc.over} ov
+                                  </span>
+                                  <span className="font-bold text-white">
+                                    {dc.fielderName}
+                                    {dc.isSubstitute ? " (sub)" : ""}
+                                  </span>{" "}
+                                  <span className="text-slate-400">
+                                    dropped {dc.batterName || "batter"}
+                                    {dc.bowlerName ? ` off ${dc.bowlerName}` : ""}
+                                    {dc.runsOnChance
+                                      ? ` (${dc.runsOnChance} run${dc.runsOnChance === 1 ? "" : "s"})`
+                                      : ""}
+                                  </span>
+                                </div>
+                                <button
+                                  type="button"
+                                  aria-label="Remove dropped catch"
+                                  onClick={() =>
+                                    void handleDeleteDroppedCatch(dc.id)
+                                  }
+                                  className="shrink-0 text-slate-500 hover:text-rose-300"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
+
                   {/* Commentary Composer + Feed */}
                   <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/75 p-3">
                     <div className="text-[11px] font-black uppercase tracking-wider text-emerald-300">
@@ -5036,8 +5585,11 @@ export function AdminMatchesDeskClient() {
 
               {/* Innings Editors */}
               {scoreInnings.map((inn, innIdx) => {
-                const { battingOptions, fieldingOptions } =
-                  getRosterOptionsForInnings(inn.battingTeamCode);
+                const {
+                  battingOptions,
+                  fieldingOptions,
+                  substituteOptions,
+                } = getRosterOptionsForInnings(inn.battingTeamCode);
                 const keepersFirst = [...fieldingOptions].sort(
                   (a, b) =>
                     (b.isWicketkeeper ? 1 : 0) - (a.isWicketkeeper ? 1 : 0)
@@ -5216,6 +5768,236 @@ export function AdminMatchesDeskClient() {
                     );
                   })()}
 
+                  {/* Log Catch Dropped Card */}
+                  {(() => {
+                    const safeIdx = Math.min(
+                      Math.max(0, liveInningsIndex),
+                      Math.max(0, scoreInnings.length - 1)
+                    );
+                    const activeInn = scoreInnings[safeIdx];
+                    const activeInnCode =
+                      activeInn?.battingTeamCode || selectedMatch.teamACode;
+                    const {
+                      battingOptions,
+                      fieldingOptions,
+                      substituteOptions,
+                    } = getRosterOptionsForInnings(activeInnCode);
+                    const dropSubPool = new Set([
+                      ...substituteOptions.map((s) => s.name.toLowerCase()),
+                      ...activeSubstituteFielders.map((s) => s.toLowerCase()),
+                    ]);
+                    return (
+                      <div className="space-y-3 rounded-xl border border-rose-500/30 bg-rose-950/10 p-3.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <div className="text-xs font-black uppercase tracking-wider text-rose-300">
+                              Log Catch Dropped ({droppedCatches.length})
+                            </div>
+                            <p className="text-[11px] text-slate-400">
+                              Record dropped chances (including substitute
+                              fielders) and push live commentary automatically.
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={savingDropCatch}
+                            onClick={() => void handleLogDroppedCatch()}
+                            className="inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-xl bg-rose-500 px-3.5 py-1.5 text-xs font-black text-white hover:bg-rose-400 disabled:opacity-50"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                            {savingDropCatch
+                              ? "Logging Drop..."
+                              : "Log Catch Dropped"}
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
+                          <div className="space-y-1">
+                            <div className="flex items-center justify-between">
+                              <label className="text-[10px] font-semibold text-slate-400">
+                                Fielder *
+                              </label>
+                              <label className="inline-flex cursor-pointer items-center gap-1 text-[10px] font-bold text-amber-300">
+                                <input
+                                  type="checkbox"
+                                  checked={dropFielderIsSub}
+                                  onChange={(e) =>
+                                    setDropFielderIsSub(e.target.checked)
+                                  }
+                                  className="h-3 w-3 accent-amber-400"
+                                />
+                                Sub (sub)
+                              </label>
+                            </div>
+                            <select
+                              value={dropFielderName}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setDropFielderName(val);
+                                setDropFielderIsSub(
+                                  dropSubPool.has(val.toLowerCase())
+                                );
+                              }}
+                              className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2 py-1.5 text-xs text-white"
+                            >
+                              <option value="">-- Select Fielder --</option>
+                              <optgroup label="Playing XI">
+                                {fieldingOptions.map((fp) => (
+                                  <option key={`dc-xi-${fp.id}`} value={fp.name}>
+                                    {fp.name}
+                                  </option>
+                                ))}
+                              </optgroup>
+                              {activeSubstituteFielders.length > 0 && (
+                                <optgroup label="Active Substitutes on Field">
+                                  {activeSubstituteFielders.map((n) => (
+                                    <option key={`dc-act-${n}`} value={n}>
+                                      {n} (sub)
+                                    </option>
+                                  ))}
+                                </optgroup>
+                              )}
+                              {substituteOptions.length > 0 && (
+                                <optgroup label="Substitute / Squad Pool">
+                                  {substituteOptions.map((sp) => (
+                                    <option
+                                      key={`dc-sub-${sp.id}`}
+                                      value={sp.name}
+                                    >
+                                      {sp.name} (sub)
+                                    </option>
+                                  ))}
+                                </optgroup>
+                              )}
+                            </select>
+                            <input
+                              type="text"
+                              placeholder="Or type fielder name..."
+                              value={dropFielderName}
+                              onChange={(e) =>
+                                setDropFielderName(e.target.value)
+                              }
+                              className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2 py-1 text-[11px] text-white"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="text-[10px] font-semibold text-slate-400">
+                              Batter
+                            </label>
+                            <select
+                              value={
+                                dropBatterName || liveStrip.strikerName || ""
+                              }
+                              onChange={(e) =>
+                                setDropBatterName(e.target.value)
+                              }
+                              className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950 px-2 py-1.5 text-xs text-white"
+                            >
+                              <option value="">-- Striker --</option>
+                              {battingOptions.map((bp) => (
+                                <option key={`dc-b-${bp.id}`} value={bp.name}>
+                                  {bp.name}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div>
+                            <label className="text-[10px] font-semibold text-slate-400">
+                              Bowler
+                            </label>
+                            <select
+                              value={
+                                dropBowlerName || liveStrip.bowlerName || ""
+                              }
+                              onChange={(e) =>
+                                setDropBowlerName(e.target.value)
+                              }
+                              className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950 px-2 py-1.5 text-xs text-white"
+                            >
+                              <option value="">-- Bowler --</option>
+                              {fieldingOptions.map((fp) => (
+                                <option key={`dc-bw-${fp.id}`} value={fp.name}>
+                                  {fp.name}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div>
+                            <label className="text-[10px] font-semibold text-slate-400">
+                              Over
+                            </label>
+                            <input
+                              type="text"
+                              placeholder={
+                                activeInn?.overs || commOverInput || "14.3"
+                              }
+                              value={dropOver}
+                              onChange={(e) => setDropOver(e.target.value)}
+                              className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950 px-2 py-1.5 font-mono text-xs text-white"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="text-[10px] font-semibold text-slate-400">
+                              Runs on Chance
+                            </label>
+                            <input
+                              type="number"
+                              min={0}
+                              max={6}
+                              value={dropRunsOnChance}
+                              onChange={(e) =>
+                                setDropRunsOnChance(Number(e.target.value) || 0)
+                              }
+                              className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950 px-2 py-1.5 text-center text-xs font-bold text-white"
+                            />
+                          </div>
+                        </div>
+
+                        {droppedCatches.length > 0 && (
+                          <div className="space-y-1.5 pt-1">
+                            {droppedCatches.map((dc) => (
+                              <div
+                                key={dc.id}
+                                className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/80 px-2.5 py-1.5 text-xs"
+                              >
+                                <div className="min-w-0">
+                                  <span className="mr-2 font-mono font-black text-rose-300">
+                                    {dc.over} ov
+                                  </span>
+                                  <span className="font-bold text-white">
+                                    {dc.fielderName}
+                                    {dc.isSubstitute ? " (sub)" : ""}
+                                  </span>{" "}
+                                  <span className="text-slate-400">
+                                    dropped {dc.batterName || "batter"}
+                                    {dc.bowlerName ? ` off ${dc.bowlerName}` : ""}
+                                    {dc.runsOnChance
+                                      ? ` (${dc.runsOnChance} run${dc.runsOnChance === 1 ? "" : "s"})`
+                                      : ""}
+                                  </span>
+                                </div>
+                                <button
+                                  type="button"
+                                  aria-label="Remove dropped catch"
+                                  onClick={() =>
+                                    void handleDeleteDroppedCatch(dc.id)
+                                  }
+                                  className="shrink-0 text-slate-500 hover:text-rose-300"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
+
                   {/* Batting Rows */}
                   <div>
                     <div className="mb-2 flex items-center justify-between">
@@ -5381,7 +6163,7 @@ export function AdminMatchesDeskClient() {
                             {/* Conditional Dismissal Fields + Live Preview */}
                             <div className="grid grid-cols-1 gap-2 border-t border-slate-800/70 pt-2 sm:grid-cols-12 sm:items-center">
                               {(dType === "caught" || dType === "stumped") && (
-                                <div className="sm:col-span-4">
+                                <div className="flex flex-wrap items-center gap-2 sm:col-span-5">
                                   <select
                                     aria-label={
                                       dType === "stumped"
@@ -5389,34 +6171,73 @@ export function AdminMatchesDeskClient() {
                                         : "Caught By"
                                     }
                                     value={b.dismissedByFielder ?? ""}
-                                    onChange={(e) =>
+                                    onChange={(e) => {
+                                      const val = e.target.value;
+                                      const isSub = substituteOptions.some(
+                                        (sp) =>
+                                          sp.name.toLowerCase() ===
+                                          val.toLowerCase()
+                                      ) ||
+                                        activeSubstituteFielders.some(
+                                          (n) =>
+                                            n.toLowerCase() ===
+                                            val.toLowerCase()
+                                        );
                                       updateBatterRow(innIdx, batIdx, {
-                                        dismissedByFielder: e.target.value,
-                                      })
-                                    }
-                                    className="w-full rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-[11px] text-sky-200"
+                                        dismissedByFielder: val,
+                                        fielderIsSubstitute: isSub,
+                                      });
+                                    }}
+                                    className="min-w-[160px] flex-1 rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-[11px] text-sky-200"
                                   >
                                     <option value="">
                                       {dType === "stumped"
                                         ? "-- Stumped By (Keeper) --"
                                         : "-- Caught By (Fielder) --"}
                                     </option>
-                                    {(dType === "stumped"
-                                      ? keepersFirst
-                                      : fieldingOptions
-                                    ).map((fp) => (
-                                      <option key={fp.id} value={fp.name}>
-                                        {fp.name}
-                                        {fp.isWicketkeeper ? " (WK)" : ""}
-                                      </option>
-                                    ))}
+                                    <optgroup label="Playing XI">
+                                      {(dType === "stumped"
+                                        ? keepersFirst
+                                        : fieldingOptions
+                                      ).map((fp) => (
+                                        <option key={fp.id} value={fp.name}>
+                                          {fp.name}
+                                          {fp.isWicketkeeper ? " (WK)" : ""}
+                                        </option>
+                                      ))}
+                                    </optgroup>
+                                    {substituteOptions.length > 0 && (
+                                      <optgroup label="Substitute / Squad Pool">
+                                        {substituteOptions.map((sp) => (
+                                          <option key={`sub-${sp.id}`} value={sp.name}>
+                                            {sp.name} (sub)
+                                          </option>
+                                        ))}
+                                      </optgroup>
+                                    )}
                                     {b.dismissedByFielder &&
-                                      !hasFielderInOptions && (
+                                      !hasFielderInOptions &&
+                                      !substituteOptions.some(
+                                        (sp) => sp.name === b.dismissedByFielder
+                                      ) && (
                                         <option value={b.dismissedByFielder}>
                                           {b.dismissedByFielder} (Custom)
                                         </option>
                                       )}
                                   </select>
+                                  <label className="inline-flex cursor-pointer items-center gap-1 text-[10px] font-bold text-amber-300">
+                                    <input
+                                      type="checkbox"
+                                      checked={Boolean(b.fielderIsSubstitute)}
+                                      onChange={(e) =>
+                                        updateBatterRow(innIdx, batIdx, {
+                                          fielderIsSubstitute: e.target.checked,
+                                        })
+                                      }
+                                      className="h-3 w-3 accent-amber-400"
+                                    />
+                                    (sub)
+                                  </label>
                                 </div>
                               )}
 
@@ -6188,6 +7009,93 @@ export function AdminMatchesDeskClient() {
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
+
+                          {/* Per-Stand Extras Breakdown (wd, nb, b, lb, pen) */}
+                          <div className="col-span-2 flex flex-wrap items-center gap-2 border-t border-slate-800/80 pt-2 text-[10px] sm:col-span-12">
+                            <span className="font-bold uppercase text-slate-400">
+                              Stand Extras:
+                            </span>
+                            <label className="inline-flex items-center gap-1 text-slate-400">
+                              wd
+                              <input
+                                type="number"
+                                min={0}
+                                value={pt.wides ?? 0}
+                                onChange={(e) =>
+                                  updatePartnershipRow(innIdx, pi, {
+                                    wides: Number(e.target.value) || 0,
+                                  })
+                                }
+                                className="w-11 rounded border border-slate-800 bg-slate-900 px-1 py-0.5 text-center text-xs text-white"
+                              />
+                            </label>
+                            <label className="inline-flex items-center gap-1 text-slate-400">
+                              nb
+                              <input
+                                type="number"
+                                min={0}
+                                value={pt.noBalls ?? 0}
+                                onChange={(e) =>
+                                  updatePartnershipRow(innIdx, pi, {
+                                    noBalls: Number(e.target.value) || 0,
+                                  })
+                                }
+                                className="w-11 rounded border border-slate-800 bg-slate-900 px-1 py-0.5 text-center text-xs text-white"
+                              />
+                            </label>
+                            <label className="inline-flex items-center gap-1 text-slate-400">
+                              b
+                              <input
+                                type="number"
+                                min={0}
+                                value={pt.byes ?? 0}
+                                onChange={(e) =>
+                                  updatePartnershipRow(innIdx, pi, {
+                                    byes: Number(e.target.value) || 0,
+                                  })
+                                }
+                                className="w-11 rounded border border-slate-800 bg-slate-900 px-1 py-0.5 text-center text-xs text-white"
+                              />
+                            </label>
+                            <label className="inline-flex items-center gap-1 text-slate-400">
+                              lb
+                              <input
+                                type="number"
+                                min={0}
+                                value={pt.legByes ?? 0}
+                                onChange={(e) =>
+                                  updatePartnershipRow(innIdx, pi, {
+                                    legByes: Number(e.target.value) || 0,
+                                  })
+                                }
+                                className="w-11 rounded border border-slate-800 bg-slate-900 px-1 py-0.5 text-center text-xs text-white"
+                              />
+                            </label>
+                            <label className="inline-flex items-center gap-1 text-slate-400">
+                              pen
+                              <input
+                                type="number"
+                                min={0}
+                                value={pt.penalty ?? 0}
+                                onChange={(e) =>
+                                  updatePartnershipRow(innIdx, pi, {
+                                    penalty: Number(e.target.value) || 0,
+                                  })
+                                }
+                                className="w-11 rounded border border-slate-800 bg-slate-900 px-1 py-0.5 text-center text-xs text-white"
+                              />
+                            </label>
+                            <span className="ml-auto font-mono text-[10px] text-emerald-300">
+                              bat {pt.batter1Runs + pt.batter2Runs} + ext{" "}
+                              {pt.extrasIncluded ??
+                                (pt.wides ?? 0) +
+                                  (pt.noBalls ?? 0) +
+                                  (pt.byes ?? 0) +
+                                  (pt.legByes ?? 0) +
+                                  (pt.penalty ?? 0)}{" "}
+                              = {pt.totalRuns}
+                            </span>
+                          </div>
                         </div>
                       ))}
                     </div>

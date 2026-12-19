@@ -37,6 +37,7 @@ import {
   derivePartnershipsFromInnings,
   derivePowerplaysFromInnings,
   formatDismissalLine,
+  formatFielderDismissalLabel,
   getFormatProjectionConfig,
   getMatchSeriesSlug,
   isIndiaCricketMatch,
@@ -46,6 +47,7 @@ import {
 import {
   CricketFormat,
   CricketMatchDoc,
+  MatchDroppedCatchEvent,
   MatchDrsReviewEvent,
   MatchInningsSnapshot,
   MatchSquadMember,
@@ -359,6 +361,79 @@ function ActiveDrsBroadcastBanner({
       </div>
       {activeDrs.note && (
         <p className="mt-1 text-[11px] text-slate-300">{activeDrs.note}</p>
+      )}
+    </div>
+  );
+}
+
+function DroppedCatchesAndSubsPanel({
+  droppedCatches,
+  activeSubs,
+  inningsIndex,
+}: {
+  droppedCatches?: MatchDroppedCatchEvent[];
+  activeSubs?: string[];
+  inningsIndex?: number;
+}) {
+  const filteredDrops = (droppedCatches ?? []).filter((d) =>
+    typeof inningsIndex === "number" ? d.inningsIndex === inningsIndex : true
+  );
+  const subs = (activeSubs ?? []).map((s) => s.trim()).filter(Boolean);
+
+  if (filteredDrops.length === 0 && subs.length === 0) {
+    return null;
+  }
+
+  return (
+    <div className="space-y-2.5 rounded-2xl border border-slate-800/85 bg-slate-900/75 p-4 backdrop-blur-md">
+      {subs.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+          <span className="text-[10px] font-black uppercase tracking-wider text-amber-300">
+            Active Substitutes on Field:
+          </span>
+          {subs.map((name) => (
+            <span
+              key={`sub-pub-${name}`}
+              className="rounded-full border border-amber-500/40 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-bold text-amber-200"
+            >
+              {formatFielderDismissalLabel(name, true)}
+            </span>
+          ))}
+        </div>
+      )}
+
+      {filteredDrops.length > 0 && (
+        <div>
+          <h3 className="mb-2 text-[11px] font-black uppercase tracking-wider text-rose-300">
+            Dropped Catches ({filteredDrops.length})
+          </h3>
+          <div className="space-y-1.5">
+            {filteredDrops.map((dc) => (
+              <div
+                key={dc.id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/75 px-3 py-2 text-xs"
+              >
+                <div className="min-w-0">
+                  <span className="mr-2 font-mono font-black text-rose-300">
+                    {dc.over} ov
+                  </span>
+                  <span className="font-bold text-white">
+                    {formatFielderDismissalLabel(dc.fielderName, dc.isSubstitute)}
+                  </span>{" "}
+                  <span className="text-slate-300">
+                    dropped {dc.batterName || "the batter"}
+                    {dc.bowlerName ? ` off ${dc.bowlerName}` : ""}
+                  </span>
+                </div>
+                {typeof dc.runsOnChance === "number" && dc.runsOnChance > 0 && (
+                  <span className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-200">
+                    +{dc.runsOnChance} run{dc.runsOnChance === 1 ? "" : "s"}
+                  </span>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
       )}
     </div>
   );
@@ -1195,6 +1270,14 @@ export function MatchDetailClient() {
                   </div>
                 )}
 
+                <DroppedCatchesAndSubsPanel
+                  droppedCatches={match.droppedCatches}
+                  activeSubs={
+                    match.activeSubstituteFielders ??
+                    match.liveStrip?.activeSubstituteFielders
+                  }
+                />
+
                 {/* Commentary Feed */}
                 <div className="rounded-2xl border border-slate-800/85 bg-slate-900/75 p-4 backdrop-blur-md sm:p-5">
                   <h3 className="text-xs font-black uppercase tracking-wider text-sky-300">
@@ -1413,7 +1496,7 @@ export function MatchDetailClient() {
                     Array.isArray(inn.partnerships) &&
                     inn.partnerships.length > 0
                       ? inn.partnerships
-                      : derivePartnershipsFromInnings(inn);
+                      : derivePartnershipsFromInnings(inn, inn.extras);
                   const hasPartnerships = displayPartnerships.length > 0;
 
                   return (
@@ -1562,8 +1645,10 @@ export function MatchDetailClient() {
                                         .filter(Boolean)
                                         .join(" & ");
                                       const dismissalDisplay =
-                                        b.dismissalText?.trim() ||
-                                        formatDismissalLine(b);
+                                        b.fielderIsSubstitute && b.dismissalType
+                                          ? formatDismissalLine(b)
+                                          : b.dismissalText?.trim() ||
+                                            formatDismissalLine(b);
                                       return (
                                         <tr
                                           key={b.id}
@@ -1756,19 +1841,36 @@ export function MatchDetailClient() {
                                       </tr>
                                     </thead>
                                     <tbody className="divide-y divide-slate-800/70">
-                                      {displayFowList.map((fow, idx) => (
-                                        <tr key={`${fow.player}-${idx}`}>
-                                          <td className="px-3 py-2 font-bold text-sky-300">
-                                            {fow.player}
-                                          </td>
-                                          <td className="px-3 py-2 text-right font-mono font-bold text-white">
-                                            {fow.score}
-                                          </td>
-                                          <td className="px-3 py-2 text-right font-mono text-slate-300">
-                                            {fow.over}
-                                          </td>
-                                        </tr>
-                                      ))}
+                                      {displayFowList.map((fow, idx) => {
+                                        const matchedBat = inn.batting.find(
+                                          (bt) =>
+                                            bt.name.trim().toLowerCase() ===
+                                            fow.player.trim().toLowerCase()
+                                        );
+                                        const subCatchLabel =
+                                          matchedBat?.fielderIsSubstitute &&
+                                          matchedBat.dismissalType
+                                            ? formatDismissalLine(matchedBat)
+                                            : "";
+                                        return (
+                                          <tr key={`${fow.player}-${idx}`}>
+                                            <td className="px-3 py-2 font-bold text-sky-300">
+                                              <span>{fow.player}</span>
+                                              {subCatchLabel && (
+                                                <span className="ml-1.5 text-[10px] font-medium text-amber-300">
+                                                  ({subCatchLabel})
+                                                </span>
+                                              )}
+                                            </td>
+                                            <td className="px-3 py-2 text-right font-mono font-bold text-white">
+                                              {fow.score}
+                                            </td>
+                                            <td className="px-3 py-2 text-right font-mono text-slate-300">
+                                              {fow.over}
+                                            </td>
+                                          </tr>
+                                        );
+                                      })}
                                     </tbody>
                                   </table>
                                 </div>
@@ -1851,6 +1953,25 @@ export function MatchDetailClient() {
                                       const leftPct = Math.round(
                                         (pt.batter1Runs / denom) * 100
                                       );
+                                      const batRunsSum =
+                                        pt.batterRuns ??
+                                        pt.batter1Runs + pt.batter2Runs;
+                                      const ptW = pt.wides ?? 0;
+                                      const ptNb = pt.noBalls ?? 0;
+                                      const ptB = pt.byes ?? 0;
+                                      const ptLb = pt.legByes ?? 0;
+                                      const ptPen = pt.penalty ?? 0;
+                                      const ptCompSum =
+                                        ptW + ptNb + ptB + ptLb + ptPen;
+                                      const ptExtras =
+                                        pt.extrasIncluded ??
+                                        (ptCompSum > 0
+                                          ? ptCompSum
+                                          : Math.max(0, pt.totalRuns - batRunsSum));
+                                      const standTotalRuns =
+                                        pt.totalRuns >= batRunsSum + ptExtras
+                                          ? pt.totalRuns
+                                          : batRunsSum + ptExtras;
                                       return (
                                         <tr
                                           key={`${pt.batter1Name}-${pt.batter2Name}-${idx}`}
@@ -1865,7 +1986,7 @@ export function MatchDetailClient() {
                                           </td>
                                           <td className="px-3 py-2.5 text-center">
                                             <div className="font-mono font-extrabold text-white">
-                                              {pt.totalRuns}({pt.totalBalls})
+                                              {standTotalRuns}({pt.totalBalls})
                                             </div>
                                             <div className="mx-auto mt-1 flex h-1.5 w-28 overflow-hidden rounded-full bg-slate-800">
                                               <div
@@ -1880,6 +2001,13 @@ export function MatchDetailClient() {
                                                   width: `${100 - leftPct}%`,
                                                 }}
                                               />
+                                            </div>
+                                            <div className="mt-1 font-mono text-[10px] text-slate-400">
+                                              bat {batRunsSum} • ext {ptExtras}
+                                              {ptExtras > 0 &&
+                                                ` (wd ${ptW}, nb ${ptNb}, b ${ptB}, lb ${ptLb}${
+                                                  ptPen > 0 ? `, pen ${ptPen}` : ""
+                                                })`}
                                             </div>
                                           </td>
                                           <td className="px-3 py-2.5 text-right">
@@ -1898,6 +2026,17 @@ export function MatchDetailClient() {
                               </div>
                             </div>
                           )}
+
+                          <DroppedCatchesAndSubsPanel
+                            droppedCatches={match.droppedCatches}
+                            activeSubs={
+                              safeIdx === match.innings.length - 1
+                                ? (match.activeSubstituteFielders ??
+                                  match.liveStrip?.activeSubstituteFielders)
+                                : undefined
+                            }
+                            inningsIndex={safeIdx}
+                          />
                         </div>
                       </div>
                     </div>

@@ -21,6 +21,7 @@ export interface MatchBatterLine {
   status: string;
   dismissalType?: DismissalType;
   dismissedByFielder?: string;
+  fielderIsSubstitute?: boolean;
   dismissedByBowler?: string;
   dismissalText?: string;
   runs: number;
@@ -70,6 +71,13 @@ export interface MatchPartnershipEntry {
   batter2Name: string;
   batter2Runs: number;
   batter2Balls: number;
+  batterRuns?: number;
+  wides?: number;
+  noBalls?: number;
+  byes?: number;
+  legByes?: number;
+  penalty?: number;
+  extrasIncluded?: number;
 }
 
 export interface MatchInningsSnapshot {
@@ -146,6 +154,19 @@ export interface MatchLiveStrip {
   targetRuns?: number;
   requiredRunRate?: string;
   projectedScore?: string;
+  activeSubstituteFielders?: string[];
+}
+
+export interface MatchDroppedCatchEvent {
+  id: string;
+  inningsIndex: number;
+  over: string;
+  fielderName: string;
+  isSubstitute?: boolean;
+  batterName?: string;
+  bowlerName?: string;
+  runsOnChance?: number;
+  createdAt: string;
 }
 
 export type MatchCommentaryKind =
@@ -264,6 +285,8 @@ export interface CricketMatchDoc {
   drsReviews?: MatchDrsReviews;
   activeDrs?: MatchDrsReviewEvent | null;
   drsHistory?: MatchDrsReviewEvent[];
+  activeSubstituteFielders?: string[];
+  droppedCatches?: MatchDroppedCatchEvent[];
   matchOfficials?: MatchOfficialsInfo;
   createdAt: number;
   updatedAt: number;
