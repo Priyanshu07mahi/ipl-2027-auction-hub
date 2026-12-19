@@ -104,14 +104,15 @@ function MatchTeamLogo({
   logoUrl?: string;
   tone?: "sky" | "amber";
 }) {
-  const [err, setErr] = useState(false);
-  if (logoUrl?.trim() && !err) {
+  const [errSrc, setErrSrc] = useState<string | null>(null);
+  const trimmed = logoUrl?.trim();
+  if (trimmed && errSrc !== trimmed) {
     return (
       // eslint-disable-next-line @next/next/no-img-element
       <img
-        src={logoUrl.trim()}
+        src={trimmed}
         alt={code}
-        onError={() => setErr(true)}
+        onError={() => setErrSrc(trimmed)}
         className="h-8 w-8 shrink-0 rounded-lg border border-slate-700 bg-slate-950 object-contain p-0.5"
       />
     );
@@ -628,6 +629,27 @@ export function MatchDetailClient() {
           {/* TAB: LIVE */}
           {activeTab === "live" && (() => {
             const strip = match.liveStrip;
+            const activeMode =
+              match.scoringMode ?? strip?.scoringMode ?? "ball_by_ball";
+            const activeInn =
+              match.innings.length > 0
+                ? match.innings[match.innings.length - 1]
+                : undefined;
+            const strikerStats = activeInn?.batting.find(
+              (b) =>
+                b.name.toLowerCase() ===
+                (strip?.strikerName ?? "").trim().toLowerCase()
+            );
+            const nonStrikerStats = activeInn?.batting.find(
+              (b) =>
+                b.name.toLowerCase() ===
+                (strip?.nonStrikerName ?? "").trim().toLowerCase()
+            );
+            const bowlerStats = activeInn?.bowling.find(
+              (bw) =>
+                bw.name.toLowerCase() ===
+                (strip?.bowlerName ?? "").trim().toLowerCase()
+            );
             const hasStrip = Boolean(
               strip?.strikerName ||
                 strip?.nonStrikerName ||
@@ -649,10 +671,23 @@ export function MatchDetailClient() {
                 {/* Striker / Non-Striker / Bowler & Target Strip */}
                 <div className="rounded-2xl border border-slate-800/85 bg-slate-900/75 p-4 backdrop-blur-md sm:p-5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h2 className="flex items-center gap-2 text-sm font-black uppercase tracking-wider text-white">
-                      <Activity className="h-4 w-4 text-rose-400" />
-                      <span>Live Match Center</span>
-                    </h2>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="flex items-center gap-2 text-sm font-black uppercase tracking-wider text-white">
+                        <Activity className="h-4 w-4 text-rose-400" />
+                        <span>Live Match Center</span>
+                      </h2>
+                      <span
+                        className={`rounded-full border px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wide ${
+                          activeMode === "checkpoints"
+                            ? "border-amber-400/50 bg-amber-500/15 text-amber-200"
+                            : "border-emerald-400/50 bg-emerald-500/15 text-emerald-200"
+                        }`}
+                      >
+                        {activeMode === "checkpoints"
+                          ? "Over Checkpoints (10/15/20/30 Ov)"
+                          : "Ball-by-Ball Live"}
+                      </span>
+                    </div>
                     {drs && (
                       <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
                         <span className="rounded-lg border border-sky-500/35 bg-sky-500/10 px-2.5 py-1 text-sky-200">
@@ -676,24 +711,46 @@ export function MatchDetailClient() {
                           <div className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-300">
                             Striker *
                           </div>
-                          <div className="mt-0.5 truncate text-sm font-black text-white">
-                            {strip?.strikerName || "—"}
+                          <div className="mt-0.5 flex items-baseline justify-between gap-2">
+                            <span className="truncate text-sm font-black text-white">
+                              {strip?.strikerName || "—"}
+                            </span>
+                            {strikerStats && (
+                              <span className="shrink-0 font-mono text-xs font-extrabold text-emerald-200">
+                                {strikerStats.runs}({strikerStats.balls})
+                              </span>
+                            )}
                           </div>
                         </div>
                         <div className="rounded-xl border border-slate-800 bg-slate-950/75 p-3">
                           <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
                             Non-Striker
                           </div>
-                          <div className="mt-0.5 truncate text-sm font-bold text-slate-200">
-                            {strip?.nonStrikerName || "—"}
+                          <div className="mt-0.5 flex items-baseline justify-between gap-2">
+                            <span className="truncate text-sm font-bold text-slate-200">
+                              {strip?.nonStrikerName || "—"}
+                            </span>
+                            {nonStrikerStats && (
+                              <span className="shrink-0 font-mono text-xs font-bold text-slate-300">
+                                {nonStrikerStats.runs}({nonStrikerStats.balls})
+                              </span>
+                            )}
                           </div>
                         </div>
                         <div className="rounded-xl border border-sky-500/30 bg-sky-950/20 p-3">
                           <div className="text-[10px] font-extrabold uppercase tracking-wider text-sky-300">
                             Bowling
                           </div>
-                          <div className="mt-0.5 truncate text-sm font-black text-white">
-                            {strip?.bowlerName || "—"}
+                          <div className="mt-0.5 flex items-baseline justify-between gap-2">
+                            <span className="truncate text-sm font-black text-white">
+                              {strip?.bowlerName || "—"}
+                            </span>
+                            {bowlerStats && (
+                              <span className="shrink-0 font-mono text-xs font-extrabold text-sky-200">
+                                {bowlerStats.wickets}-{bowlerStats.runs} (
+                                {bowlerStats.overs})
+                              </span>
+                            )}
                           </div>
                         </div>
                       </div>
@@ -727,7 +784,7 @@ export function MatchDetailClient() {
                             Recent Balls
                           </div>
                           <div className="flex flex-wrap items-center gap-1.5">
-                            {strip.recentBalls.map((ball, i) => {
+                            {strip.recentBalls.slice(-12).map((ball, i) => {
                               const upper = ball.trim().toUpperCase();
                               const isWicket = upper === "W" || upper.startsWith("W");
                               const isSix = upper === "6";

@@ -127,7 +127,10 @@ export interface MatchTossInfo {
   summary?: string;
 }
 
+export type LiveScoringMode = "ball_by_ball" | "checkpoints";
+
 export interface MatchLiveStrip {
+  scoringMode?: LiveScoringMode;
   strikerName?: string;
   nonStrikerName?: string;
   bowlerName?: string;
@@ -208,6 +211,7 @@ export interface CricketMatchDoc {
   supportStaffB?: MatchSupportStaffMember[];
   checkpoints?: MatchCheckpoint[];
   toss?: MatchTossInfo;
+  scoringMode?: LiveScoringMode;
   liveStrip?: MatchLiveStrip;
   commentaryFeed?: MatchCommentaryEntry[];
   drsReviews?: MatchDrsReviews;
