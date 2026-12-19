@@ -44,18 +44,26 @@ import {
 import {
   applyLiveBallToMatchState,
   BallOutcomeToken,
+  buildProjectedScoreLadder,
+  clearActiveDrsReview,
   computeBatterStrikeRate,
   computeBowlerEconomy,
   createBatchSeriesFixtures,
   deleteCricketMatch,
+  deriveFallOfWicketsFromInnings,
+  deriveInningsExtrasTotal,
+  derivePartnershipsFromInnings,
+  derivePowerplaysFromInnings,
   forceRefreshMatchSquadPreset,
   forceReseedSl2026Matches,
   formatDismissalLine,
   formatTossSummaryText,
+  getFormatProjectionConfig,
   getMatchSeriesSlug,
   INDIA_ODI_SQUAD_TEMPLATE,
   INDIA_T20I_SQUAD_TEMPLATE,
   isIndiaCricketMatch,
+  resolveLiveDrsReview,
   resolveTeamXINames,
   saveCricketFixture,
   saveMatchCheckpoints,
@@ -65,6 +73,7 @@ import {
   SL_ODI_SQUAD_2026,
   SL_T20I_SQUAD_2026,
   syncOfficialCricketSchedules,
+  triggerLiveDrsReview,
   upsertCheckpointIntoListAndInnings,
 } from "@/lib/matchesEngine";
 import {
@@ -73,13 +82,16 @@ import {
   CricketMatchDoc,
   CricketMatchStatus,
   DismissalType,
+  LiveDeliveryKind,
   LiveScoringMode,
   MatchBatterLine,
   MatchBowlerLine,
   MatchCheckpoint,
   MatchCommentaryEntry,
   MatchCommentaryKind,
+  MatchDrsDecision,
   MatchDrsReviews,
+  MatchDrsReviewType,
   MatchExtras,
   MatchFallOfWicketEntry,
   MatchInningsSnapshot,
@@ -481,6 +493,20 @@ export function AdminMatchesDeskClient() {
   const [pushCommOnBallTap, setPushCommOnBallTap] = useState(true);
   const [savingLiveCenter, setSavingLiveCenter] = useState(false);
 
+  // Live DRS Console state
+  const [drsConsoleTeamSide, setDrsConsoleTeamSide] = useState<"A" | "B">("A");
+  const [drsConsoleType, setDrsConsoleType] =
+    useState<MatchDrsReviewType>("LBW");
+  const [drsConsoleOrig, setDrsConsoleOrig] =
+    useState<MatchDrsDecision>("NOT_OUT");
+  const [drsConsoleOver, setDrsConsoleOver] = useState("");
+  const [drsConsoleBatter, setDrsConsoleBatter] = useState("");
+  const [drsConsoleBowler, setDrsConsoleBowler] = useState("");
+  const [drsConsoleDurationSec, setDrsConsoleDurationSec] = useState(15);
+  const [drsConsoleNote, setDrsConsoleNote] = useState("");
+  const [drsActionBusy, setDrsActionBusy] = useState(false);
+  const [drsNowMs, setDrsNowMs] = useState<number | null>(null);
+
   // Selected Match Branding + Dual-Mode Live Scoring state
   const [selectedTeamALogoUrl, setSelectedTeamALogoUrl] = useState("");
   const [selectedTeamBLogoUrl, setSelectedTeamBLogoUrl] = useState("");
@@ -490,6 +516,8 @@ export function AdminMatchesDeskClient() {
   const [liveInningsIndex, setLiveInningsIndex] = useState(0);
   const [autoSyncBallToDb, setAutoSyncBallToDb] = useState(true);
   const [extraRunsPerBall, setExtraRunsPerBall] = useState<number>(1);
+  const [showWdNbOverride, setShowWdNbOverride] = useState(false);
+  const [wdNbOverrideRuns, setWdNbOverrideRuns] = useState<number>(0);
   const [showWicketForm, setShowWicketForm] = useState(false);
   const [wicketType, setWicketType] = useState<DismissalType>("caught");
   const [wicketFielder, setWicketFielder] = useState("");
@@ -498,6 +526,12 @@ export function AdminMatchesDeskClient() {
     "striker"
   );
   const [wicketIncomingBatter, setWicketIncomingBatter] = useState("");
+  const [wicketDeliveryKind, setWicketDeliveryKind] = useState<
+    "legal" | "wide" | "no_ball"
+  >("legal");
+  const [autoSyncFow, setAutoSyncFow] = useState(true);
+  const [autoSyncPowerplays, setAutoSyncPowerplays] = useState(true);
+  const [autoSyncPartnerships, setAutoSyncPartnerships] = useState(true);
   const [ballUndoStack, setBallUndoStack] = useState<
     Array<{
       innings: MatchInningsSnapshot[];
@@ -527,6 +561,20 @@ export function AdminMatchesDeskClient() {
     () => matches.find((m) => m.id === selectedMatchId) ?? matches[0] ?? null,
     [matches, selectedMatchId]
   );
+
+  const activeDrsOutcome =
+    selectedMatch?.activeDrs?.outcome ?? selectedMatch?.activeDrs?.status;
+  useEffect(() => {
+    if (activeDrsOutcome !== "IN_REVIEW") {
+      return;
+    }
+    const initTimer = window.setTimeout(() => setDrsNowMs(Date.now()), 0);
+    const timer = window.setInterval(() => setDrsNowMs(Date.now()), 250);
+    return () => {
+      window.clearTimeout(initTimer);
+      window.clearInterval(timer);
+    };
+  }, [activeDrsOutcome]);
 
   const previousMatchInSeries = useMemo(() => {
     if (!selectedMatch) return null;
@@ -645,6 +693,9 @@ export function AdminMatchesDeskClient() {
     setSelectedTeamBLogoUrl(m.teamBLogoUrl ?? "");
     setScoringMode(m.scoringMode ?? m.liveStrip?.scoringMode ?? "ball_by_ball");
     setLiveInningsIndex(Math.max(0, (m.innings?.length ?? 1) - 1));
+    setAutoSyncFow(true);
+    setAutoSyncPowerplays(true);
+    setAutoSyncPartnerships(true);
     setBallUndoStack([]);
     setShowWicketForm(false);
     setLiveStrip({
@@ -774,6 +825,7 @@ export function AdminMatchesDeskClient() {
       setWicketFielder("");
       setWicketIncomingBatter("");
       setWicketOutRole("striker");
+      setWicketDeliveryKind("legal");
       setShowWicketForm(true);
       return;
     }
@@ -789,6 +841,12 @@ export function AdminMatchesDeskClient() {
       bowler?: string;
       dismissedRole?: "striker" | "nonStriker";
       incomingBatter?: string;
+    },
+    deliveryOptions?: {
+      deliveryKind?: LiveDeliveryKind;
+      extraRuns?: number;
+      batRuns?: number;
+      isWicket?: boolean;
     }
   ) {
     if (!selectedMatch) return;
@@ -831,7 +889,12 @@ export function AdminMatchesDeskClient() {
     const nowIso = new Date().toISOString();
     const result = applyLiveBallToMatchState({
       token,
-      extraRuns: token === "B" || token === "LB" ? extraRunsPerBall : undefined,
+      deliveryKind: deliveryOptions?.deliveryKind,
+      extraRuns:
+        deliveryOptions?.extraRuns ??
+        (token === "B" || token === "LB" ? extraRunsPerBall : undefined),
+      batRuns: deliveryOptions?.batRuns,
+      isWicket: deliveryOptions?.isWicket,
       inningsList: scoreInnings,
       inningsIndex: targetIdx,
       battingTeamCode,
@@ -842,6 +905,13 @@ export function AdminMatchesDeskClient() {
       pushCommentary: pushCommOnBallTap,
       entryId: buildCommentaryId(nowIso),
       nowIso,
+      format: selectedMatch.format,
+      checkpoints,
+      autoSyncDerived: {
+        fow: autoSyncFow,
+        powerplays: autoSyncPowerplays,
+        partnerships: autoSyncPartnerships,
+      },
     });
 
     setBallUndoStack((prev) => [...prev.slice(-19), prevSnapshot]);
@@ -963,6 +1033,91 @@ export function AdminMatchesDeskClient() {
     setCommTextInput("");
   }
 
+  async function handleStartLiveDrs() {
+    if (!db || !selectedMatch) return;
+    setDrsActionBusy(true);
+    setNotice(null);
+    try {
+      const activeInn =
+        scoreInnings[Math.max(0, liveInningsIndex)] ??
+        scoreInnings[scoreInnings.length - 1];
+      const event = await triggerLiveDrsReview(db, selectedMatch.id, {
+        teamSide: drsConsoleTeamSide,
+        reviewType: drsConsoleType,
+        originalDecision: drsConsoleOrig,
+        over: drsConsoleOver.trim() || activeInn?.overs || commOverInput,
+        batterName: drsConsoleBatter.trim() || liveStrip.strikerName,
+        bowlerName: drsConsoleBowler.trim() || liveStrip.bowlerName,
+        durationSec: drsConsoleDurationSec,
+        note: drsConsoleNote,
+      });
+      setDrsNowMs(event.startedAtMs);
+      setNotice({
+        kind: "success",
+        text: `Live DRS started (${event.durationSec}s timer) for ${
+          event.teamSide === "A" ? selectedMatch.teamACode : selectedMatch.teamBCode
+        }.`,
+      });
+    } catch (err) {
+      setNotice({
+        kind: "error",
+        text:
+          err instanceof Error ? err.message : "Failed to start Live DRS.",
+      });
+    } finally {
+      setDrsActionBusy(false);
+    }
+  }
+
+  async function handleResolveLiveDrs(
+    outcome: "RETAINED" | "OVERTURNED" | "UMPIRES_CALL"
+  ) {
+    if (!db || !selectedMatch) return;
+    setDrsActionBusy(true);
+    setNotice(null);
+    try {
+      const res = await resolveLiveDrsReview(db, selectedMatch.id, {
+        outcome,
+        note: drsConsoleNote,
+      });
+      setDrsReviews(res.drsReviews);
+      setDrsConsoleNote("");
+      setNotice({
+        kind: "success",
+        text:
+          outcome === "OVERTURNED"
+            ? "DRS resolved: Decision OVERTURNED (review retained)."
+            : outcome === "UMPIRES_CALL"
+              ? "DRS resolved: UMPIRE'S CALL (review retained)."
+              : "DRS resolved: Original decision HELD / RETAINED (review deducted).",
+      });
+    } catch (err) {
+      setNotice({
+        kind: "error",
+        text:
+          err instanceof Error ? err.message : "Failed to resolve Live DRS.",
+      });
+    } finally {
+      setDrsActionBusy(false);
+    }
+  }
+
+  async function handleDismissLiveDrs() {
+    if (!db || !selectedMatch) return;
+    setDrsActionBusy(true);
+    try {
+      await clearActiveDrsReview(db, selectedMatch.id);
+    } catch (err) {
+      setNotice({
+        kind: "error",
+        text:
+          err instanceof Error ? err.message : "Failed to dismiss DRS banner.",
+      });
+    } finally {
+      setDrsActionBusy(false);
+    }
+  }
+
   async function handleSaveLiveCenter() {
     if (!db || !selectedMatch) return;
     setSavingLiveCenter(true);
@@ -980,13 +1135,38 @@ export function AdminMatchesDeskClient() {
             tossDecision
           ),
       };
+      const activeInn =
+        scoreInnings[Math.max(0, liveInningsIndex)] ??
+        scoreInnings[scoreInnings.length - 1];
+      let nextProjectedScore = liveStrip.projectedScore ?? "";
+      if (activeInn) {
+        const cfg = getFormatProjectionConfig(selectedMatch.format);
+        if (cfg.maxOvers > 0 && activeInn.wickets < 10) {
+          const ladder = buildProjectedScoreLadder({
+            runs: activeInn.runs,
+            oversStr: activeInn.overs,
+            maxOvers: cfg.maxOvers,
+            stretchRates: cfg.stretchRates,
+          });
+          if (!ladder.isComplete && ladder.completedBalls > 0) {
+            nextProjectedScore = `${ladder.primaryRows[0].projectedScore} (at ${ladder.crrFormatted})`;
+          }
+        }
+      }
+      const nextStrip: MatchLiveStrip = {
+        ...liveStrip,
+        scoringMode,
+        ...(nextProjectedScore ? { projectedScore: nextProjectedScore } : {}),
+      };
+      setLiveStrip(nextStrip);
+
       await saveMatchLiveCenter(db, selectedMatch.id, {
         scoringMode,
         teamALogoUrl: selectedTeamALogoUrl,
         teamBLogoUrl: selectedTeamBLogoUrl,
         toss: tossPayload,
         tossSummary: tossPayload.summary,
-        liveStrip: { ...liveStrip, scoringMode },
+        liveStrip: nextStrip,
         commentaryFeed,
         drsReviews,
         matchOfficials,
@@ -1051,20 +1231,48 @@ export function AdminMatchesDeskClient() {
         battingTeamCode,
         battingTeamName,
         nowIso: new Date().toISOString(),
+        autoSyncDerived: {
+          fow: autoSyncFow,
+          powerplays: autoSyncPowerplays,
+          partnerships: autoSyncPartnerships,
+        },
       });
 
       const nextLiveNote = cpUpdateLiveNote ? synced.liveNote : scoreLiveNote;
+
+      const cpInn = synced.inningsList[cleanIdx];
+      let cpProjectedScore = liveStrip.projectedScore ?? "";
+      if (cpInn) {
+        const cfg = getFormatProjectionConfig(selectedMatch.format);
+        if (cfg.maxOvers > 0 && cpInn.wickets < 10) {
+          const ladder = buildProjectedScoreLadder({
+            runs: cpInn.runs,
+            oversStr: cpInn.overs,
+            maxOvers: cfg.maxOvers,
+            stretchRates: cfg.stretchRates,
+          });
+          if (!ladder.isComplete && ladder.completedBalls > 0) {
+            cpProjectedScore = `${ladder.primaryRows[0].projectedScore} (at ${ladder.crrFormatted})`;
+          }
+        }
+      }
+      const nextStrip: MatchLiveStrip = {
+        ...liveStrip,
+        scoringMode: "checkpoints",
+        ...(cpProjectedScore ? { projectedScore: cpProjectedScore } : {}),
+      };
 
       await saveMatchLiveCenter(db, selectedMatch.id, {
         scoringMode: "checkpoints",
         checkpoints: synced.checkpoints,
         innings: synced.inningsList,
-        liveStrip: { ...liveStrip, scoringMode: "checkpoints" },
+        liveStrip: nextStrip,
         ...(cpUpdateLiveNote ? { liveNote: nextLiveNote } : {}),
       });
 
       setCheckpoints(synced.checkpoints);
       setScoreInnings(synced.inningsList);
+      setLiveStrip(nextStrip);
       setScoringMode("checkpoints");
       if (cpUpdateLiveNote) setScoreLiveNote(nextLiveNote);
       setNotice({
@@ -1396,6 +1604,50 @@ export function AdminMatchesDeskClient() {
     ]);
   }
 
+  function applyDerivedSectionsLocal(
+    inn: MatchInningsSnapshot,
+    flags: { fow: boolean; powerplays: boolean; partnerships: boolean }
+  ): MatchInningsSnapshot {
+    const next: MatchInningsSnapshot = { ...inn };
+    if (flags.fow && next.batting.length > 0) {
+      const derivedFow = deriveFallOfWicketsFromInnings(next);
+      next.fallOfWicketsList = derivedFow;
+      next.fallOfWickets = derivedFow.map(
+        (f) => `${f.score} (${f.player}, ${f.over})`
+      );
+    }
+    if (flags.powerplays) {
+      const derivedPp = derivePowerplaysFromInnings(next, checkpoints);
+      if (derivedPp.length > 0) {
+        next.powerplays = derivedPp;
+      }
+    }
+    if (flags.partnerships && next.batting.length >= 2) {
+      next.partnerships = derivePartnershipsFromInnings(next);
+    }
+    return next;
+  }
+
+  function syncInningsSectionNow(
+    innIdx: number,
+    section: "fow" | "powerplays" | "partnerships"
+  ) {
+    if (section === "fow") setAutoSyncFow(true);
+    if (section === "powerplays") setAutoSyncPowerplays(true);
+    if (section === "partnerships") setAutoSyncPartnerships(true);
+    setScoreInnings((prev) =>
+      prev.map((inn, i) =>
+        i === innIdx
+          ? applyDerivedSectionsLocal(inn, {
+              fow: section === "fow",
+              powerplays: section === "powerplays",
+              partnerships: section === "partnerships",
+            })
+          : inn
+      )
+    );
+  }
+
   function updateInningsExtras(innIdx: number, patch: Partial<MatchExtras>) {
     setScoreInnings((prev) =>
       prev.map((inn, i) => {
@@ -1408,18 +1660,21 @@ export function AdminMatchesDeskClient() {
           penalty: inn.extras?.penalty ?? 0,
           ...patch,
         };
-        next.total =
-          (next.byes ?? 0) +
-          (next.legByes ?? 0) +
-          (next.wides ?? 0) +
-          (next.noBalls ?? 0) +
-          (next.penalty ?? 0);
-        return { ...inn, extras: next };
+        next.total = deriveInningsExtrasTotal(next);
+        return applyDerivedSectionsLocal(
+          { ...inn, extras: next },
+          {
+            fow: autoSyncFow,
+            powerplays: autoSyncPowerplays,
+            partnerships: autoSyncPartnerships,
+          }
+        );
       })
     );
   }
 
   function addFowRow(innIdx: number) {
+    setAutoSyncFow(false);
     const row: MatchFallOfWicketEntry = { player: "", score: "", over: "" };
     setScoreInnings((prev) =>
       prev.map((inn, i) =>
@@ -1438,6 +1693,7 @@ export function AdminMatchesDeskClient() {
     rowIdx: number,
     patch: Partial<MatchFallOfWicketEntry>
   ) {
+    setAutoSyncFow(false);
     setScoreInnings((prev) =>
       prev.map((inn, i) =>
         i === innIdx
@@ -1453,6 +1709,7 @@ export function AdminMatchesDeskClient() {
   }
 
   function removeFowRow(innIdx: number, rowIdx: number) {
+    setAutoSyncFow(false);
     setScoreInnings((prev) =>
       prev.map((inn, i) =>
         i === innIdx
@@ -1468,6 +1725,7 @@ export function AdminMatchesDeskClient() {
   }
 
   function addPowerplayRow(innIdx: number) {
+    setAutoSyncPowerplays(false);
     const row: MatchPowerplayEntry = { label: "Mandatory", overs: "", runs: 0 };
     setScoreInnings((prev) =>
       prev.map((inn, i) =>
@@ -1483,6 +1741,7 @@ export function AdminMatchesDeskClient() {
     rowIdx: number,
     patch: Partial<MatchPowerplayEntry>
   ) {
+    setAutoSyncPowerplays(false);
     setScoreInnings((prev) =>
       prev.map((inn, i) =>
         i === innIdx
@@ -1498,6 +1757,7 @@ export function AdminMatchesDeskClient() {
   }
 
   function removePowerplayRow(innIdx: number, rowIdx: number) {
+    setAutoSyncPowerplays(false);
     setScoreInnings((prev) =>
       prev.map((inn, i) =>
         i === innIdx
@@ -1511,6 +1771,7 @@ export function AdminMatchesDeskClient() {
   }
 
   function addPartnershipRow(innIdx: number) {
+    setAutoSyncPartnerships(false);
     const row: MatchPartnershipEntry = {
       batter1Name: "",
       batter1Runs: 0,
@@ -1535,6 +1796,7 @@ export function AdminMatchesDeskClient() {
     rowIdx: number,
     patch: Partial<MatchPartnershipEntry>
   ) {
+    setAutoSyncPartnerships(false);
     setScoreInnings((prev) =>
       prev.map((inn, i) =>
         i === innIdx
@@ -1550,6 +1812,7 @@ export function AdminMatchesDeskClient() {
   }
 
   function removePartnershipRow(innIdx: number, rowIdx: number) {
+    setAutoSyncPartnerships(false);
     setScoreInnings((prev) =>
       prev.map((inn, i) =>
         i === innIdx
@@ -1568,9 +1831,36 @@ export function AdminMatchesDeskClient() {
     innIdx: number,
     patch: Partial<MatchInningsSnapshot>
   ) {
+    const target = scoreInnings[innIdx];
+    const nextRuns = patch.runs ?? target?.runs ?? 0;
+    const nextOvers = patch.overs ?? target?.overs ?? "0.0";
+    const nextWickets = patch.wickets ?? target?.wickets ?? 0;
+
     setScoreInnings((prev) =>
       prev.map((inn, i) => (i === innIdx ? { ...inn, ...patch } : inn))
     );
+
+    if (
+      selectedMatch &&
+      innIdx === Math.min(Math.max(0, liveInningsIndex), Math.max(0, scoreInnings.length - 1)) &&
+      ("runs" in patch || "overs" in patch || "wickets" in patch)
+    ) {
+      const cfg = getFormatProjectionConfig(selectedMatch.format);
+      if (cfg.maxOvers > 0 && nextWickets < 10) {
+        const ladder = buildProjectedScoreLadder({
+          runs: nextRuns,
+          oversStr: nextOvers,
+          maxOvers: cfg.maxOvers,
+          stretchRates: cfg.stretchRates,
+        });
+        if (!ladder.isComplete && ladder.completedBalls > 0) {
+          setLiveStrip((ls) => ({
+            ...ls,
+            projectedScore: `${ladder.primaryRows[0].projectedScore} (at ${ladder.crrFormatted})`,
+          }));
+        }
+      }
+    }
   }
 
   function addBatterRow(innIdx: number) {
@@ -1601,29 +1891,33 @@ export function AdminMatchesDeskClient() {
     patch: Partial<MatchBatterLine>
   ) {
     setScoreInnings((prev) =>
-      prev.map((inn, i) =>
-        i === innIdx
-          ? {
-              ...inn,
-              batting: inn.batting.map((b, bi) => {
-                if (bi !== batIdx) return b;
-                const merged: MatchBatterLine = { ...b, ...patch };
-                const touchedDismissalStruct =
-                  "dismissalType" in patch ||
-                  "dismissedByFielder" in patch ||
-                  "dismissedByBowler" in patch;
-                if (touchedDismissalStruct) {
-                  const formatted = formatDismissalLine(merged);
-                  merged.dismissalText = formatted;
-                  merged.status = formatted;
-                } else if ("dismissalText" in patch) {
-                  merged.status = (patch.dismissalText ?? "").trim() || "not out";
-                }
-                return merged;
-              }),
-            }
-          : inn
-      )
+      prev.map((inn, i) => {
+        if (i !== innIdx) return inn;
+        const nextBatting = inn.batting.map((b, bi) => {
+          if (bi !== batIdx) return b;
+          const merged: MatchBatterLine = { ...b, ...patch };
+          const touchedDismissalStruct =
+            "dismissalType" in patch ||
+            "dismissedByFielder" in patch ||
+            "dismissedByBowler" in patch;
+          if (touchedDismissalStruct) {
+            const formatted = formatDismissalLine(merged);
+            merged.dismissalText = formatted;
+            merged.status = formatted;
+          } else if ("dismissalText" in patch) {
+            merged.status = (patch.dismissalText ?? "").trim() || "not out";
+          }
+          return merged;
+        });
+        return applyDerivedSectionsLocal(
+          { ...inn, batting: nextBatting },
+          {
+            fow: autoSyncFow,
+            powerplays: autoSyncPowerplays,
+            partnerships: autoSyncPartnerships,
+          }
+        );
+      })
     );
   }
 
@@ -1740,7 +2034,17 @@ export function AdminMatchesDeskClient() {
     setScoreInnings((prev) =>
       prev.map((inn, i) =>
         i === innIdx
-          ? { ...inn, batting: inn.batting.filter((_, bi) => bi !== batIdx) }
+          ? applyDerivedSectionsLocal(
+              {
+                ...inn,
+                batting: inn.batting.filter((_, bi) => bi !== batIdx),
+              },
+              {
+                fow: autoSyncFow,
+                powerplays: autoSyncPowerplays,
+                partnerships: autoSyncPartnerships,
+              }
+            )
           : inn
       )
     );
@@ -1813,6 +2117,12 @@ export function AdminMatchesDeskClient() {
         teamALogoUrl: selectedTeamALogoUrl,
         teamBLogoUrl: selectedTeamBLogoUrl,
         scoringMode,
+        checkpoints,
+        autoSyncDerived: {
+          fow: autoSyncFow,
+          powerplays: autoSyncPowerplays,
+          partnerships: autoSyncPartnerships,
+        },
       });
       setNotice({
         kind: "success",
@@ -3252,6 +3562,69 @@ export function AdminMatchesDeskClient() {
                     </div>
                   </div>
 
+                  {/* Auto-Sync Scorecard Tables Bar (FOW / Powerplays / Partnerships) */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/75 px-3 py-2 text-[11px]">
+                    <div className="flex flex-wrap items-center gap-3">
+                      <span className="font-black uppercase tracking-wider text-slate-400">
+                        Auto-Sync Derived Tables:
+                      </span>
+                      <label className="inline-flex cursor-pointer items-center gap-1.5 font-semibold text-amber-200">
+                        <input
+                          type="checkbox"
+                          checked={autoSyncFow}
+                          onChange={(e) => setAutoSyncFow(e.target.checked)}
+                          className="h-3.5 w-3.5 accent-emerald-500"
+                        />
+                        FOW ({autoSyncFow ? "Auto" : "Manual"})
+                      </label>
+                      <label className="inline-flex cursor-pointer items-center gap-1.5 font-semibold text-emerald-200">
+                        <input
+                          type="checkbox"
+                          checked={autoSyncPowerplays}
+                          onChange={(e) =>
+                            setAutoSyncPowerplays(e.target.checked)
+                          }
+                          className="h-3.5 w-3.5 accent-emerald-500"
+                        />
+                        Powerplays ({autoSyncPowerplays ? "Auto" : "Manual"})
+                      </label>
+                      <label className="inline-flex cursor-pointer items-center gap-1.5 font-semibold text-purple-200">
+                        <input
+                          type="checkbox"
+                          checked={autoSyncPartnerships}
+                          onChange={(e) =>
+                            setAutoSyncPartnerships(e.target.checked)
+                          }
+                          className="h-3.5 w-3.5 accent-emerald-500"
+                        />
+                        Partnerships ({autoSyncPartnerships ? "Auto" : "Manual"})
+                      </label>
+                    </div>
+                    {scoreInnings.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAutoSyncFow(true);
+                          setAutoSyncPowerplays(true);
+                          setAutoSyncPartnerships(true);
+                          setScoreInnings((prev) =>
+                            prev.map((inn) =>
+                              applyDerivedSectionsLocal(inn, {
+                                fow: true,
+                                powerplays: true,
+                                partnerships: true,
+                              })
+                            )
+                          );
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-bold text-emerald-200 hover:bg-emerald-500/25"
+                      >
+                        <RefreshCw className="h-3 w-3" />
+                        Sync All Now
+                      </button>
+                    )}
+                  </div>
+
                   {scoringMode === "ball_by_ball" ? (
                     <>
                       {/* Active Innings Selector & Live Mini Scoreboard */}
@@ -3637,6 +4010,119 @@ export function AdminMatchesDeskClient() {
                                 </div>
                               </div>
 
+                              {/* Compound Extras Bar: Wide+, No Ball+, WD+NB Override */}
+                              <div className="space-y-2 rounded-lg border border-slate-800/90 bg-slate-900/65 p-2.5">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="text-[10px] font-black uppercase tracking-wider text-sky-300">
+                                    Wide +:
+                                  </span>
+                                  {[0, 1, 2, 3, 4].map((wExtra) => (
+                                    <button
+                                      key={`wd-${wExtra}`}
+                                      type="button"
+                                      disabled={savingLiveCenter}
+                                      onClick={() =>
+                                        void commitLiveBallAction(
+                                          "WD",
+                                          undefined,
+                                          {
+                                            deliveryKind: "wide",
+                                            extraRuns: wExtra,
+                                          }
+                                        )
+                                      }
+                                      className="cursor-pointer rounded-md border border-sky-500/40 bg-sky-500/15 px-2 py-1 text-[11px] font-extrabold text-sky-200 hover:bg-sky-500/30 disabled:opacity-50"
+                                    >
+                                      {wExtra === 0 ? "WD (0)" : `WD+${wExtra}`}
+                                    </button>
+                                  ))}
+
+                                  <span className="ml-1 text-[10px] font-black uppercase tracking-wider text-amber-300">
+                                    No Ball +:
+                                  </span>
+                                  {[0, 1, 2, 3, 4, 6].map((nbBat) => (
+                                    <button
+                                      key={`nb-${nbBat}`}
+                                      type="button"
+                                      disabled={savingLiveCenter}
+                                      onClick={() =>
+                                        void commitLiveBallAction(
+                                          "NB",
+                                          undefined,
+                                          {
+                                            deliveryKind: "no_ball",
+                                            batRuns: nbBat,
+                                          }
+                                        )
+                                      }
+                                      className="cursor-pointer rounded-md border border-amber-500/40 bg-amber-500/15 px-2 py-1 text-[11px] font-extrabold text-amber-200 hover:bg-amber-500/30 disabled:opacity-50"
+                                    >
+                                      {nbBat === 0 ? "NB (0)" : `NB+${nbBat}`}
+                                    </button>
+                                  ))}
+
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setShowWdNbOverride((v) => !v)
+                                    }
+                                    className={`ml-auto cursor-pointer rounded-md border px-2.5 py-1 text-[11px] font-black transition ${
+                                      showWdNbOverride
+                                        ? "border-rose-400 bg-rose-500/25 text-rose-200"
+                                        : "border-slate-700 bg-slate-950 text-slate-300 hover:border-rose-400"
+                                    }`}
+                                  >
+                                    Override: WD+NB
+                                  </button>
+                                </div>
+
+                                {showWdNbOverride && (
+                                  <div className="flex flex-wrap items-center gap-2 border-t border-slate-800 pt-2 text-[11px]">
+                                    <span className="font-bold text-rose-200">
+                                      WD+NB Override (+1wd +1nb + extra runs):
+                                    </span>
+                                    {[0, 1, 2, 3, 4].map((rVal) => (
+                                      <button
+                                        key={`ov-${rVal}`}
+                                        type="button"
+                                        onClick={() =>
+                                          setWdNbOverrideRuns(rVal)
+                                        }
+                                        className={`rounded px-2 py-0.5 font-bold ${
+                                          wdNbOverrideRuns === rVal
+                                            ? "bg-rose-500 text-white"
+                                            : "border border-slate-700 bg-slate-950 text-slate-300"
+                                        }`}
+                                      >
+                                        +{rVal}
+                                      </button>
+                                    ))}
+                                    <button
+                                      type="button"
+                                      disabled={savingLiveCenter}
+                                      onClick={() =>
+                                        void commitLiveBallAction(
+                                          "NB",
+                                          undefined,
+                                          {
+                                            deliveryKind:
+                                              "wide_no_ball_override",
+                                            extraRuns: wdNbOverrideRuns,
+                                          }
+                                        )
+                                      }
+                                      className="rounded-md bg-rose-500 px-3 py-1 text-[11px] font-black text-white hover:bg-rose-400 disabled:opacity-50"
+                                    >
+                                      Log WD+NB
+                                      {wdNbOverrideRuns > 0
+                                        ? `+${wdNbOverrideRuns}`
+                                        : ""}{" "}
+                                      ({2 + wdNbOverrideRuns} runs)
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+
                               {/* Inline Wicket Dismissal Panel */}
                               {showWicketForm && (
                                 <div className="space-y-3 rounded-xl border border-rose-500/50 bg-rose-950/25 p-3">
@@ -3793,6 +4279,33 @@ export function AdminMatchesDeskClient() {
                                         ))}
                                       </select>
                                     </div>
+                                    <div>
+                                      <label className="text-[10px] font-semibold text-rose-200">
+                                        Delivery on Wicket
+                                      </label>
+                                      <select
+                                        value={wicketDeliveryKind}
+                                        onChange={(e) =>
+                                          setWicketDeliveryKind(
+                                            e.target.value as
+                                              | "legal"
+                                              | "wide"
+                                              | "no_ball"
+                                          )
+                                        }
+                                        className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-white"
+                                      >
+                                        <option value="legal">
+                                          Legal Delivery
+                                        </option>
+                                        <option value="wide">
+                                          Wide (Stumped / Run Out)
+                                        </option>
+                                        <option value="no_ball">
+                                          No Ball (Run Out)
+                                        </option>
+                                      </select>
+                                    </div>
                                   </div>
 
                                   <div className="flex flex-wrap gap-2">
@@ -3800,16 +4313,24 @@ export function AdminMatchesDeskClient() {
                                       type="button"
                                       disabled={savingLiveCenter}
                                       onClick={() =>
-                                        void commitLiveBallAction("W", {
-                                          dismissalType: wicketType,
-                                          fielder: wicketFielder,
-                                          bowler:
-                                            wicketBowler ||
-                                            liveStrip.bowlerName ||
-                                            "",
-                                          dismissedRole: wicketOutRole,
-                                          incomingBatter: wicketIncomingBatter,
-                                        })
+                                        void commitLiveBallAction(
+                                          "W",
+                                          {
+                                            dismissalType: wicketType,
+                                            fielder: wicketFielder,
+                                            bowler:
+                                              wicketBowler ||
+                                              liveStrip.bowlerName ||
+                                              "",
+                                            dismissedRole: wicketOutRole,
+                                            incomingBatter:
+                                              wicketIncomingBatter,
+                                          },
+                                          {
+                                            deliveryKind: wicketDeliveryKind,
+                                            isWicket: true,
+                                          }
+                                        )
                                       }
                                       className="rounded-lg bg-rose-500 px-3.5 py-1.5 text-xs font-black text-white hover:bg-rose-400 disabled:opacity-50"
                                     >
@@ -4166,6 +4687,271 @@ export function AdminMatchesDeskClient() {
                     </div>
                   </div>
 
+                  {/* Live DRS Broadcast Console (+ 15s Countdown Timer) */}
+                  {(() => {
+                    const activeDrs = selectedMatch.activeDrs;
+                    const activeState =
+                      activeDrs?.outcome ?? activeDrs?.status ?? "IDLE";
+                    const isReviewing = activeState === "IN_REVIEW";
+                    const endMs = activeDrs
+                      ? activeDrs.startedAtMs + activeDrs.durationSec * 1000
+                      : 0;
+                    const remainingSec =
+                      activeDrs && isReviewing
+                        ? Math.max(
+                            0,
+                            Math.ceil(
+                              (endMs - (drsNowMs ?? activeDrs.startedAtMs)) /
+                                1000
+                            )
+                          )
+                        : 0;
+                    const reviewingCode =
+                      activeDrs?.teamSide === "A"
+                        ? selectedMatch.teamACode
+                        : selectedMatch.teamBCode;
+
+                    return (
+                      <div className="space-y-3 rounded-xl border border-amber-500/35 bg-amber-950/15 p-3.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <div className="text-xs font-black uppercase tracking-wider text-amber-300">
+                              Live DRS Console (15s Broadcast Timer)
+                            </div>
+                            <p className="text-[11px] text-slate-400">
+                              Trigger a live TV Umpire review banner on{" "}
+                              <code>/matches/[id]</code> and resolve the verdict
+                              to auto-update reviews left &amp; commentary.
+                            </p>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            {isReviewing ? (
+                              <span className="inline-flex items-center gap-1.5 rounded-full border border-rose-400/60 bg-rose-500/20 px-3 py-1 text-xs font-black text-rose-200">
+                                <span className="h-2 w-2 animate-pulse rounded-full bg-rose-400" />
+                                DRS IN REVIEW ({reviewingCode}) •{" "}
+                                {remainingSec > 0
+                                  ? `${remainingSec}s`
+                                  : "Decision Pending..."}
+                              </span>
+                            ) : activeDrs ? (
+                              <span
+                                className={`rounded-full border px-3 py-1 text-xs font-black ${
+                                  activeState === "OVERTURNED"
+                                    ? "border-emerald-400/60 bg-emerald-500/20 text-emerald-200"
+                                    : activeState === "UMPIRES_CALL"
+                                      ? "border-sky-400/60 bg-sky-500/20 text-sky-200"
+                                      : "border-amber-400/60 bg-amber-500/20 text-amber-200"
+                                }`}
+                              >
+                                Last Verdict: {activeState.replace("_", " ")} (
+                                {reviewingCode})
+                              </span>
+                            ) : (
+                              <span className="rounded-full border border-slate-700 bg-slate-900 px-2.5 py-0.5 text-[11px] font-bold text-slate-400">
+                                IDLE
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 lg:grid-cols-7">
+                          <div>
+                            <label className="text-[10px] font-semibold text-slate-400">
+                              Reviewing Team
+                            </label>
+                            <select
+                              value={drsConsoleTeamSide}
+                              onChange={(e) =>
+                                setDrsConsoleTeamSide(
+                                  e.target.value as "A" | "B"
+                                )
+                              }
+                              className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950 px-2 py-1.5 text-xs font-bold text-white"
+                            >
+                              <option value="A">
+                                {selectedMatch.teamACode} (Team A)
+                              </option>
+                              <option value="B">
+                                {selectedMatch.teamBCode} (Team B)
+                              </option>
+                            </select>
+                          </div>
+
+                          <div>
+                            <label className="text-[10px] font-semibold text-slate-400">
+                              Review Type
+                            </label>
+                            <select
+                              value={drsConsoleType}
+                              onChange={(e) =>
+                                setDrsConsoleType(
+                                  e.target.value as MatchDrsReviewType
+                                )
+                              }
+                              className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950 px-2 py-1.5 text-xs font-bold text-white"
+                            >
+                              <option value="LBW">LBW</option>
+                              <option value="CAUGHT">Caught</option>
+                              <option value="STUMPING">Stumping</option>
+                              <option value="RUN_OUT">Run Out</option>
+                              <option value="WIDE">Wide</option>
+                              <option value="NO_BALL">No Ball</option>
+                            </select>
+                          </div>
+
+                          <div>
+                            <label className="text-[10px] font-semibold text-slate-400">
+                              Original Decision
+                            </label>
+                            <select
+                              value={drsConsoleOrig}
+                              onChange={(e) =>
+                                setDrsConsoleOrig(
+                                  e.target.value as MatchDrsDecision
+                                )
+                              }
+                              className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950 px-2 py-1.5 text-xs font-bold text-white"
+                            >
+                              <option value="NOT_OUT">NOT OUT</option>
+                              <option value="OUT">OUT</option>
+                              <option value="FAIR_DELIVERY">
+                                FAIR DELIVERY
+                              </option>
+                              <option value="WIDE">WIDE</option>
+                            </select>
+                          </div>
+
+                          <div>
+                            <label className="text-[10px] font-semibold text-slate-400">
+                              Over
+                            </label>
+                            <input
+                              type="text"
+                              placeholder={commOverInput || "14.3"}
+                              value={drsConsoleOver}
+                              onChange={(e) =>
+                                setDrsConsoleOver(e.target.value)
+                              }
+                              className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950 px-2 py-1.5 font-mono text-xs text-white"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="text-[10px] font-semibold text-slate-400">
+                              Batter
+                            </label>
+                            <input
+                              type="text"
+                              placeholder={liveStrip.strikerName || "Batter"}
+                              value={drsConsoleBatter}
+                              onChange={(e) =>
+                                setDrsConsoleBatter(e.target.value)
+                              }
+                              className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950 px-2 py-1.5 text-xs text-white"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="text-[10px] font-semibold text-slate-400">
+                              Bowler
+                            </label>
+                            <input
+                              type="text"
+                              placeholder={liveStrip.bowlerName || "Bowler"}
+                              value={drsConsoleBowler}
+                              onChange={(e) =>
+                                setDrsConsoleBowler(e.target.value)
+                              }
+                              className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950 px-2 py-1.5 text-xs text-white"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="text-[10px] font-semibold text-slate-400">
+                              Timer (sec)
+                            </label>
+                            <input
+                              type="number"
+                              min={5}
+                              max={60}
+                              value={drsConsoleDurationSec}
+                              onChange={(e) =>
+                                setDrsConsoleDurationSec(
+                                  Number(e.target.value) || 15
+                                )
+                              }
+                              className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950 px-2 py-1.5 text-center font-bold text-amber-300 text-xs"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <input
+                            type="text"
+                            placeholder="Optional DRS note (e.g. Ball tracking: pitching in line, wickets hitting)..."
+                            value={drsConsoleNote}
+                            onChange={(e) => setDrsConsoleNote(e.target.value)}
+                            className="min-w-[220px] flex-1 rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                          />
+
+                          <button
+                            type="button"
+                            disabled={drsActionBusy}
+                            onClick={() => void handleStartLiveDrs()}
+                            className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-xl bg-amber-400 px-3.5 py-1.5 text-xs font-black text-slate-950 hover:bg-amber-300 disabled:opacity-50"
+                          >
+                            <Clock className="h-3.5 w-3.5" />
+                            Start Live DRS ({drsConsoleDurationSec}s Timer)
+                          </button>
+
+                          {activeDrs && (
+                            <>
+                              <button
+                                type="button"
+                                disabled={drsActionBusy}
+                                onClick={() =>
+                                  void handleResolveLiveDrs("RETAINED")
+                                }
+                                className="inline-flex min-h-[36px] cursor-pointer items-center rounded-xl border border-amber-500/50 bg-amber-500/20 px-3 py-1.5 text-xs font-extrabold text-amber-200 hover:bg-amber-500/30 disabled:opacity-50"
+                              >
+                                Holds / Retained
+                              </button>
+                              <button
+                                type="button"
+                                disabled={drsActionBusy}
+                                onClick={() =>
+                                  void handleResolveLiveDrs("OVERTURNED")
+                                }
+                                className="inline-flex min-h-[36px] cursor-pointer items-center rounded-xl border border-emerald-500/50 bg-emerald-500/20 px-3 py-1.5 text-xs font-extrabold text-emerald-200 hover:bg-emerald-500/30 disabled:opacity-50"
+                              >
+                                Changes / Overturned
+                              </button>
+                              <button
+                                type="button"
+                                disabled={drsActionBusy}
+                                onClick={() =>
+                                  void handleResolveLiveDrs("UMPIRES_CALL")
+                                }
+                                className="inline-flex min-h-[36px] cursor-pointer items-center rounded-xl border border-sky-500/50 bg-sky-500/20 px-3 py-1.5 text-xs font-extrabold text-sky-200 hover:bg-sky-500/30 disabled:opacity-50"
+                              >
+                                Umpire&apos;s Call
+                              </button>
+                              <button
+                                type="button"
+                                disabled={drsActionBusy}
+                                onClick={() => void handleDismissLiveDrs()}
+                                className="inline-flex min-h-[36px] cursor-pointer items-center rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-bold text-slate-300 hover:text-white disabled:opacity-50"
+                              >
+                                Dismiss Banner
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })()}
+
                   {/* Commentary Composer + Feed */}
                   <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/75 p-3">
                     <div className="text-[11px] font-black uppercase tracking-wider text-emerald-300">
@@ -4364,6 +5150,71 @@ export function AdminMatchesDeskClient() {
                       />
                     </div>
                   </div>
+
+                  {/* Live Run Rate & Projected Score Ladder Preview */}
+                  {selectedMatch && (() => {
+                    const cfg = getFormatProjectionConfig(selectedMatch.format);
+                    if (cfg.maxOvers <= 0) return null;
+                    const ladder = buildProjectedScoreLadder({
+                      runs: inn.runs,
+                      oversStr: inn.overs,
+                      maxOvers: cfg.maxOvers,
+                      stretchRates: cfg.stretchRates,
+                    });
+                    if (
+                      ladder.isComplete ||
+                      ladder.completedBalls <= 0 ||
+                      inn.wickets >= 10 ||
+                      scoreStatus === "COMPLETED"
+                    ) {
+                      return null;
+                    }
+                    const allRows = [...ladder.primaryRows, ...ladder.stretchRows];
+                    return (
+                      <div className="rounded-xl border border-emerald-500/25 bg-emerald-950/15 p-3">
+                        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[10px] font-black uppercase tracking-wider text-emerald-300">
+                            Projected Score Ladder ({selectedMatch.format} • CRR{" "}
+                            {ladder.crrFormatted} • {ladder.remainingOvers.toFixed(1)}{" "}
+                            ov left)
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setLiveStrip((ls) => ({
+                                ...ls,
+                                projectedScore: `${ladder.primaryRows[0].projectedScore} (at ${ladder.crrFormatted})`,
+                              }))
+                            }
+                            className="rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-200 hover:bg-emerald-500/25"
+                          >
+                            Sync CRR to Live Strip
+                          </button>
+                        </div>
+                        <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4 lg:grid-cols-6">
+                          {allRows.map((row) => (
+                            <div
+                              key={row.key}
+                              className={`rounded-lg border px-2.5 py-1.5 text-center ${
+                                row.isCrr
+                                  ? "border-emerald-400/60 bg-emerald-500/20"
+                                  : "border-slate-800 bg-slate-950/80"
+                              }`}
+                            >
+                              <div className="text-[10px] font-bold uppercase text-slate-400">
+                                {row.isCrr
+                                  ? `CRR (${row.rateLabel})`
+                                  : `At ${row.label}.00 RPO`}
+                              </div>
+                              <div className="font-mono text-sm font-black text-white">
+                                {row.projectedScore}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   {/* Batting Rows */}
                   <div>
@@ -4937,18 +5788,52 @@ export function AdminMatchesDeskClient() {
 
                   {/* Structured Fall of Wickets Rows */}
                   <div>
-                    <div className="mb-2 flex items-center justify-between">
-                      <span className="text-xs font-bold text-amber-300">
-                        Fall of Wickets Rows ({(inn.fallOfWicketsList ?? []).length})
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => addFowRow(innIdx)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-[11px] font-bold text-slate-200 hover:border-amber-400"
-                      >
-                        <Plus className="h-3 w-3" />
-                        Add FOW
-                      </button>
+                    <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-bold text-amber-300">
+                          Fall of Wickets Rows ({(inn.fallOfWicketsList ?? []).length})
+                        </span>
+                        <span
+                          className={`rounded-full border px-2 py-0.5 text-[10px] font-extrabold ${
+                            autoSyncFow
+                              ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-200"
+                              : "border-amber-500/40 bg-amber-500/15 text-amber-200"
+                          }`}
+                        >
+                          {autoSyncFow ? "Auto-Synced" : "Manual Override"}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-semibold text-slate-300">
+                          <input
+                            type="checkbox"
+                            checked={autoSyncFow}
+                            onChange={(e) => {
+                              const checked = e.target.checked;
+                              setAutoSyncFow(checked);
+                              if (checked) syncInningsSectionNow(innIdx, "fow");
+                            }}
+                            className="h-3.5 w-3.5 accent-emerald-500"
+                          />
+                          Auto-Sync from Scorecard
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => syncInningsSectionNow(innIdx, "fow")}
+                          className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-bold text-emerald-200 hover:bg-emerald-500/25"
+                        >
+                          <RefreshCw className="h-3 w-3" />
+                          Sync Now
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => addFowRow(innIdx)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-[11px] font-bold text-slate-200 hover:border-amber-400"
+                        >
+                          <Plus className="h-3 w-3" />
+                          Add FOW
+                        </button>
+                      </div>
                     </div>
                     <div className="space-y-1.5">
                       {(inn.fallOfWicketsList ?? []).map((fow, fi) => (
@@ -5012,18 +5897,55 @@ export function AdminMatchesDeskClient() {
 
                   {/* Powerplays Rows */}
                   <div>
-                    <div className="mb-2 flex items-center justify-between">
-                      <span className="text-xs font-bold text-emerald-300">
-                        Powerplays ({(inn.powerplays ?? []).length})
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => addPowerplayRow(innIdx)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-[11px] font-bold text-slate-200 hover:border-emerald-400"
-                      >
-                        <Plus className="h-3 w-3" />
-                        Add Powerplay
-                      </button>
+                    <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-bold text-emerald-300">
+                          Powerplays ({(inn.powerplays ?? []).length})
+                        </span>
+                        <span
+                          className={`rounded-full border px-2 py-0.5 text-[10px] font-extrabold ${
+                            autoSyncPowerplays
+                              ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-200"
+                              : "border-amber-500/40 bg-amber-500/15 text-amber-200"
+                          }`}
+                        >
+                          {autoSyncPowerplays ? "Auto-Synced" : "Manual Override"}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-semibold text-slate-300">
+                          <input
+                            type="checkbox"
+                            checked={autoSyncPowerplays}
+                            onChange={(e) => {
+                              const checked = e.target.checked;
+                              setAutoSyncPowerplays(checked);
+                              if (checked)
+                                syncInningsSectionNow(innIdx, "powerplays");
+                            }}
+                            className="h-3.5 w-3.5 accent-emerald-500"
+                          />
+                          Auto-Sync from Scorecard
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            syncInningsSectionNow(innIdx, "powerplays")
+                          }
+                          className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-bold text-emerald-200 hover:bg-emerald-500/25"
+                        >
+                          <RefreshCw className="h-3 w-3" />
+                          Sync Now
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => addPowerplayRow(innIdx)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-[11px] font-bold text-slate-200 hover:border-emerald-400"
+                        >
+                          <Plus className="h-3 w-3" />
+                          Add Powerplay
+                        </button>
+                      </div>
                     </div>
                     <div className="space-y-1.5">
                       {(inn.powerplays ?? []).map((pp, pi) => (
@@ -5080,18 +6002,55 @@ export function AdminMatchesDeskClient() {
 
                   {/* Partnerships Rows */}
                   <div>
-                    <div className="mb-2 flex items-center justify-between">
-                      <span className="text-xs font-bold text-purple-300">
-                        Partnerships ({(inn.partnerships ?? []).length})
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => addPartnershipRow(innIdx)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-[11px] font-bold text-slate-200 hover:border-purple-400"
-                      >
-                        <Plus className="h-3 w-3" />
-                        Add Partnership
-                      </button>
+                    <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-bold text-purple-300">
+                          Partnerships ({(inn.partnerships ?? []).length})
+                        </span>
+                        <span
+                          className={`rounded-full border px-2 py-0.5 text-[10px] font-extrabold ${
+                            autoSyncPartnerships
+                              ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-200"
+                              : "border-amber-500/40 bg-amber-500/15 text-amber-200"
+                          }`}
+                        >
+                          {autoSyncPartnerships ? "Auto-Synced" : "Manual Override"}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-semibold text-slate-300">
+                          <input
+                            type="checkbox"
+                            checked={autoSyncPartnerships}
+                            onChange={(e) => {
+                              const checked = e.target.checked;
+                              setAutoSyncPartnerships(checked);
+                              if (checked)
+                                syncInningsSectionNow(innIdx, "partnerships");
+                            }}
+                            className="h-3.5 w-3.5 accent-emerald-500"
+                          />
+                          Auto-Sync from Scorecard
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            syncInningsSectionNow(innIdx, "partnerships")
+                          }
+                          className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-bold text-emerald-200 hover:bg-emerald-500/25"
+                        >
+                          <RefreshCw className="h-3 w-3" />
+                          Sync Now
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => addPartnershipRow(innIdx)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-[11px] font-bold text-slate-200 hover:border-purple-400"
+                        >
+                          <Plus className="h-3 w-3" />
+                          Add Partnership
+                        </button>
+                      </div>
                     </div>
                     <div className="space-y-2">
                       {(inn.partnerships ?? []).map((pt, pi) => (

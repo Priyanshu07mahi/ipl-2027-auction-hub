@@ -129,6 +129,14 @@ export interface MatchTossInfo {
 
 export type LiveScoringMode = "ball_by_ball" | "checkpoints";
 
+export type LiveDeliveryKind =
+  | "legal"
+  | "wide"
+  | "no_ball"
+  | "bye"
+  | "leg_bye"
+  | "wide_no_ball_override";
+
 export interface MatchLiveStrip {
   scoringMode?: LiveScoringMode;
   strikerName?: string;
@@ -160,6 +168,45 @@ export interface MatchDrsReviews {
   teamA: number;
   teamB: number;
   totalPerTeam?: number;
+}
+
+export type MatchDrsStatus =
+  | "IDLE"
+  | "IN_REVIEW"
+  | "RETAINED"
+  | "OVERTURNED"
+  | "UMPIRES_CALL";
+
+export type MatchDrsReviewType =
+  | "LBW"
+  | "CAUGHT"
+  | "WIDE"
+  | "NO_BALL"
+  | "STUMPING"
+  | "RUN_OUT";
+
+export type MatchDrsDecision =
+  | "OUT"
+  | "NOT_OUT"
+  | "WIDE"
+  | "FAIR_DELIVERY";
+
+export interface MatchDrsReviewEvent {
+  id: string;
+  teamSide: "A" | "B";
+  reviewType: MatchDrsReviewType;
+  originalDecision: MatchDrsDecision;
+  finalDecision?: MatchDrsDecision;
+  outcome: MatchDrsStatus;
+  status?: MatchDrsStatus;
+  reviewRetained?: boolean;
+  over?: string;
+  batterName?: string;
+  bowlerName?: string;
+  startedAtMs: number;
+  durationSec: number;
+  resolvedAtMs?: number;
+  note?: string;
 }
 
 export interface MatchOfficialsInfo {
@@ -215,6 +262,8 @@ export interface CricketMatchDoc {
   liveStrip?: MatchLiveStrip;
   commentaryFeed?: MatchCommentaryEntry[];
   drsReviews?: MatchDrsReviews;
+  activeDrs?: MatchDrsReviewEvent | null;
+  drsHistory?: MatchDrsReviewEvent[];
   matchOfficials?: MatchOfficialsInfo;
   createdAt: number;
   updatedAt: number;
