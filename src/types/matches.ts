@@ -317,6 +317,31 @@ export interface MatchCelebrationEvent {
   expiresAtMs?: number;
 }
 
+export type ThirdUmpireReviewStatus = "idle" | "pending" | "resolved";
+
+export type ThirdUmpireReviewReason =
+  | "run_out"
+  | "stumped"
+  | "caught_fair_catch"
+  | "lbw"
+  | "boundary_check"
+  | "other";
+
+export type ThirdUmpireVerdict = "OUT" | "NOT_OUT";
+
+export interface MatchThirdUmpireReview {
+  status: ThirdUmpireReviewStatus;
+  reason?: ThirdUmpireReviewReason;
+  verdict?: ThirdUmpireVerdict;
+  dismissalSummary?: string;
+  runsAwarded?: number;
+  over?: string;
+  batterName?: string;
+  bowlerName?: string;
+  fielderName?: string;
+  updatedAtMs?: number;
+}
+
 export interface MatchOfficialsInfo {
   umpires?: string;
   tvUmpire?: string;
@@ -373,6 +398,7 @@ export interface CricketMatchDoc {
   drsReviews?: MatchDrsReviews;
   activeDrs?: MatchDrsReviewEvent | null;
   drsHistory?: MatchDrsReviewEvent[];
+  thirdUmpireReview?: MatchThirdUmpireReview | null;
   activeCelebration?: MatchCelebrationEvent | null;
   celebrationHistory?: MatchCelebrationEvent[];
   activeSubstituteFielders?: string[];

@@ -61,6 +61,8 @@ import {
   MatchDrsReviewEvent,
   MatchInningsSnapshot,
   MatchSquadMember,
+  MatchThirdUmpireReview,
+  ThirdUmpireReviewReason,
 } from "@/types/matches";
 import { TradeBannerDoc } from "@/types/ipl";
 import { PortalNavMenu } from "@/components/PortalNavMenu";
@@ -1144,6 +1146,118 @@ function ActiveDrsBroadcastBanner({
   );
 }
 
+function thirdUmpireReasonTitle(reason?: ThirdUmpireReviewReason): string {
+  switch (reason) {
+    case "run_out":
+      return "Run Out Check";
+    case "stumped":
+      return "Stumping Check";
+    case "caught_fair_catch":
+      return "Fair Catch Check";
+    case "lbw":
+      return "LBW Review";
+    case "boundary_check":
+      return "Boundary Check";
+    default:
+      return "Third Umpire Review";
+  }
+}
+
+function ThirdUmpireBroadcastBanner({
+  review,
+}: {
+  review?: MatchThirdUmpireReview | null;
+}) {
+  if (!review || review.status === "idle") return null;
+
+  if (review.status === "pending") {
+    return (
+      <div className="mt-3 overflow-hidden rounded-xl border border-rose-400/60 bg-gradient-to-r from-rose-950/90 via-slate-950 to-amber-950/80 p-3.5 shadow-[0_0_24px_rgba(244,63,94,0.22)]">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-600 px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-white">
+              <span className="h-2 w-2 animate-ping rounded-full bg-white" />
+              THIRD UMPIRE — DECISION PENDING
+            </span>
+            <span className="text-xs font-black text-amber-200">
+              {thirdUmpireReasonTitle(review.reason)}
+            </span>
+          </div>
+          {review.over && (
+            <span className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 font-mono text-[10px] font-bold text-slate-300">
+              Ov {review.over}
+            </span>
+          )}
+        </div>
+        <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-200">
+          {review.batterName && (
+            <span>
+              Batter: <strong className="text-white">{review.batterName}</strong>
+            </span>
+          )}
+          {review.bowlerName && (
+            <span>
+              Bowler:{" "}
+              <strong className="text-sky-200">{review.bowlerName}</strong>
+            </span>
+          )}
+          {review.fielderName && (
+            <span>
+              Fielder:{" "}
+              <strong className="text-amber-200">{review.fielderName}</strong>
+            </span>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  const isOut = review.verdict === "OUT";
+  return (
+    <div
+      className={`mt-3 rounded-xl border p-3.5 ${
+        isOut
+          ? "border-rose-500/60 bg-rose-950/45 text-rose-100"
+          : "border-emerald-500/60 bg-emerald-950/40 text-emerald-100"
+      }`}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <span
+            className={`rounded-full px-3 py-0.5 text-[11px] font-black uppercase tracking-wider ${
+              isOut
+                ? "bg-rose-600 text-white"
+                : "bg-emerald-500 text-slate-950"
+            }`}
+          >
+            THIRD UMPIRE VERDICT: {isOut ? "OUT" : "NOT OUT"}
+          </span>
+          <span className="text-xs font-bold text-white">
+            {thirdUmpireReasonTitle(review.reason)}
+          </span>
+        </div>
+        {review.over && (
+          <span className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 font-mono text-[10px] font-bold text-slate-300">
+            Ov {review.over}
+          </span>
+        )}
+      </div>
+      <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+        {review.dismissalSummary && (
+          <span className="font-bold text-white">
+            {review.dismissalSummary}
+          </span>
+        )}
+        {!isOut && typeof review.runsAwarded === "number" && (
+          <span className="font-semibold text-emerald-200">
+            ({review.runsAwarded} run{review.runsAwarded === 1 ? "" : "s"} scored)
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function celebrationKindBadge(kind: MatchCelebrationKind): string {
   switch (kind) {
     case "FIFTY":
@@ -1987,6 +2101,9 @@ export function MatchDetailClient() {
               teamBCode={match.teamBCode}
               drsNowMs={drsNowMs}
             />
+            {activeTab !== "live" && (
+              <ThirdUmpireBroadcastBanner review={match.thirdUmpireReview} />
+            )}
             {activeTab !== "live" && activeCelebrationDisplay && (
               <ActiveCelebrationBanner
                 event={activeCelebrationDisplay.event}
@@ -2117,6 +2234,7 @@ export function MatchDetailClient() {
                   teamBCode={match.teamBCode}
                   drsNowMs={drsNowMs}
                 />
+                <ThirdUmpireBroadcastBanner review={match.thirdUmpireReview} />
                 {activeCelebrationDisplay && (
                   <ActiveCelebrationBanner
                     event={activeCelebrationDisplay.event}

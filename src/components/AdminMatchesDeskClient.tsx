@@ -48,6 +48,7 @@ import {
   clearActiveDrsReview,
   clearMatchCelebration,
   clearMatchExternalCommentary,
+  clearThirdUmpireReview,
   computeBatterStrikeRate,
   computeBowlerEconomy,
   computePlayingXIChanges,
@@ -65,6 +66,8 @@ import {
   formatTossSummaryText,
   getFormatProjectionConfig,
   getMatchSeriesSlug,
+  getMaxOversPerBowler,
+  hasBowlerReachedOverCap,
   INDIA_ODI_SQUAD_TEMPLATE,
   INDIA_T20I_SQUAD_TEMPLATE,
   isIndiaCricketMatch,
@@ -74,6 +77,7 @@ import {
   recordDroppedCatchEvent,
   resolveLiveDrsReview,
   resolveTeamXINames,
+  resolveThirdUmpireReview,
   saveCricketFixture,
   saveMatchCheckpoints,
   saveMatchLiveCenter,
@@ -81,6 +85,7 @@ import {
   saveMatchSquads,
   SL_ODI_SQUAD_2026,
   SL_T20I_SQUAD_2026,
+  startThirdUmpireReview,
   syncExternalCommentaryToMatch,
   syncOfficialCricketSchedules,
   triggerLiveDrsReview,
@@ -116,7 +121,9 @@ import {
   MatchPowerplayEntry,
   MatchSquadMember,
   MatchSupportStaffMember,
+  MatchThirdUmpireReview,
   MatchTossInfo,
+  ThirdUmpireReviewReason,
 } from "@/types/matches";
 
 const DISMISSAL_OPTIONS: Array<{ value: DismissalType; label: string }> = [
@@ -537,8 +544,24 @@ export function AdminMatchesDeskClient() {
     "match_xi" | "live_scoring" | "more"
   >("live_scoring");
   const [showDrsDrawer, setShowDrsDrawer] = useState(false);
+  const [showThirdUmpireDrawer, setShowThirdUmpireDrawer] = useState(false);
   const [showCelebrationDrawer, setShowCelebrationDrawer] = useState(false);
   const [showFieldingDrawer, setShowFieldingDrawer] = useState(false);
+  const [allowQuotaOverride, setAllowQuotaOverride] = useState(false);
+  const [tuReason, setTuReason] = useState<ThirdUmpireReviewReason>("run_out");
+  const [tuDismissalType, setTuDismissalType] =
+    useState<DismissalType>("run_out");
+  const [tuFielder, setTuFielder] = useState("");
+  const [tuBowler, setTuBowler] = useState("");
+  const [tuDismissedRole, setTuDismissedRole] = useState<
+    "striker" | "nonStriker"
+  >("striker");
+  const [tuIncomingBatter, setTuIncomingBatter] = useState("");
+  const [tuRunsAwarded, setTuRunsAwarded] = useState(0);
+  const [tuDeliveryKind, setTuDeliveryKind] = useState<
+    "legal" | "bye" | "leg_bye" | "wide" | "no_ball"
+  >("legal");
+  const [savingThirdUmpire, setSavingThirdUmpire] = useState(false);
   const [celKind, setCelKind] = useState<MatchCelebrationKind>("FIFTY");
   const [celTeamSide, setCelTeamSide] = useState<"A" | "B">("A");
   const [celPlayerName, setCelPlayerName] = useState("");
@@ -593,6 +616,7 @@ export function AdminMatchesDeskClient() {
       liveNote: string;
       activeCelebration?: MatchCelebrationEvent | null;
       celebrationHistory?: MatchCelebrationEvent[];
+      thirdUmpireReview?: MatchThirdUmpireReview | null;
     }>
   >([]);
 
@@ -977,41 +1001,55 @@ export function AdminMatchesDeskClient() {
       liveNote: scoreLiveNote,
       activeCelebration: selectedMatch.activeCelebration ?? null,
       celebrationHistory: [...(selectedMatch.celebrationHistory ?? [])],
+      thirdUmpireReview: selectedMatch.thirdUmpireReview ?? null,
     };
 
     const nowIso = new Date().toISOString();
-    const result = applyLiveBallToMatchState({
-      token,
-      deliveryKind: deliveryOptions?.deliveryKind,
-      extraRuns:
-        deliveryOptions?.extraRuns ??
-        (token === "B" || token === "LB" ? extraRunsPerBall : undefined),
-      batRuns: deliveryOptions?.batRuns,
-      isWicket: deliveryOptions?.isWicket,
-      inningsList: scoreInnings,
-      inningsIndex: targetIdx,
-      battingTeamCode,
-      battingTeamName,
-      liveStrip,
-      commentaryFeed,
-      wicketDetails,
-      pushCommentary: pushCommOnBallTap,
-      entryId: buildCommentaryId(nowIso),
-      nowIso,
-      format: selectedMatch.format,
-      checkpoints,
-      autoSyncDerived: {
-        fow: autoSyncFow,
-        powerplays: autoSyncPowerplays,
-        partnerships: autoSyncPartnerships,
-      },
-      activeCelebration: selectedMatch.activeCelebration ?? null,
-      celebrationHistory: selectedMatch.celebrationHistory ?? [],
-      celebrationDismissAfterBalls: celDismissAfterBalls,
-      activeDrs: selectedMatch.activeDrs ?? null,
-      teamACode: selectedMatch.teamACode,
-      teamBCode: selectedMatch.teamBCode,
-    });
+    let result;
+    try {
+      result = applyLiveBallToMatchState({
+        token,
+        deliveryKind: deliveryOptions?.deliveryKind,
+        extraRuns:
+          deliveryOptions?.extraRuns ??
+          (token === "B" || token === "LB" ? extraRunsPerBall : undefined),
+        batRuns: deliveryOptions?.batRuns,
+        isWicket: deliveryOptions?.isWicket,
+        inningsList: scoreInnings,
+        inningsIndex: targetIdx,
+        battingTeamCode,
+        battingTeamName,
+        liveStrip,
+        commentaryFeed,
+        wicketDetails,
+        pushCommentary: pushCommOnBallTap,
+        entryId: buildCommentaryId(nowIso),
+        nowIso,
+        format: selectedMatch.format,
+        checkpoints,
+        autoSyncDerived: {
+          fow: autoSyncFow,
+          powerplays: autoSyncPowerplays,
+          partnerships: autoSyncPartnerships,
+        },
+        activeCelebration: selectedMatch.activeCelebration ?? null,
+        celebrationHistory: selectedMatch.celebrationHistory ?? [],
+        celebrationDismissAfterBalls: celDismissAfterBalls,
+        activeDrs: selectedMatch.activeDrs ?? null,
+        teamACode: selectedMatch.teamACode,
+        teamBCode: selectedMatch.teamBCode,
+        allowQuotaOverride,
+      });
+    } catch (err) {
+      setNotice({
+        kind: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : "Cannot record ball for this bowler.",
+      });
+      return;
+    }
 
     setBallUndoStack((prev) => [...prev.slice(-19), prevSnapshot]);
     setScoreInnings(result.inningsList);
@@ -1022,6 +1060,10 @@ export function AdminMatchesDeskClient() {
     if (token === "W") {
       setShowWicketForm(false);
     }
+
+    const shouldResetThirdUmpire =
+      Boolean(selectedMatch.thirdUmpireReview) &&
+      selectedMatch.thirdUmpireReview?.status !== "idle";
 
     if (autoSyncBallToDb && db) {
       setSavingLiveCenter(true);
@@ -1035,6 +1077,9 @@ export function AdminMatchesDeskClient() {
           activeSubstituteFielders,
           activeCelebration: result.activeCelebration,
           celebrationHistory: result.celebrationHistory,
+          ...(shouldResetThirdUmpire
+            ? { thirdUmpireReview: { status: "idle" } }
+            : {}),
         });
       } catch (err) {
         setNotice({
@@ -1093,6 +1138,7 @@ export function AdminMatchesDeskClient() {
           innings: restoredInnings,
           activeCelebration: prev.activeCelebration ?? null,
           celebrationHistory: prev.celebrationHistory ?? [],
+          thirdUmpireReview: prev.thirdUmpireReview ?? { status: "idle" },
         });
         setNotice({
           kind: "success",
@@ -1656,6 +1702,111 @@ export function AdminMatchesDeskClient() {
       });
     } finally {
       setSavingCheckpoints(false);
+    }
+  }
+
+  async function handleStartThirdUmpire() {
+    if (!db || !selectedMatch) return;
+    setSavingThirdUmpire(true);
+    setNotice(null);
+    try {
+      const safeIdx = Math.min(
+        Math.max(0, liveInningsIndex),
+        Math.max(0, scoreInnings.length - 1)
+      );
+      const activeInn = scoreInnings[safeIdx];
+      const res = await startThirdUmpireReview(db, selectedMatch.id, {
+        reason: tuReason,
+        over: activeInn?.overs || commOverInput || "0.0",
+        batterName:
+          tuDismissedRole === "nonStriker"
+            ? liveStrip.nonStrikerName || liveStrip.strikerName
+            : liveStrip.strikerName,
+        bowlerName: tuBowler || liveStrip.bowlerName,
+        fielderName: tuFielder,
+        inningsIndex: safeIdx,
+      });
+      setCommentaryFeed(res.commentaryFeed);
+      setNotice({
+        kind: "success",
+        text: "Third Umpire review set to DECISION PENDING.",
+      });
+    } catch (err) {
+      setNotice({
+        kind: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : "Failed to start Third Umpire review.",
+      });
+    } finally {
+      setSavingThirdUmpire(false);
+    }
+  }
+
+  async function handleResolveThirdUmpire(verdict: "OUT" | "NOT_OUT") {
+    if (!db || !selectedMatch) return;
+    setSavingThirdUmpire(true);
+    setNotice(null);
+    try {
+      const safeIdx = Math.min(
+        Math.max(0, liveInningsIndex),
+        Math.max(0, scoreInnings.length - 1)
+      );
+      const res = await resolveThirdUmpireReview(db, selectedMatch.id, {
+        verdict,
+        reason: tuReason,
+        dismissalType: tuDismissalType,
+        fielder: tuFielder,
+        bowler: tuBowler || liveStrip.bowlerName,
+        dismissedRole: tuDismissedRole,
+        incomingBatter: tuIncomingBatter,
+        runsAwarded: tuRunsAwarded,
+        deliveryKind: tuDeliveryKind,
+        inningsIndex: safeIdx,
+        allowQuotaOverride,
+      });
+      setScoreInnings(res.innings);
+      setLiveStrip(res.liveStrip);
+      setCommentaryFeed(res.commentaryFeed);
+      setScoreLiveNote(res.liveNote);
+      setNotice({
+        kind: "success",
+        text: `Third Umpire verdict resolved: ${verdict === "OUT" ? "OUT" : "NOT OUT"}.`,
+      });
+    } catch (err) {
+      setNotice({
+        kind: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : "Failed to resolve Third Umpire verdict.",
+      });
+    } finally {
+      setSavingThirdUmpire(false);
+    }
+  }
+
+  async function handleClearThirdUmpire() {
+    if (!db || !selectedMatch) return;
+    setSavingThirdUmpire(true);
+    setNotice(null);
+    try {
+      await clearThirdUmpireReview(db, selectedMatch.id);
+      setNotice({
+        kind: "success",
+        text: "Cleared Third Umpire banner.",
+      });
+    } catch (err) {
+      setNotice({
+        kind: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : "Failed to clear Third Umpire banner.",
+      });
+    } finally {
+      setSavingThirdUmpire(false);
     }
   }
 
@@ -4319,72 +4470,126 @@ export function AdminMatchesDeskClient() {
                                 </select>
                               </div>
 
-                              <div>
-                                <div className="flex items-center justify-between gap-1">
-                                  <label
-                                    className={`text-[10px] font-semibold ${
-                                      liveStrip.awaitingNextBowler
-                                        ? "font-black text-amber-300"
-                                        : "text-slate-400"
-                                    }`}
-                                  >
-                                    {liveStrip.awaitingNextBowler
-                                      ? "Next Bowler *"
-                                      : "Current Bowler"}
-                                  </label>
-                                  {liveStrip.awaitingNextBowler &&
-                                    liveStrip.lastCompletedOverSummary
-                                      ?.nextBowlerName && (
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          setLiveStrip((ls) => ({
-                                            ...ls,
-                                            bowlerName:
-                                              ls.lastCompletedOverSummary
-                                                ?.nextBowlerName ??
-                                              ls.bowlerName,
-                                            awaitingNextBowler: false,
-                                          }))
-                                        }
-                                        className="cursor-pointer rounded border border-amber-400/60 bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-black text-amber-200 hover:bg-amber-500/30"
+                              {(() => {
+                                const maxOversCap = getMaxOversPerBowler(
+                                  selectedMatch.format
+                                );
+                                const getBowlerLine = (name: string) =>
+                                  activeInn?.bowling.find(
+                                    (bw) =>
+                                      bw.name.trim().toLowerCase() ===
+                                      name.trim().toLowerCase()
+                                  );
+                                const isNameMaxed = (name: string) =>
+                                  hasBowlerReachedOverCap(
+                                    getBowlerLine(name),
+                                    selectedMatch.format
+                                  );
+                                const selectedBowlerMaxed = Boolean(
+                                  liveStrip.bowlerName &&
+                                    isNameMaxed(liveStrip.bowlerName)
+                                );
+                                const suggestedNext =
+                                  liveStrip.lastCompletedOverSummary
+                                    ?.nextBowlerName;
+                                const suggestedNextAvailable =
+                                  suggestedNext && !isNameMaxed(suggestedNext);
+
+                                return (
+                                  <div>
+                                    <div className="flex items-center justify-between gap-1">
+                                      <label
+                                        className={`text-[10px] font-semibold ${
+                                          liveStrip.awaitingNextBowler ||
+                                          selectedBowlerMaxed
+                                            ? "font-black text-amber-300"
+                                            : "text-slate-400"
+                                        }`}
                                       >
-                                        Use{" "}
-                                        {
-                                          liveStrip.lastCompletedOverSummary
-                                            .nextBowlerName
-                                        }
-                                      </button>
+                                        {liveStrip.awaitingNextBowler
+                                          ? "Next Bowler *"
+                                          : "Current Bowler"}
+                                      </label>
+                                      {liveStrip.awaitingNextBowler &&
+                                        suggestedNextAvailable && (
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              setLiveStrip((ls) => ({
+                                                ...ls,
+                                                bowlerName: suggestedNext,
+                                                awaitingNextBowler: false,
+                                              }))
+                                            }
+                                            className="cursor-pointer rounded border border-amber-400/60 bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-black text-amber-200 hover:bg-amber-500/30"
+                                          >
+                                            Use {suggestedNext}
+                                          </button>
+                                        )}
+                                    </div>
+                                    <select
+                                      value={liveStrip.bowlerName ?? ""}
+                                      onChange={(e) =>
+                                        setLiveStrip((ls) => ({
+                                          ...ls,
+                                          bowlerName: e.target.value,
+                                          awaitingNextBowler: false,
+                                        }))
+                                      }
+                                      className={`mt-1 w-full rounded-lg border px-2 py-1.5 text-xs text-white transition ${
+                                        selectedBowlerMaxed &&
+                                        !allowQuotaOverride
+                                          ? "border-rose-500 bg-rose-950/35 ring-2 ring-rose-500/45"
+                                          : liveStrip.awaitingNextBowler
+                                            ? "border-amber-400 bg-amber-950/35 ring-2 ring-amber-400/45"
+                                            : "border-slate-800 bg-slate-950"
+                                      }`}
+                                    >
+                                      <option value="">-- Bowler --</option>
+                                      {allNamesBowl.map((n) => {
+                                        const bwStats = getBowlerLine(n);
+                                        const maxed = isNameMaxed(n);
+                                        return (
+                                          <option
+                                            key={`bw-${n}`}
+                                            value={n}
+                                            disabled={maxed && !allowQuotaOverride}
+                                          >
+                                            {n}
+                                            {bwStats ? ` (${bwStats.overs})` : ""}
+                                            {maxed ? " — MAXED" : ""}
+                                          </option>
+                                        );
+                                      })}
+                                    </select>
+                                    {liveStrip.awaitingNextBowler && (
+                                      <p className="mt-1 text-[10px] font-bold text-amber-300">
+                                        Over complete — confirm next bowler
+                                      </p>
                                     )}
-                                </div>
-                                <select
-                                  value={liveStrip.bowlerName ?? ""}
-                                  onChange={(e) =>
-                                    setLiveStrip((ls) => ({
-                                      ...ls,
-                                      bowlerName: e.target.value,
-                                      awaitingNextBowler: false,
-                                    }))
-                                  }
-                                  className={`mt-1 w-full rounded-lg border px-2 py-1.5 text-xs text-white transition ${
-                                    liveStrip.awaitingNextBowler
-                                      ? "border-amber-400 bg-amber-950/35 ring-2 ring-amber-400/45"
-                                      : "border-slate-800 bg-slate-950"
-                                  }`}
-                                >
-                                  <option value="">-- Bowler --</option>
-                                  {allNamesBowl.map((n) => (
-                                    <option key={`bw-${n}`} value={n}>
-                                      {n}
-                                    </option>
-                                  ))}
-                                </select>
-                                {liveStrip.awaitingNextBowler && (
-                                  <p className="mt-1 text-[10px] font-bold text-amber-300">
-                                    Over complete — confirm next bowler
-                                  </p>
-                                )}
-                              </div>
+                                    {selectedBowlerMaxed && (
+                                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px]">
+                                        <span className="rounded bg-rose-500/25 px-1.5 py-0.5 font-black text-rose-200">
+                                          MAXED ({maxOversCap}.0 ov cap)
+                                        </span>
+                                        <label className="inline-flex cursor-pointer items-center gap-1 font-semibold text-amber-200">
+                                          <input
+                                            type="checkbox"
+                                            checked={allowQuotaOverride}
+                                            onChange={(e) =>
+                                              setAllowQuotaOverride(
+                                                e.target.checked
+                                              )
+                                            }
+                                            className="h-3 w-3 accent-amber-400"
+                                          />
+                                          Quota override
+                                        </label>
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })()}
 
                               <div>
                                 <label className="text-[10px] font-semibold text-slate-400">
@@ -5381,6 +5586,27 @@ export function AdminMatchesDeskClient() {
 
                     <button
                       type="button"
+                      onClick={() => setShowThirdUmpireDrawer((v) => !v)}
+                      className={`cursor-pointer rounded-xl border px-3 py-1.5 text-xs font-extrabold transition ${
+                        showThirdUmpireDrawer ||
+                        (selectedMatch.thirdUmpireReview &&
+                          selectedMatch.thirdUmpireReview.status !== "idle")
+                          ? "border-rose-400 bg-rose-500/20 text-rose-100"
+                          : "border-slate-700 bg-slate-950 text-slate-300 hover:border-rose-400"
+                      }`}
+                    >
+                      {showThirdUmpireDrawer
+                        ? "Hide Third Umpire"
+                        : "Third Umpire"}
+                      {selectedMatch.thirdUmpireReview?.status === "pending"
+                        ? " • PENDING"
+                        : selectedMatch.thirdUmpireReview?.status === "resolved"
+                          ? ` • ${selectedMatch.thirdUmpireReview.verdict ?? "RESOLVED"}`
+                          : ""}
+                    </button>
+
+                    <button
+                      type="button"
                       onClick={() => setShowCelebrationDrawer((v) => !v)}
                       className={`cursor-pointer rounded-xl border px-3 py-1.5 text-xs font-extrabold transition ${
                         showCelebrationDrawer || selectedMatch.activeCelebration
@@ -5669,6 +5895,279 @@ export function AdminMatchesDeskClient() {
                               </button>
                             </>
                           )}
+                        </div>
+                      </div>
+                    );
+                  })()}
+
+                  {/* Drawer 1.25: Third Umpire Review Console */}
+                  {showThirdUmpireDrawer && (() => {
+                    const safeIdx = Math.min(
+                      Math.max(0, liveInningsIndex),
+                      Math.max(0, scoreInnings.length - 1)
+                    );
+                    const activeInn = scoreInnings[safeIdx];
+                    const activeInnCode =
+                      activeInn?.battingTeamCode || selectedMatch.teamACode;
+                    const { battingOptions, fieldingOptions } =
+                      getRosterOptionsForInnings(activeInnCode);
+                    const tu = selectedMatch.thirdUmpireReview;
+                    const reasons: Array<{
+                      value: ThirdUmpireReviewReason;
+                      label: string;
+                    }> = [
+                      { value: "run_out", label: "Run Out" },
+                      { value: "stumped", label: "Stumped" },
+                      { value: "caught_fair_catch", label: "Fair Catch" },
+                      { value: "lbw", label: "LBW" },
+                      { value: "boundary_check", label: "Boundary Check" },
+                      { value: "other", label: "Other" },
+                    ];
+
+                    return (
+                      <div className="space-y-3 rounded-xl border border-rose-500/40 bg-rose-950/15 p-3.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <span className="text-[11px] font-black uppercase tracking-wider text-rose-200">
+                              Third Umpire Decision Lifecycle
+                            </span>
+                            <p className="text-[10px] text-slate-400">
+                              Broadcast DECISION PENDING live, then commit OUT or
+                              NOT OUT directly to scorecard + commentary.
+                            </p>
+                          </div>
+                          {tu && tu.status !== "idle" && (
+                            <span
+                              className={`rounded-full border px-2.5 py-0.5 text-[10px] font-black uppercase ${
+                                tu.status === "pending"
+                                  ? "border-rose-400 bg-rose-500/25 text-rose-100"
+                                  : tu.verdict === "OUT"
+                                    ? "border-rose-400 bg-rose-600 text-white"
+                                    : "border-emerald-400 bg-emerald-500 text-slate-950"
+                              }`}
+                            >
+                              {tu.status === "pending"
+                                ? "PENDING"
+                                : tu.verdict || "RESOLVED"}
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {reasons.map((r) => (
+                            <button
+                              key={r.value}
+                              type="button"
+                              onClick={() => {
+                                setTuReason(r.value);
+                                if (r.value === "stumped") {
+                                  setTuDismissalType("stumped");
+                                } else if (r.value === "caught_fair_catch") {
+                                  setTuDismissalType("caught");
+                                } else if (r.value === "lbw") {
+                                  setTuDismissalType("lbw");
+                                } else if (r.value === "run_out") {
+                                  setTuDismissalType("run_out");
+                                }
+                              }}
+                              className={`cursor-pointer rounded-lg border px-2.5 py-1 text-[11px] font-black transition ${
+                                tuReason === r.value
+                                  ? "border-rose-400 bg-rose-500 text-white"
+                                  : "border-slate-700 bg-slate-950 text-slate-300 hover:border-rose-400"
+                              }`}
+                            >
+                              {r.label}
+                            </button>
+                          ))}
+                          <button
+                            type="button"
+                            disabled={savingThirdUmpire}
+                            onClick={() => void handleStartThirdUmpire()}
+                            className="ml-auto cursor-pointer rounded-xl bg-amber-400 px-3.5 py-1.5 text-xs font-black text-slate-950 hover:bg-amber-300 disabled:opacity-50"
+                          >
+                            {savingThirdUmpire
+                              ? "Updating..."
+                              : "Send to Third Umpire (Pending)"}
+                          </button>
+                          {tu && tu.status !== "idle" && (
+                            <button
+                              type="button"
+                              disabled={savingThirdUmpire}
+                              onClick={() => void handleClearThirdUmpire()}
+                              className="cursor-pointer rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs font-bold text-slate-300 hover:text-white disabled:opacity-50"
+                            >
+                              Reset
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+                          {/* Resolve OUT */}
+                          <div className="space-y-2 rounded-xl border border-rose-500/30 bg-slate-950/80 p-3">
+                            <div className="text-[11px] font-black uppercase tracking-wider text-rose-300">
+                              Resolve Verdict: OUT
+                            </div>
+                            <div className="grid grid-cols-2 gap-2 text-xs">
+                              <select
+                                aria-label="Third umpire dismissal type"
+                                value={tuDismissalType}
+                                onChange={(e) =>
+                                  setTuDismissalType(
+                                    e.target.value as DismissalType
+                                  )
+                                }
+                                className="rounded-lg border border-slate-800 bg-slate-900 px-2 py-1.5 text-xs text-white"
+                              >
+                                {DISMISSAL_OPTIONS.filter(
+                                  (o) =>
+                                    o.value !== "not_out" &&
+                                    o.value !== "retired_hurt"
+                                ).map((opt) => (
+                                  <option key={opt.value} value={opt.value}>
+                                    {opt.label}
+                                  </option>
+                                ))}
+                              </select>
+                              <select
+                                aria-label="Third umpire dismissed role"
+                                value={tuDismissedRole}
+                                onChange={(e) =>
+                                  setTuDismissedRole(
+                                    e.target.value as "striker" | "nonStriker"
+                                  )
+                                }
+                                className="rounded-lg border border-slate-800 bg-slate-900 px-2 py-1.5 text-xs text-white"
+                              >
+                                <option value="striker">
+                                  Striker ({liveStrip.strikerName || "Striker"})
+                                </option>
+                                <option value="nonStriker">
+                                  Non-Striker (
+                                  {liveStrip.nonStrikerName || "Non-Striker"})
+                                </option>
+                              </select>
+                              <select
+                                aria-label="Third umpire fielder"
+                                value={tuFielder}
+                                onChange={(e) => setTuFielder(e.target.value)}
+                                className="rounded-lg border border-slate-800 bg-slate-900 px-2 py-1.5 text-xs text-white"
+                              >
+                                <option value="">-- Fielder / Keeper --</option>
+                                {fieldingOptions.map((fp) => (
+                                  <option key={fp.id} value={fp.name}>
+                                    {fp.name}
+                                  </option>
+                                ))}
+                              </select>
+                              <select
+                                aria-label="Third umpire bowler"
+                                value={tuBowler || liveStrip.bowlerName || ""}
+                                onChange={(e) => setTuBowler(e.target.value)}
+                                className="rounded-lg border border-slate-800 bg-slate-900 px-2 py-1.5 text-xs text-white"
+                              >
+                                <option value="">-- Bowler --</option>
+                                {fieldingOptions.map((fp) => (
+                                  <option key={fp.id} value={fp.name}>
+                                    {fp.name}
+                                  </option>
+                                ))}
+                              </select>
+                              <select
+                                aria-label="Third umpire incoming batter"
+                                value={tuIncomingBatter}
+                                onChange={(e) =>
+                                  setTuIncomingBatter(e.target.value)
+                                }
+                                className="col-span-2 rounded-lg border border-slate-800 bg-slate-900 px-2 py-1.5 text-xs text-white"
+                              >
+                                <option value="">
+                                  -- Incoming Batter (optional) --
+                                </option>
+                                {battingOptions.map((bp) => (
+                                  <option key={bp.id} value={bp.name}>
+                                    {bp.name}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={savingThirdUmpire}
+                              onClick={() =>
+                                void handleResolveThirdUmpire("OUT")
+                              }
+                              className="w-full cursor-pointer rounded-xl bg-rose-600 px-3 py-1.5 text-xs font-black text-white hover:bg-rose-500 disabled:opacity-50"
+                            >
+                              Verdict: OUT (Commit Wicket)
+                            </button>
+                          </div>
+
+                          {/* Resolve NOT OUT */}
+                          <div className="space-y-2 rounded-xl border border-emerald-500/30 bg-slate-950/80 p-3">
+                            <div className="text-[11px] font-black uppercase tracking-wider text-emerald-300">
+                              Resolve Verdict: NOT OUT
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {[0, 1, 2, 3, 4, 6].map((rVal) => (
+                                <button
+                                  key={`tu-r-${rVal}`}
+                                  type="button"
+                                  onClick={() => setTuRunsAwarded(rVal)}
+                                  className={`cursor-pointer rounded-lg border px-2.5 py-1 text-xs font-black ${
+                                    tuRunsAwarded === rVal
+                                      ? "border-emerald-400 bg-emerald-500 text-slate-950"
+                                      : "border-slate-700 bg-slate-900 text-slate-300"
+                                  }`}
+                                >
+                                  {rVal}
+                                </button>
+                              ))}
+                              <input
+                                type="number"
+                                min={0}
+                                max={20}
+                                value={tuRunsAwarded}
+                                onChange={(e) =>
+                                  setTuRunsAwarded(
+                                    Math.max(0, Number(e.target.value) || 0)
+                                  )
+                                }
+                                className="w-14 rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-center text-xs font-bold text-white"
+                              />
+                              <select
+                                aria-label="Not out delivery kind"
+                                value={tuDeliveryKind}
+                                onChange={(e) =>
+                                  setTuDeliveryKind(
+                                    e.target.value as
+                                      | "legal"
+                                      | "bye"
+                                      | "leg_bye"
+                                      | "wide"
+                                      | "no_ball"
+                                  )
+                                }
+                                className="rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-xs text-white"
+                              >
+                                <option value="legal">Bat / Legal</option>
+                                <option value="bye">Byes</option>
+                                <option value="leg_bye">Leg Byes</option>
+                                <option value="wide">Wide</option>
+                                <option value="no_ball">No Ball</option>
+                              </select>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={savingThirdUmpire}
+                              onClick={() =>
+                                void handleResolveThirdUmpire("NOT_OUT")
+                              }
+                              className="w-full cursor-pointer rounded-xl bg-emerald-500 px-3 py-1.5 text-xs font-black text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+                            >
+                              Verdict: NOT OUT (Award {tuRunsAwarded} Run
+                              {tuRunsAwarded === 1 ? "" : "s"})
+                            </button>
+                          </div>
                         </div>
                       </div>
                     );

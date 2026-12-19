@@ -43,8 +43,11 @@ import {
   MatchPowerplayEntry,
   MatchSquadMember,
   MatchSupportStaffMember,
+  MatchThirdUmpireReview,
   MatchTossInfo,
   MergedCommentaryItem,
+  ThirdUmpireReviewReason,
+  ThirdUmpireVerdict,
 } from "@/types/matches";
 
 export function formatFielderDismissalLabel(
@@ -304,6 +307,35 @@ export function computeBowlerEconomy(runs: number, oversStr: string): string {
   const decimalOvers = oversStringToDecimal(oversStr);
   if (decimalOvers <= 0) return "0.00";
   return (runs / decimalOvers).toFixed(2);
+}
+
+/** Compute the maximum overs a single bowler can bowl in an innings for the match format. */
+export function getMaxOversPerBowler(
+  format?: CricketFormat | string,
+  oversPerInnings?: number
+): number {
+  const fmt = (format ?? "").trim().toUpperCase();
+  if (fmt === "ODI") return 10;
+  if (fmt === "T20" || fmt === "T20I" || fmt === "IPL") return 4;
+  if (fmt === "TEST") return Number.POSITIVE_INFINITY;
+  const fallbackOvers =
+    typeof oversPerInnings === "number" && oversPerInnings > 0
+      ? oversPerInnings
+      : 20;
+  return Math.ceil(fallbackOvers / 5);
+}
+
+/** Return true if a bowler has completed >= maxOversPerBowler overs. */
+export function hasBowlerReachedOverCap(
+  bowlerOrOvers: Pick<MatchBowlerLine, "overs"> | string | undefined,
+  format?: CricketFormat | string,
+  oversPerInnings?: number
+): boolean {
+  const maxOvers = getMaxOversPerBowler(format, oversPerInnings);
+  if (!Number.isFinite(maxOvers) || !bowlerOrOvers) return false;
+  const oversStr =
+    typeof bowlerOrOvers === "string" ? bowlerOrOvers : bowlerOrOvers.overs;
+  return oversStringToTotalBalls(oversStr) >= maxOvers * 6;
 }
 
 /** Recompute a bowler's maidens and wicket-maidens from per-over ball logs, preserving manual counts when logs are absent or incomplete. */
@@ -3108,6 +3140,7 @@ export async function saveMatchLiveCenter(
     droppedCatches?: MatchDroppedCatchEvent[];
     activeCelebration?: MatchCelebrationEvent | null;
     celebrationHistory?: MatchCelebrationEvent[];
+    thirdUmpireReview?: MatchThirdUmpireReview | null;
   }
 ): Promise<void> {
   const payload: Record<string, unknown> = {
@@ -3225,6 +3258,35 @@ export async function saveMatchLiveCenter(
     payload.celebrationHistory = params.celebrationHistory
       .slice(0, 40)
       .map(sanitizeCelebrationEvent);
+  }
+  if (params.thirdUmpireReview !== undefined) {
+    if (!params.thirdUmpireReview) {
+      payload.thirdUmpireReview = null;
+    } else {
+      const tu = params.thirdUmpireReview;
+      payload.thirdUmpireReview = {
+        status: tu.status,
+        ...(tu.reason ? { reason: tu.reason } : {}),
+        ...(tu.verdict ? { verdict: tu.verdict } : {}),
+        ...(tu.dismissalSummary?.trim()
+          ? { dismissalSummary: tu.dismissalSummary.trim() }
+          : {}),
+        ...(typeof tu.runsAwarded === "number"
+          ? { runsAwarded: Math.max(0, Math.round(tu.runsAwarded)) }
+          : {}),
+        ...(tu.over?.trim() ? { over: tu.over.trim() } : {}),
+        ...(tu.batterName?.trim()
+          ? { batterName: tu.batterName.trim() }
+          : {}),
+        ...(tu.bowlerName?.trim()
+          ? { bowlerName: tu.bowlerName.trim() }
+          : {}),
+        ...(tu.fielderName?.trim()
+          ? { fielderName: tu.fielderName.trim() }
+          : {}),
+        updatedAtMs: Number(tu.updatedAtMs) || Date.now(),
+      };
+    }
   }
   if (params.commentaryFeed) {
     payload.commentaryFeed = params.commentaryFeed
@@ -3380,6 +3442,7 @@ export interface ApplyLiveBallInput {
   teamBCode?: string;
   nowMs?: number;
   nextBowlerName?: string;
+  allowQuotaOverride?: boolean;
 }
 
 export interface ApplyLiveBallResult {
@@ -3812,6 +3875,18 @@ export function applyLiveBallToMatchState(
 
   const prevLegalBalls = oversStringToTotalBalls(inn.overs);
   const ballOverLabel = `${Math.floor(prevLegalBalls / 6)}.${(prevLegalBalls % 6) + 1}`;
+  const maxOversCap = getMaxOversPerBowler(input.format);
+  if (
+    countsAsLegalBall &&
+    bowlerRow &&
+    !input.allowQuotaOverride &&
+    hasBowlerReachedOverCap(bowlerRow, input.format)
+  ) {
+    throw new Error(
+      `${bowlerName} has reached the ${maxOversCap}-over quota (${bowlerRow.overs}). Select another bowler or enable Quota Override.`
+    );
+  }
+
   const nextLegalBalls = countsAsLegalBall ? prevLegalBalls + 1 : prevLegalBalls;
   inn.overs = totalBallsToOversString(nextLegalBalls);
 
@@ -4203,11 +4278,16 @@ export function applyLiveBallToMatchState(
     const isWicketMaiden = isMaiden && wicketsInOver >= 1;
 
     let suggestedNextBowler = (input.nextBowlerName ?? "").trim();
-    if (
-      suggestedNextBowler &&
-      bowlerName &&
-      isSameCricketer(suggestedNextBowler, bowlerName)
-    ) {
+    const isBowlerAvailableForNextOver = (name: string) => {
+      if (!name.trim()) return false;
+      if (bowlerName && isSameCricketer(name, bowlerName)) return false;
+      const bwLine = (inn.bowling ?? []).find((bw) =>
+        isSameCricketer(bw.name, name)
+      );
+      return !bwLine || !hasBowlerReachedOverCap(bwLine, input.format);
+    };
+
+    if (suggestedNextBowler && !isBowlerAvailableForNextOver(suggestedNextBowler)) {
       suggestedNextBowler = "";
     }
     if (!suggestedNextBowler) {
@@ -4216,19 +4296,14 @@ export function applyLiveBallToMatchState(
         .find(
           (bl) =>
             bl.overNumber < completedOverNum &&
-            bl.bowlerName.trim().length > 0 &&
-            (!bowlerName || !isSameCricketer(bl.bowlerName, bowlerName))
+            isBowlerAvailableForNextOver(bl.bowlerName)
         );
       if (prevBowlerLog) {
         suggestedNextBowler = prevBowlerLog.bowlerName.trim();
       } else {
         const altBowler = [...(inn.bowling ?? [])]
           .reverse()
-          .find(
-            (bw) =>
-              bw.name.trim().length > 0 &&
-              (!bowlerName || !isSameCricketer(bw.name, bowlerName))
-          );
+          .find((bw) => isBowlerAvailableForNextOver(bw.name));
         if (altBowler) suggestedNextBowler = altBowler.name.trim();
       }
     }
@@ -4687,6 +4762,359 @@ export async function clearActiveDrsReview(
     activeDrs: null,
     updatedAt: Date.now(),
   });
+}
+
+function formatThirdUmpireReasonLabel(
+  reason?: ThirdUmpireReviewReason
+): string {
+  switch (reason) {
+    case "run_out":
+      return "Run Out Check";
+    case "stumped":
+      return "Stumping Check";
+    case "caught_fair_catch":
+      return "Fair Catch Check";
+    case "lbw":
+      return "LBW Check";
+    case "boundary_check":
+      return "Boundary Check";
+    default:
+      return "Third Umpire Review";
+  }
+}
+
+function inferDismissalFromThirdUmpireReason(
+  reason?: ThirdUmpireReviewReason
+): DismissalType {
+  switch (reason) {
+    case "stumped":
+      return "stumped";
+    case "caught_fair_catch":
+      return "caught";
+    case "lbw":
+      return "lbw";
+    case "run_out":
+    default:
+      return "run_out";
+  }
+}
+
+export async function startThirdUmpireReview(
+  db: Firestore,
+  matchId: string,
+  params: {
+    reason: ThirdUmpireReviewReason;
+    over?: string;
+    batterName?: string;
+    bowlerName?: string;
+    fielderName?: string;
+    inningsIndex?: number;
+  }
+): Promise<{
+  review: MatchThirdUmpireReview;
+  commentaryFeed: MatchCommentaryEntry[];
+}> {
+  const ref = doc(db, "cricket_matches", matchId);
+  const snap = await getDoc(ref);
+  if (!snap.exists()) {
+    throw new Error("Match not found in Firestore.");
+  }
+  const match = snap.data() as CricketMatchDoc;
+  const nowMs = Date.now();
+  const innIdx = Math.max(
+    0,
+    params.inningsIndex ?? Math.max(0, (match.innings?.length ?? 1) - 1)
+  );
+  const activeInn = match.innings[innIdx];
+  const overLabel = params.over?.trim() || activeInn?.overs || "0.0";
+  const batter = params.batterName?.trim() || match.liveStrip?.strikerName?.trim();
+  const bowler = params.bowlerName?.trim() || match.liveStrip?.bowlerName?.trim();
+  const fielder = params.fielderName?.trim();
+
+  const review: MatchThirdUmpireReview = {
+    status: "pending",
+    reason: params.reason,
+    over: overLabel,
+    ...(batter ? { batterName: batter } : {}),
+    ...(bowler ? { bowlerName: bowler } : {}),
+    ...(fielder ? { fielderName: fielder } : {}),
+    updatedAtMs: nowMs,
+  };
+
+  const reasonLabel = formatThirdUmpireReasonLabel(params.reason);
+  const commEntry: MatchCommentaryEntry = {
+    id: `comm-3u-pend-${nowMs}`,
+    over: overLabel,
+    kind: "drs",
+    text: `THIRD UMPIRE — DECISION PENDING: ${reasonLabel}${batter ? ` (${batter})` : ""} at ${overLabel} ov.`,
+    createdAt: new Date(nowMs).toISOString(),
+    inningsIndex: innIdx,
+  };
+  const nextCommentary = [commEntry, ...(match.commentaryFeed ?? [])].slice(
+    0,
+    80
+  );
+
+  await updateDoc(ref, {
+    thirdUmpireReview: review,
+    commentaryFeed: nextCommentary,
+    updatedAt: nowMs,
+  });
+
+  return { review, commentaryFeed: nextCommentary };
+}
+
+export async function resolveThirdUmpireReview(
+  db: Firestore,
+  matchId: string,
+  params: {
+    verdict: ThirdUmpireVerdict;
+    reason?: ThirdUmpireReviewReason;
+    dismissalType?: DismissalType;
+    fielder?: string;
+    fielderIsSubstitute?: boolean;
+    bowler?: string;
+    dismissedRole?: "striker" | "nonStriker";
+    incomingBatter?: string;
+    runsAwarded?: number;
+    deliveryKind?: LiveDeliveryKind;
+    inningsIndex?: number;
+    allowQuotaOverride?: boolean;
+    pushBallToScorecard?: boolean;
+  }
+): Promise<{
+  review: MatchThirdUmpireReview;
+  innings: MatchInningsSnapshot[];
+  liveStrip: MatchLiveStrip;
+  commentaryFeed: MatchCommentaryEntry[];
+  liveNote: string;
+  activeCelebration: MatchCelebrationEvent | null;
+  celebrationHistory: MatchCelebrationEvent[];
+}> {
+  const ref = doc(db, "cricket_matches", matchId);
+  const snap = await getDoc(ref);
+  if (!snap.exists()) {
+    throw new Error("Match not found in Firestore.");
+  }
+  const match = snap.data() as CricketMatchDoc;
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const innIdx = Math.max(
+    0,
+    params.inningsIndex ?? Math.max(0, (match.innings?.length ?? 1) - 1)
+  );
+  const activeInn = match.innings[innIdx];
+  const battingTeamCode =
+    activeInn?.battingTeamCode ||
+    (innIdx % 2 === 0 ? match.teamACode : match.teamBCode);
+  const battingTeamName =
+    battingTeamCode === match.teamACode ? match.teamAName : match.teamBName;
+
+  const reason = params.reason ?? match.thirdUmpireReview?.reason ?? "run_out";
+  const reasonLabel = formatThirdUmpireReasonLabel(reason);
+  const cleanRuns = Math.max(0, Math.round(Number(params.runsAwarded) || 0));
+  const deliveryKind: LiveDeliveryKind = params.deliveryKind ?? "legal";
+  const shouldApplyBall = params.pushBallToScorecard !== false;
+
+  let nextInnings = match.innings ?? [];
+  let nextStrip: MatchLiveStrip = match.liveStrip ?? {};
+  let nextCommentary = match.commentaryFeed ?? [];
+  let nextLiveNote = match.liveNote ?? "";
+  let nextActiveCel = match.activeCelebration ?? null;
+  let nextCelHist = match.celebrationHistory ?? [];
+  let resolvedOver =
+    match.thirdUmpireReview?.over || activeInn?.overs || "0.0";
+  let dismissalSummary = "";
+
+  if (params.verdict === "OUT") {
+    const dType =
+      params.dismissalType ?? inferDismissalFromThirdUmpireReason(reason);
+    const fielderName =
+      params.fielder?.trim() || match.thirdUmpireReview?.fielderName || "";
+    const bowlerName =
+      params.bowler?.trim() ||
+      match.thirdUmpireReview?.bowlerName ||
+      match.liveStrip?.bowlerName ||
+      "";
+    const strikerOut =
+      params.dismissedRole === "nonStriker"
+        ? match.liveStrip?.nonStrikerName || match.liveStrip?.strikerName
+        : match.liveStrip?.strikerName || match.thirdUmpireReview?.batterName;
+
+    const previewDismissal = formatDismissalLine({
+      dismissalType: dType,
+      dismissedByFielder: fielderName,
+      fielderIsSubstitute: params.fielderIsSubstitute,
+      dismissedByBowler: bowlerName,
+      status: "",
+    });
+    dismissalSummary = `${strikerOut || "Batter"} ${previewDismissal}`;
+
+    if (shouldApplyBall) {
+      const res = applyLiveBallToMatchState({
+        token: "W",
+        deliveryKind,
+        batRuns: deliveryKind === "legal" || deliveryKind === "no_ball" ? cleanRuns : 0,
+        extraRuns:
+          deliveryKind === "wide" || deliveryKind === "bye" || deliveryKind === "leg_bye"
+            ? cleanRuns
+            : undefined,
+        isWicket: true,
+        inningsList: match.innings ?? [],
+        inningsIndex: innIdx,
+        battingTeamCode,
+        battingTeamName,
+        liveStrip: match.liveStrip ?? {},
+        commentaryFeed: match.commentaryFeed ?? [],
+        wicketDetails: {
+          dismissalType: dType,
+          fielder: fielderName,
+          fielderIsSubstitute: params.fielderIsSubstitute,
+          bowler: bowlerName,
+          dismissedRole: params.dismissedRole ?? "striker",
+          incomingBatter: params.incomingBatter,
+        },
+        pushCommentary: true,
+        entryId: `comm-3u-out-${nowMs}`,
+        nowIso,
+        nowMs,
+        format: match.format,
+        checkpoints: match.checkpoints,
+        activeCelebration: match.activeCelebration ?? null,
+        celebrationHistory: match.celebrationHistory ?? [],
+        activeDrs: match.activeDrs ?? null,
+        teamACode: match.teamACode,
+        teamBCode: match.teamBCode,
+        allowQuotaOverride: params.allowQuotaOverride,
+      });
+      nextInnings = res.inningsList;
+      nextStrip = res.liveStrip;
+      nextCommentary = res.commentaryFeed;
+      nextLiveNote = res.liveNote;
+      nextActiveCel = res.activeCelebration;
+      nextCelHist = res.celebrationHistory;
+      resolvedOver = res.ballLabel;
+    }
+
+    const verdictEntry: MatchCommentaryEntry = {
+      id: `comm-3u-verdict-${nowMs}`,
+      over: resolvedOver,
+      kind: "drs",
+      text: `THIRD UMPIRE VERDICT: OUT! (${reasonLabel}) — ${dismissalSummary} (${resolvedOver} ov).`,
+      createdAt: nowIso,
+      inningsIndex: innIdx,
+    };
+    nextCommentary = [verdictEntry, ...nextCommentary].slice(0, 80);
+  } else {
+    dismissalSummary =
+      cleanRuns > 0
+        ? `NOT OUT • ${cleanRuns} run${cleanRuns === 1 ? "" : "s"} awarded`
+        : "NOT OUT • Decision overturned / safe";
+
+    if (shouldApplyBall) {
+      const res = applyLiveBallToMatchState({
+        token: "0",
+        deliveryKind,
+        batRuns:
+          deliveryKind === "legal" || deliveryKind === "no_ball"
+            ? cleanRuns
+            : 0,
+        extraRuns:
+          deliveryKind === "wide" ||
+          deliveryKind === "bye" ||
+          deliveryKind === "leg_bye"
+            ? cleanRuns
+            : undefined,
+        isWicket: false,
+        inningsList: match.innings ?? [],
+        inningsIndex: innIdx,
+        battingTeamCode,
+        battingTeamName,
+        liveStrip: match.liveStrip ?? {},
+        commentaryFeed: match.commentaryFeed ?? [],
+        pushCommentary: true,
+        entryId: `comm-3u-safe-${nowMs}`,
+        nowIso,
+        nowMs,
+        format: match.format,
+        checkpoints: match.checkpoints,
+        activeCelebration: match.activeCelebration ?? null,
+        celebrationHistory: match.celebrationHistory ?? [],
+        activeDrs: match.activeDrs ?? null,
+        teamACode: match.teamACode,
+        teamBCode: match.teamBCode,
+        allowQuotaOverride: params.allowQuotaOverride,
+      });
+      nextInnings = res.inningsList;
+      nextStrip = res.liveStrip;
+      nextCommentary = res.commentaryFeed;
+      nextLiveNote = res.liveNote;
+      nextActiveCel = res.activeCelebration;
+      nextCelHist = res.celebrationHistory;
+      resolvedOver = res.ballLabel;
+    }
+
+    const verdictEntry: MatchCommentaryEntry = {
+      id: `comm-3u-verdict-${nowMs}`,
+      over: resolvedOver,
+      kind: "drs",
+      text: `THIRD UMPIRE VERDICT: NOT OUT! (${reasonLabel}) — ${dismissalSummary} (${resolvedOver} ov).`,
+      createdAt: nowIso,
+      inningsIndex: innIdx,
+    };
+    nextCommentary = [verdictEntry, ...nextCommentary].slice(0, 80);
+  }
+
+  const review: MatchThirdUmpireReview = {
+    status: "resolved",
+    reason,
+    verdict: params.verdict,
+    dismissalSummary,
+    ...(params.verdict === "NOT_OUT" ? { runsAwarded: cleanRuns } : {}),
+    over: resolvedOver,
+    ...(match.thirdUmpireReview?.batterName
+      ? { batterName: match.thirdUmpireReview.batterName }
+      : {}),
+    ...(match.thirdUmpireReview?.bowlerName
+      ? { bowlerName: match.thirdUmpireReview.bowlerName }
+      : {}),
+    updatedAtMs: nowMs,
+  };
+
+  await saveMatchLiveCenter(db, matchId, {
+    innings: nextInnings,
+    liveStrip: nextStrip,
+    commentaryFeed: nextCommentary,
+    liveNote: nextLiveNote,
+    activeCelebration: nextActiveCel,
+    celebrationHistory: nextCelHist,
+    thirdUmpireReview: review,
+  });
+
+  return {
+    review,
+    innings: nextInnings,
+    liveStrip: nextStrip,
+    commentaryFeed: nextCommentary,
+    liveNote: nextLiveNote,
+    activeCelebration: nextActiveCel,
+    celebrationHistory: nextCelHist,
+  };
+}
+
+export async function clearThirdUmpireReview(
+  db: Firestore,
+  matchId: string
+): Promise<MatchThirdUmpireReview> {
+  const idleReview: MatchThirdUmpireReview = {
+    status: "idle",
+    updatedAtMs: Date.now(),
+  };
+  await updateDoc(doc(db, "cricket_matches", matchId), {
+    thirdUmpireReview: idleReview,
+    updatedAt: Date.now(),
+  });
+  return idleReview;
 }
 
 export async function triggerMatchCelebration(
