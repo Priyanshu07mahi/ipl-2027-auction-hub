@@ -35,6 +35,40 @@ import { PortalNavMenu } from "@/components/PortalNavMenu";
 import { SeasonCountdownBanner } from "@/components/SeasonCountdownBanner";
 import { TradeSpotlightBanner } from "@/components/TradeSpotlightBanner";
 
+function HomeTeamCrest({
+  code,
+  logoUrl,
+  isIndia,
+}: {
+  code: string;
+  logoUrl?: string;
+  isIndia?: boolean;
+}) {
+  const [err, setErr] = useState(false);
+  if (logoUrl?.trim() && !err) {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={logoUrl.trim()}
+        alt={code}
+        onError={() => setErr(true)}
+        className="h-6 w-6 shrink-0 rounded-md border border-slate-700 bg-slate-950 object-contain p-0.5"
+      />
+    );
+  }
+  return (
+    <span
+      className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md border text-[9px] font-black ${
+        isIndia
+          ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
+          : "border-slate-700 bg-slate-900 text-slate-300"
+      }`}
+    >
+      {code.slice(0, 3)}
+    </span>
+  );
+}
+
 function HomeMatchCard({
   match,
   nowMs,
@@ -108,7 +142,16 @@ function HomeMatchCard({
             <>
               {inn1 && (
                 <div className="flex items-center justify-between text-xs">
-                  <span className="font-extrabold text-slate-200">
+                  <span className="inline-flex items-center gap-2 font-extrabold text-slate-200">
+                    <HomeTeamCrest
+                      code={inn1.battingTeamCode}
+                      logoUrl={
+                        inn1.battingTeamCode === match.teamACode
+                          ? match.teamALogoUrl
+                          : match.teamBLogoUrl
+                      }
+                      isIndia={inn1.battingTeamCode.toUpperCase() === "IND"}
+                    />
                     {inn1.battingTeamCode}
                   </span>
                   <span className="font-mono font-bold text-white">
@@ -121,7 +164,16 @@ function HomeMatchCard({
               )}
               {inn2 ? (
                 <div className="flex items-center justify-between text-xs">
-                  <span className="font-extrabold text-slate-200">
+                  <span className="inline-flex items-center gap-2 font-extrabold text-slate-200">
+                    <HomeTeamCrest
+                      code={inn2.battingTeamCode}
+                      logoUrl={
+                        inn2.battingTeamCode === match.teamACode
+                          ? match.teamALogoUrl
+                          : match.teamBLogoUrl
+                      }
+                      isIndia={inn2.battingTeamCode.toUpperCase() === "IND"}
+                    />
                     {inn2.battingTeamCode}
                   </span>
                   <span className="font-mono font-bold text-emerald-300">
@@ -133,7 +185,25 @@ function HomeMatchCard({
                 </div>
               ) : (
                 <div className="flex items-center justify-between text-xs text-slate-400">
-                  <span className="font-bold">
+                  <span className="inline-flex items-center gap-2 font-bold">
+                    <HomeTeamCrest
+                      code={
+                        inn1?.battingTeamCode === match.teamACode
+                          ? match.teamBCode
+                          : match.teamACode
+                      }
+                      logoUrl={
+                        inn1?.battingTeamCode === match.teamACode
+                          ? match.teamBLogoUrl
+                          : match.teamALogoUrl
+                      }
+                      isIndia={
+                        (inn1?.battingTeamCode === match.teamACode
+                          ? match.teamBCode
+                          : match.teamACode
+                        ).toUpperCase() === "IND"
+                      }
+                    />
                     {inn1?.battingTeamCode === match.teamACode
                       ? match.teamBCode
                       : match.teamACode}
@@ -144,9 +214,23 @@ function HomeMatchCard({
             </>
           ) : (
             <div className="flex items-center justify-between gap-2 text-xs">
-              <span className="font-extrabold text-white">
-                {match.teamACode} vs {match.teamBCode}
-              </span>
+              <div className="flex items-center gap-2 font-extrabold text-white">
+                <HomeTeamCrest
+                  code={match.teamACode}
+                  logoUrl={match.teamALogoUrl}
+                  isIndia={match.teamACode.toUpperCase() === "IND"}
+                />
+                <span>{match.teamACode}</span>
+                <span className="text-[10px] font-normal text-slate-500">
+                  vs
+                </span>
+                <HomeTeamCrest
+                  code={match.teamBCode}
+                  logoUrl={match.teamBLogoUrl}
+                  isIndia={match.teamBCode.toUpperCase() === "IND"}
+                />
+                <span>{match.teamBCode}</span>
+              </div>
               <span className="inline-flex items-center gap-1 font-mono text-[11px] font-semibold text-amber-300">
                 <Clock className="h-3 w-3" />
                 {match.startTimeDisplayIst}

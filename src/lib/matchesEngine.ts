@@ -17,6 +17,7 @@ import {
   DismissalType,
   MatchBatterLine,
   MatchBowlerLine,
+  MatchCheckpoint,
   MatchInningsSnapshot,
   MatchSquadMember,
   MatchSupportStaffMember,
@@ -263,6 +264,24 @@ export const INDIA_T20I_SQUAD_TEMPLATE: MatchSquadMember[] = [
   sq("ind-t20i", 12, "Prince Yadav", "Bowler"),
   sq("ind-t20i", 13, "Mohammed Siraj", "Bowler"),
   sq("ind-t20i", 14, "Gurnoor Brar", "Bowler"),
+];
+
+export const SL_T20I_SQUAD_2026: MatchSquadMember[] = [
+  sq("sl-t20i", 0, "Kusal Mendis", "Wicketkeeper", { isWicketkeeper: true }),
+  sq("sl-t20i", 1, "Pathum Nissanka", "Batter"),
+  sq("sl-t20i", 2, "Lahiru Udara", "Batter"),
+  sq("sl-t20i", 3, "Sineth Jayawardena", "Batter"),
+  sq("sl-t20i", 4, "Kamindu Mendis", "All-Rounder"),
+  sq("sl-t20i", 5, "Chamindu Wickramasinghe", "All-Rounder"),
+  sq("sl-t20i", 6, "Dasun Shanaka", "All-Rounder", { isCaptain: true }),
+  sq("sl-t20i", 7, "Janith Liyanage", "All-Rounder"),
+  sq("sl-t20i", 8, "Vijayakanth Viyaskanth", "Bowler"),
+  sq("sl-t20i", 9, "Tharindu Rathnayake", "Bowler"),
+  sq("sl-t20i", 10, "Maheesh Theekshana", "Bowler"),
+  sq("sl-t20i", 11, "Dushmantha Chameera", "Bowler"),
+  sq("sl-t20i", 12, "Binura Fernando", "Bowler"),
+  sq("sl-t20i", 13, "Nuwan Thushara", "Bowler"),
+  sq("sl-t20i", 14, "Eshan Malinga", "Bowler"),
 ];
 
 function bat(
@@ -1329,6 +1348,9 @@ export async function saveCricketFixture(
     ...(existing?.playingXIKeeperB
       ? { playingXIKeeperB: existing.playingXIKeeperB }
       : {}),
+    ...(existing?.supportStaffA ? { supportStaffA: existing.supportStaffA } : {}),
+    ...(existing?.supportStaffB ? { supportStaffB: existing.supportStaffB } : {}),
+    ...(existing?.checkpoints ? { checkpoints: existing.checkpoints } : {}),
     createdAt: existing?.createdAt ?? now,
     updatedAt: now,
   };
@@ -1343,8 +1365,10 @@ export interface BatchSeriesInput {
   gender: CricketGender;
   teamACode: string;
   teamAName: string;
+  teamALogoUrl?: string;
   teamBCode: string;
   teamBName: string;
+  teamBLogoUrl?: string;
   startTimeInput: string;
   matchCount: number;
   intervalDays: number;
@@ -1403,8 +1427,14 @@ export async function createBatchSeriesFixtures(
       isIndiaMatch: false,
       teamACode,
       teamAName,
+      ...(input.teamALogoUrl?.trim()
+        ? { teamALogoUrl: input.teamALogoUrl.trim() }
+        : {}),
       teamBCode,
       teamBName,
+      ...(input.teamBLogoUrl?.trim()
+        ? { teamBLogoUrl: input.teamBLogoUrl.trim() }
+        : {}),
     });
 
   for (let i = 0; i < count; i++) {
@@ -1425,8 +1455,14 @@ export async function createBatchSeriesFixtures(
       format: input.format,
       teamACode,
       teamAName,
+      ...(input.teamALogoUrl?.trim()
+        ? { teamALogoUrl: input.teamALogoUrl.trim() }
+        : {}),
       teamBCode,
       teamBName,
+      ...(input.teamBLogoUrl?.trim()
+        ? { teamBLogoUrl: input.teamBLogoUrl.trim() }
+        : {}),
       venue,
       startTimeIso: formatted.startTimeIso,
       startTimeMs: formatted.startTimeMs,
@@ -1681,6 +1717,31 @@ export async function saveMatchSquads(
     playingXIKeeperB: params.playingXIKeeperB.trim(),
     supportStaffA: cleanStaff(params.supportStaffA),
     supportStaffB: cleanStaff(params.supportStaffB),
+    updatedAt: Date.now(),
+  });
+}
+
+export async function saveMatchCheckpoints(
+  db: Firestore,
+  matchId: string,
+  checkpoints: MatchCheckpoint[],
+  optionalLiveNote?: string
+): Promise<void> {
+  const sanitized: MatchCheckpoint[] = checkpoints
+    .map((cp) => ({
+      over: Math.max(0, Number(cp.over) || 0),
+      inningsIndex: Math.max(0, Math.round(Number(cp.inningsIndex) || 0)),
+      teamScore: (cp.teamScore ?? "").trim(),
+      wickets: Math.min(10, Math.max(0, Math.round(Number(cp.wickets) || 0))),
+      ...(cp.runRate?.trim() ? { runRate: cp.runRate.trim() } : {}),
+      ...(cp.note?.trim() ? { note: cp.note.trim() } : {}),
+      updatedAt: cp.updatedAt || new Date().toISOString(),
+    }))
+    .sort((a, b) => a.inningsIndex - b.inningsIndex || a.over - b.over);
+
+  await updateDoc(doc(db, "cricket_matches", matchId), {
+    checkpoints: sanitized,
+    ...(optionalLiveNote?.trim() ? { liveNote: optionalLiveNote.trim() } : {}),
     updatedAt: Date.now(),
   });
 }

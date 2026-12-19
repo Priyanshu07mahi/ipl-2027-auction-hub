@@ -26,6 +26,32 @@ import {
 import { CricketMatchDoc, MatchSquadMember } from "@/types/matches";
 import { PortalNavMenu } from "@/components/PortalNavMenu";
 
+function SeriesTeamCrest({
+  code,
+  logoUrl,
+}: {
+  code: string;
+  logoUrl?: string;
+}) {
+  const [err, setErr] = useState(false);
+  if (logoUrl?.trim() && !err) {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={logoUrl.trim()}
+        alt={code}
+        onError={() => setErr(true)}
+        className="h-5 w-5 shrink-0 rounded border border-slate-700 bg-slate-950 object-contain p-0.5"
+      />
+    );
+  }
+  return (
+    <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded border border-slate-700 bg-slate-900 text-[8px] font-black text-slate-300">
+      {code.slice(0, 3)}
+    </span>
+  );
+}
+
 function SquadTemplateBlock({
   title,
   members,
@@ -327,9 +353,18 @@ export function SeriesDetailClient() {
                               )}
                             </>
                           ) : (
-                            <div className="flex justify-between text-slate-300">
-                              <span className="font-bold">
-                                {m.teamAName} vs {m.teamBName}
+                            <div className="flex items-center justify-between gap-2 text-slate-300">
+                              <span className="inline-flex items-center gap-1.5 font-bold">
+                                <SeriesTeamCrest
+                                  code={m.teamACode}
+                                  logoUrl={m.teamALogoUrl}
+                                />
+                                {m.teamAName} vs{" "}
+                                <SeriesTeamCrest
+                                  code={m.teamBCode}
+                                  logoUrl={m.teamBLogoUrl}
+                                />
+                                {m.teamBName}
                               </span>
                               <span className="text-slate-500">Scheduled</span>
                             </div>

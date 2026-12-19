@@ -111,6 +111,16 @@ export interface MatchSupportStaffMember {
   avatarUrl?: string;
 }
 
+export interface MatchCheckpoint {
+  over: number;
+  inningsIndex: number;
+  teamScore: string;
+  wickets: number;
+  runRate?: string;
+  note?: string;
+  updatedAt: string;
+}
+
 export interface CricketMatchDoc {
   id: string;
   seriesName: string;
@@ -150,6 +160,7 @@ export interface CricketMatchDoc {
   playingXIKeeperB?: string;
   supportStaffA?: MatchSupportStaffMember[];
   supportStaffB?: MatchSupportStaffMember[];
+  checkpoints?: MatchCheckpoint[];
   createdAt: number;
   updatedAt: number;
 }

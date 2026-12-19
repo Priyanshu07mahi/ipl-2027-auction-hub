@@ -8,10 +8,13 @@ import {
   Calendar,
   CheckCircle2,
   ClipboardList,
+  Clock,
   Edit3,
   ExternalLink,
   Flag,
+  Image as ImageIcon,
   Layers,
+  ListChecks,
   Plus,
   RefreshCw,
   Save,
@@ -19,10 +22,16 @@ import {
   Trophy,
   Upload,
   Users,
+  X,
 } from "lucide-react";
 import { collection, onSnapshot, orderBy, query } from "firebase/firestore";
 import { db } from "@/lib/firebase";
-import { compressImageFileToDataUrl } from "@/lib/imageCompressor";
+import {
+  compressImageFileToDataUrl,
+  compressImageUrlToDataUrl,
+  extractImageFromDataTransfer,
+  ImageFitMode,
+} from "@/lib/imageCompressor";
 import {
   computeBatterStrikeRate,
   computeBowlerEconomy,
@@ -33,8 +42,10 @@ import {
   INDIA_T20I_SQUAD_TEMPLATE,
   isIndiaCricketMatch,
   saveCricketFixture,
+  saveMatchCheckpoints,
   saveMatchScorecardSnapshot,
   saveMatchSquads,
+  SL_T20I_SQUAD_2026,
   syncOfficialCricketSchedules,
 } from "@/lib/matchesEngine";
 import {
@@ -45,6 +56,7 @@ import {
   DismissalType,
   MatchBatterLine,
   MatchBowlerLine,
+  MatchCheckpoint,
   MatchExtras,
   MatchFallOfWicketEntry,
   MatchInningsSnapshot,
@@ -87,7 +99,171 @@ function emptyCreatePlayerDraft(): CreateSquadPlayerDraft {
   };
 }
 
-type MatchesDeskTab = "fixtures" | "scorecard" | "squads";
+function DropzoneImageInput({
+  label,
+  value,
+  onChange,
+  fit = "cover",
+  maxSize = 200,
+  placeholder = "Paste image URL or drop file...",
+  compact = false,
+}: {
+  label?: string;
+  value: string;
+  onChange: (nextVal: string) => void;
+  fit?: ImageFitMode;
+  maxSize?: number;
+  placeholder?: string;
+  compact?: boolean;
+}) {
+  const [dragging, setDragging] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [errMsg, setErrMsg] = useState<string | null>(null);
+
+  async function processFile(file: File) {
+    setBusy(true);
+    setErrMsg(null);
+    try {
+      const dataUrl = await compressImageFileToDataUrl(file, maxSize, 0.84, fit);
+      onChange(dataUrl);
+    } catch (err) {
+      setErrMsg(err instanceof Error ? err.message : "Image upload failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDrop(e: React.DragEvent<HTMLDivElement>) {
+    e.preventDefault();
+    e.stopPropagation();
+    setDragging(false);
+    const payload = extractImageFromDataTransfer(e.dataTransfer);
+    if (!payload) {
+      setErrMsg("Drop an image file or image link from Chrome.");
+      return;
+    }
+    if (payload.kind === "file") {
+      await processFile(payload.file);
+      return;
+    }
+    setBusy(true);
+    setErrMsg(null);
+    try {
+      const compressed = await compressImageUrlToDataUrl(
+        payload.url,
+        maxSize,
+        0.84,
+        fit
+      );
+      onChange(compressed);
+    } catch {
+      onChange(payload.url);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="space-y-1.5">
+      {label && (
+        <label className="block text-[11px] font-semibold text-slate-400">
+          {label}
+        </label>
+      )}
+      <div
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDragging(true);
+        }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={(e) => void handleDrop(e)}
+        className={`flex flex-wrap items-center gap-2 rounded-xl border border-dashed transition ${
+          compact ? "p-2" : "p-2.5"
+        } ${
+          dragging
+            ? "border-emerald-400 bg-emerald-500/15"
+            : "border-slate-700/80 bg-slate-950/75"
+        }`}
+      >
+        {/* Thumbnail Preview */}
+        <div
+          className={`flex shrink-0 items-center justify-center overflow-hidden rounded-lg border border-slate-800 bg-slate-900 ${
+            compact ? "h-9 w-9" : "h-11 w-11"
+          }`}
+        >
+          {value.trim() ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={value.trim()}
+              alt={label || "Preview"}
+              className={`h-full w-full ${
+                fit === "contain" ? "object-contain p-0.5" : "object-cover"
+              }`}
+            />
+          ) : (
+            <ImageIcon className="h-4 w-4 text-slate-600" />
+          )}
+        </div>
+
+        {/* URL Fallback + Drag Prompt */}
+        <div className="min-w-[130px] flex-1 space-y-1">
+          <input
+            type="text"
+            value={value}
+            onChange={(e) => {
+              setErrMsg(null);
+              onChange(e.target.value);
+            }}
+            placeholder={placeholder}
+            className="w-full rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1 text-[11px] text-slate-200 placeholder:text-slate-600 focus:border-emerald-400 focus:outline-none"
+          />
+          {!compact && (
+            <p className="text-[10px] text-slate-500">
+              {busy
+                ? "Compressing image..."
+                : "Drag & drop image here or browse"}
+            </p>
+          )}
+        </div>
+
+        {/* File Picker & Clear */}
+        <div className="flex shrink-0 items-center gap-1">
+          <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/15 px-2.5 py-1.5 text-[10px] font-bold text-sky-200 hover:bg-sky-500/25">
+            <Upload className="h-3 w-3" />
+            <span>{busy ? "..." : "Browse"}</span>
+            <input
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) void processFile(file);
+              }}
+            />
+          </label>
+          {value.trim() && (
+            <button
+              type="button"
+              aria-label="Clear image"
+              onClick={() => onChange("")}
+              className="rounded-lg border border-slate-700 bg-slate-900 p-1.5 text-slate-400 hover:border-rose-500/50 hover:text-rose-300"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          )}
+        </div>
+      </div>
+      {errMsg && <p className="text-[10px] text-rose-300">{errMsg}</p>}
+    </div>
+  );
+}
+
+type MatchesDeskTab =
+  | "fixtures"
+  | "squads"
+  | "playing_xi"
+  | "scorecard"
+  | "checkpoints";
 
 const FORMATS: CricketFormat[] = ["T20I", "T20", "ODI", "Test"];
 const STATUSES: CricketMatchStatus[] = ["UPCOMING", "LIVE", "COMPLETED"];
@@ -176,8 +352,10 @@ export function AdminMatchesDeskClient() {
   const [batchGender, setBatchGender] = useState<CricketGender>("MEN");
   const [batchTeamACode, setBatchTeamACode] = useState("IND");
   const [batchTeamAName, setBatchTeamAName] = useState("India");
+  const [batchTeamALogoUrl, setBatchTeamALogoUrl] = useState("");
   const [batchTeamBCode, setBatchTeamBCode] = useState("AUS");
   const [batchTeamBName, setBatchTeamBName] = useState("Australia");
+  const [batchTeamBLogoUrl, setBatchTeamBLogoUrl] = useState("");
   const [batchStartTime, setBatchStartTime] = useState("2027-03-10T19:00");
   const [batchMatchCount, setBatchMatchCount] = useState(3);
   const [batchIntervalDays, setBatchIntervalDays] = useState(2);
@@ -229,6 +407,17 @@ export function AdminMatchesDeskClient() {
     "A" | "B" | null
   >(null);
   const [savingSquads, setSavingSquads] = useState(false);
+
+  // Over Checkpoints state
+  const [checkpoints, setCheckpoints] = useState<MatchCheckpoint[]>([]);
+  const [cpInningsIndex, setCpInningsIndex] = useState(0);
+  const [cpOver, setCpOver] = useState(15);
+  const [cpTeamScore, setCpTeamScore] = useState("");
+  const [cpWickets, setCpWickets] = useState(0);
+  const [cpRunRate, setCpRunRate] = useState("");
+  const [cpNote, setCpNote] = useState("");
+  const [cpUpdateLiveNote, setCpUpdateLiveNote] = useState(true);
+  const [savingCheckpoints, setSavingCheckpoints] = useState(false);
 
   useEffect(() => {
     if (!db) return;
@@ -335,6 +524,85 @@ export function AdminMatchesDeskClient() {
     );
     setSupportStaffA((m.supportStaffA ?? []).map((s) => ({ ...s })));
     setSupportStaffB((m.supportStaffB ?? []).map((s) => ({ ...s })));
+    setCheckpoints((m.checkpoints ?? []).map((cp) => ({ ...cp })));
+  }
+
+  async function handleSaveCheckpointEntry(e: React.FormEvent) {
+    e.preventDefault();
+    if (!db || !selectedMatch) return;
+    if (!cpTeamScore.trim()) {
+      setNotice({
+        kind: "error",
+        text: "Enter the team score (e.g. 112/2) for this over checkpoint.",
+      });
+      return;
+    }
+
+    setSavingCheckpoints(true);
+    setNotice(null);
+    try {
+      const nextEntry: MatchCheckpoint = {
+        over: Math.max(0, Number(cpOver) || 0),
+        inningsIndex: Math.max(0, cpInningsIndex),
+        teamScore: cpTeamScore.trim(),
+        wickets: Math.min(10, Math.max(0, Number(cpWickets) || 0)),
+        ...(cpRunRate.trim() ? { runRate: cpRunRate.trim() } : {}),
+        ...(cpNote.trim() ? { note: cpNote.trim() } : {}),
+        updatedAt: new Date().toISOString(),
+      };
+      const filtered = checkpoints.filter(
+        (cp) =>
+          !(
+            cp.inningsIndex === nextEntry.inningsIndex &&
+            cp.over === nextEntry.over
+          )
+      );
+      const nextList = [...filtered, nextEntry].sort(
+        (a, b) => a.inningsIndex - b.inningsIndex || a.over - b.over
+      );
+      const liveText = cpUpdateLiveNote
+        ? cpNote.trim() ||
+          `After ${nextEntry.over} overs (Inn ${nextEntry.inningsIndex + 1}) — ${nextEntry.teamScore}`
+        : undefined;
+      await saveMatchCheckpoints(db, selectedMatch.id, nextList, liveText);
+      setCheckpoints(nextList);
+      if (liveText) setScoreLiveNote(liveText);
+      setNotice({
+        kind: "success",
+        text: `Saved ${nextEntry.over} Ov checkpoint (${nextEntry.teamScore}) for ${selectedMatch.teamACode} vs ${selectedMatch.teamBCode}.`,
+      });
+    } catch (err) {
+      setNotice({
+        kind: "error",
+        text:
+          err instanceof Error ? err.message : "Failed to save checkpoint.",
+      });
+    } finally {
+      setSavingCheckpoints(false);
+    }
+  }
+
+  async function handleDeleteCheckpoint(idxToRemove: number) {
+    if (!db || !selectedMatch) return;
+    setSavingCheckpoints(true);
+    setNotice(null);
+    try {
+      const nextList = checkpoints.filter((_, i) => i !== idxToRemove);
+      await saveMatchCheckpoints(db, selectedMatch.id, nextList);
+      setCheckpoints(nextList);
+      setNotice({
+        kind: "success",
+        text: "Checkpoint removed.",
+      });
+    } catch (err) {
+      setNotice({
+        kind: "error",
+        text:
+          err instanceof Error ? err.message : "Failed to remove checkpoint.",
+      });
+    } finally {
+      setSavingCheckpoints(false);
+    }
   }
 
   async function handleSyncOfficialSchedules() {
@@ -380,8 +648,10 @@ export function AdminMatchesDeskClient() {
         gender: batchGender,
         teamACode: batchTeamACode,
         teamAName: batchTeamAName,
+        teamALogoUrl: batchTeamALogoUrl,
         teamBCode: batchTeamBCode,
         teamBName: batchTeamBName,
+        teamBLogoUrl: batchTeamBLogoUrl,
         startTimeInput: batchStartTime,
         matchCount: batchMatchCount,
         intervalDays: batchIntervalDays,
@@ -843,40 +1113,6 @@ export function AdminMatchesDeskClient() {
     }
   }
 
-  async function handleUploadMemberPhoto(
-    side: "A" | "B",
-    memberIdx: number | "DRAFT",
-    file: File
-  ) {
-    try {
-      const dataUrl = await compressImageFileToDataUrl(file, 200, 0.82);
-      if (memberIdx === "DRAFT") {
-        if (side === "A") {
-          setCreateDraftA((d) => ({ ...d, avatarUrl: dataUrl }));
-        } else {
-          setCreateDraftB((d) => ({ ...d, avatarUrl: dataUrl }));
-        }
-      } else if (side === "A") {
-        setTeamASquad((prev) =>
-          prev.map((p, i) =>
-            i === memberIdx ? { ...p, avatarUrl: dataUrl } : p
-          )
-        );
-      } else {
-        setTeamBSquad((prev) =>
-          prev.map((p, i) =>
-            i === memberIdx ? { ...p, avatarUrl: dataUrl } : p
-          )
-        );
-      }
-    } catch (err) {
-      setNotice({
-        kind: "error",
-        text: err instanceof Error ? err.message : "Image compression failed.",
-      });
-    }
-  }
-
   function removeBatterRow(innIdx: number, batIdx: number) {
     setScoreInnings((prev) =>
       prev.map((inn, i) =>
@@ -1131,21 +1367,27 @@ export function AdminMatchesDeskClient() {
         </div>
       )}
 
-      {/* Sub-navigation Tabs */}
+      {/* Guided Sequential Workflow Tabs */}
       <div className="flex flex-wrap gap-2">
         {(
           [
             {
               id: "fixtures",
-              label: `1. Fixtures (${matches.length})`,
+              label: `0. Fixtures & Series (${matches.length})`,
               icon: Calendar,
             },
+            { id: "squads", label: "1. Squads", icon: Users },
+            { id: "playing_xi", label: "2. Playing XI", icon: ListChecks },
             {
               id: "scorecard",
-              label: "2. Manual Scorecard Snapshot",
+              label: "3. Scorecard & Live Desk",
               icon: ClipboardList,
             },
-            { id: "squads", label: "3. Squads / Playing XI", icon: Users },
+            {
+              id: "checkpoints",
+              label: "4. Over Checkpoints (15 / 20 / 30 Ov)",
+              icon: Clock,
+            },
           ] as const
         ).map((item) => {
           const Icon = item.icon;
@@ -1307,6 +1549,26 @@ export function AdminMatchesDeskClient() {
                       value={batchTeamBName}
                       onChange={(e) => setBatchTeamBName(e.target.value)}
                       className="mt-1 w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <DropzoneImageInput
+                      label={`Team A Logo (${batchTeamACode || "Team A"})`}
+                      value={batchTeamALogoUrl}
+                      onChange={setBatchTeamALogoUrl}
+                      fit="contain"
+                      compact
+                      placeholder="Drop Team A logo or paste URL..."
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <DropzoneImageInput
+                      label={`Team B Logo (${batchTeamBCode || "Team B"})`}
+                      value={batchTeamBLogoUrl}
+                      onChange={setBatchTeamBLogoUrl}
+                      fit="contain"
+                      compact
+                      placeholder="Drop Team B logo or paste URL..."
                     />
                   </div>
 
@@ -1598,6 +1860,30 @@ export function AdminMatchesDeskClient() {
               </div>
 
               <div className="sm:col-span-2">
+                <DropzoneImageInput
+                  label={`Team A Logo (${fixtureForm.teamACode || "Team A"})`}
+                  value={fixtureForm.teamALogoUrl}
+                  onChange={(val) =>
+                    setFixtureForm((f) => ({ ...f, teamALogoUrl: val }))
+                  }
+                  fit="contain"
+                  placeholder="Drop Team A logo or paste URL..."
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <DropzoneImageInput
+                  label={`Team B Logo (${fixtureForm.teamBCode || "Team B"})`}
+                  value={fixtureForm.teamBLogoUrl}
+                  onChange={(val) =>
+                    setFixtureForm((f) => ({ ...f, teamBLogoUrl: val }))
+                  }
+                  fit="contain"
+                  placeholder="Drop Team B logo or paste URL..."
+                />
+              </div>
+
+              <div className="sm:col-span-2">
                 <label className="text-[11px] font-semibold text-slate-400">
                   Venue
                 </label>
@@ -1763,21 +2049,41 @@ export function AdminMatchesDeskClient() {
                           type="button"
                           onClick={() => {
                             loadMatchIntoEditors(m);
-                            setTab("scorecard");
+                            setTab("squads");
                           }}
-                          className="min-h-[38px] rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-bold text-emerald-200 hover:bg-emerald-500/25"
+                          className="min-h-[38px] rounded-lg border border-sky-500/40 bg-sky-500/15 px-2.5 py-1 text-[11px] font-bold text-sky-200 hover:bg-sky-500/25"
                         >
-                          Scorecard
+                          1. Squads
                         </button>
                         <button
                           type="button"
                           onClick={() => {
                             loadMatchIntoEditors(m);
-                            setTab("squads");
+                            setTab("playing_xi");
                           }}
-                          className="min-h-[38px] rounded-lg border border-sky-500/40 bg-sky-500/15 px-2.5 py-1 text-[11px] font-bold text-sky-200 hover:bg-sky-500/25"
+                          className="min-h-[38px] rounded-lg border border-purple-500/40 bg-purple-500/15 px-2.5 py-1 text-[11px] font-bold text-purple-200 hover:bg-purple-500/25"
                         >
-                          Squads
+                          2. XI
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            loadMatchIntoEditors(m);
+                            setTab("scorecard");
+                          }}
+                          className="min-h-[38px] rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-bold text-emerald-200 hover:bg-emerald-500/25"
+                        >
+                          3. Scorecard
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            loadMatchIntoEditors(m);
+                            setTab("checkpoints");
+                          }}
+                          className="min-h-[38px] rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-bold text-amber-200 hover:bg-amber-500/25"
+                        >
+                          4. Overs
                         </button>
                         <button
                           type="button"
@@ -3164,6 +3470,19 @@ export function AdminMatchesDeskClient() {
                           <button
                             type="button"
                             onClick={() =>
+                              applySquadTemplate(
+                                side.sideKey,
+                                SL_T20I_SQUAD_2026,
+                                "T20I"
+                              )
+                            }
+                            className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-2 py-1 text-[10px] font-bold text-amber-200 hover:bg-amber-500/20"
+                          >
+                            Load SL T20I 2026
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
                               side.setList((prev) => [
                                 ...prev,
                                 {
@@ -3277,39 +3596,14 @@ export function AdminMatchesDeskClient() {
                           />
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-2">
-                          <input
-                            type="text"
-                            placeholder="Photo URL (or upload)..."
-                            value={side.draft.avatarUrl}
-                            onChange={(e) =>
-                              side.setDraft((d) => ({
-                                ...d,
-                                avatarUrl: e.target.value,
-                              }))
-                            }
-                            className="min-w-[160px] flex-1 rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-[11px] text-slate-200"
-                          />
-                          <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/15 px-2.5 py-1.5 text-[11px] font-bold text-sky-200 hover:bg-sky-500/25">
-                            <Upload className="h-3 w-3" />
-                            <span>Upload Photo</span>
-                            <input
-                              type="file"
-                              accept="image/*"
-                              className="hidden"
-                              onChange={(e) => {
-                                const file = e.target.files?.[0];
-                                if (file) {
-                                  void handleUploadMemberPhoto(
-                                    side.sideKey,
-                                    "DRAFT",
-                                    file
-                                  );
-                                }
-                              }}
-                            />
-                          </label>
-                        </div>
+                        <DropzoneImageInput
+                          value={side.draft.avatarUrl}
+                          onChange={(val) =>
+                            side.setDraft((d) => ({ ...d, avatarUrl: val }))
+                          }
+                          fit="cover"
+                          placeholder="Player photo URL or drag & drop..."
+                        />
 
                         <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                           <div className="flex items-center gap-3">
@@ -3536,40 +3830,23 @@ export function AdminMatchesDeskClient() {
                                 }
                                 className="w-12 rounded-lg border border-slate-800/80 bg-slate-900 px-2 py-1 text-center text-[11px] text-slate-200 placeholder:text-slate-600"
                               />
-                              <input
-                                type="text"
-                                value={player.avatarUrl ?? ""}
-                                placeholder="Optional avatar/photo URL..."
-                                onChange={(e) =>
-                                  side.setList((prev) =>
-                                    prev.map((p, i) =>
-                                      i === idx
-                                        ? { ...p, avatarUrl: e.target.value }
-                                        : p
+                              <div className="min-w-[180px] flex-1">
+                                <DropzoneImageInput
+                                  value={player.avatarUrl ?? ""}
+                                  onChange={(val) =>
+                                    side.setList((prev) =>
+                                      prev.map((p, i) =>
+                                        i === idx
+                                          ? { ...p, avatarUrl: val }
+                                          : p
+                                      )
                                     )
-                                  )
-                                }
-                                className="min-w-[140px] flex-1 rounded-lg border border-slate-800/80 bg-slate-900 px-2.5 py-1 text-[11px] text-slate-300 placeholder:text-slate-600"
-                              />
-                              <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] font-bold text-sky-300 hover:border-sky-400">
-                                <Upload className="h-3 w-3" />
-                                <span>Photo</span>
-                                <input
-                                  type="file"
-                                  accept="image/*"
-                                  className="hidden"
-                                  onChange={(e) => {
-                                    const file = e.target.files?.[0];
-                                    if (file) {
-                                      void handleUploadMemberPhoto(
-                                        side.sideKey,
-                                        idx,
-                                        file
-                                      );
-                                    }
-                                  }}
+                                  }
+                                  fit="cover"
+                                  compact
+                                  placeholder="Drop player photo or paste URL..."
                                 />
-                              </label>
+                              </div>
                             </div>
                           </div>
                         ))}
@@ -3660,21 +3937,23 @@ export function AdminMatchesDeskClient() {
                                 }
                                 className="rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1 text-xs text-slate-200 sm:col-span-4"
                               />
-                              <input
-                                type="text"
-                                placeholder="Avatar URL (optional)"
-                                value={member.avatarUrl ?? ""}
-                                onChange={(e) =>
-                                  stSide.setStaffList((prev) =>
-                                    prev.map((m, idx) =>
-                                      idx === si
-                                        ? { ...m, avatarUrl: e.target.value }
-                                        : m
+                              <div className="sm:col-span-3">
+                                <DropzoneImageInput
+                                  value={member.avatarUrl ?? ""}
+                                  onChange={(val) =>
+                                    stSide.setStaffList((prev) =>
+                                      prev.map((m, idx) =>
+                                        idx === si
+                                          ? { ...m, avatarUrl: val }
+                                          : m
+                                      )
                                     )
-                                  )
-                                }
-                                className="rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1 text-xs text-slate-300 sm:col-span-3"
-                              />
+                                  }
+                                  fit="cover"
+                                  compact
+                                  placeholder="Photo URL or drop..."
+                                />
+                              </div>
                               <button
                                 type="button"
                                 aria-label="Remove support staff"
@@ -3696,6 +3975,521 @@ export function AdminMatchesDeskClient() {
                 </div>
               )}
             </form>
+          )}
+        </div>
+      )}
+
+      {/* TAB 2: PLAYING XI MULTI-SELECT PICKER */}
+      {tab === "playing_xi" && (
+        <div className="space-y-4">
+          {matches.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-slate-800 bg-slate-900/60 p-8 text-center text-xs text-slate-400">
+              Add a fixture first in <strong>0. Fixtures &amp; Series</strong>{" "}
+              before picking Playing XI.
+            </div>
+          ) : (
+            <form onSubmit={handleSaveSquads} className="space-y-4">
+              <div className="flex flex-col gap-3 rounded-2xl border border-slate-800 bg-slate-900/75 p-5 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex-1">
+                  <label className="text-[11px] font-semibold text-slate-400">
+                    Select Match for Playing XI
+                  </label>
+                  <select
+                    value={selectedMatch?.id ?? ""}
+                    onChange={(e) => {
+                      const found = matches.find(
+                        (m) => m.id === e.target.value
+                      );
+                      if (found) loadMatchIntoEditors(found);
+                    }}
+                    className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs font-bold text-white focus:border-emerald-400 focus:outline-none"
+                  >
+                    {matches.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.teamACode} vs {m.teamBCode} — {m.seriesName} (
+                        {m.matchTitle})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2.5 text-xs font-bold text-emerald-200">
+                  <input
+                    type="checkbox"
+                    checked={squadDeclared}
+                    onChange={(e) => setSquadDeclared(e.target.checked)}
+                    className="h-4 w-4 rounded accent-emerald-500"
+                  />
+                  Squad &amp; XI Declared (Visible Publicly)
+                </label>
+
+                <button
+                  type="submit"
+                  disabled={savingSquads}
+                  className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-black text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+                >
+                  <Save className="h-4 w-4" />
+                  {savingSquads ? "Saving XI..." : "Save Playing XI"}
+                </button>
+              </div>
+
+              {selectedMatch && (
+                <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                  {(
+                    [
+                      {
+                        sideKey: "A" as const,
+                        label: `${selectedMatch.teamAName} (${selectedMatch.teamACode})`,
+                        pool: teamASquad,
+                        setPool: setTeamASquad,
+                        xiIds: playingXIA,
+                        captainId: playingXICaptainA,
+                        setCaptainId: setPlayingXICaptainA,
+                        keeperId: playingXIKeeperA,
+                        setKeeperId: setPlayingXIKeeperA,
+                      },
+                      {
+                        sideKey: "B" as const,
+                        label: `${selectedMatch.teamBName} (${selectedMatch.teamBCode})`,
+                        pool: teamBSquad,
+                        setPool: setTeamBSquad,
+                        xiIds: playingXIB,
+                        captainId: playingXICaptainB,
+                        setCaptainId: setPlayingXICaptainB,
+                        keeperId: playingXIKeeperB,
+                        setKeeperId: setPlayingXIKeeperB,
+                      },
+                    ] as const
+                  ).map((side) => (
+                    <div
+                      key={side.sideKey}
+                      className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/75 p-4"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2.5">
+                        <div>
+                          <h3 className="text-sm font-black text-white">
+                            {side.label}
+                          </h3>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-2">
+                            <span
+                              className={`text-xs font-extrabold ${
+                                side.xiIds.length === 11
+                                  ? "text-emerald-300"
+                                  : "text-amber-300"
+                              }`}
+                            >
+                              Playing XI: {side.xiIds.length} / 11
+                            </span>
+                            {side.xiIds.length !== 11 && (
+                              <span className="rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-black uppercase text-amber-200">
+                                {side.xiIds.length < 11
+                                  ? `Select ${11 - side.xiIds.length} more`
+                                  : `Remove ${side.xiIds.length - 11}`}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => setTab("squads")}
+                          className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-[11px] font-bold text-sky-300 hover:border-sky-400"
+                        >
+                          Edit Squad Pool →
+                        </button>
+                      </div>
+
+                      {side.pool.length === 0 ? (
+                        <div className="rounded-xl border border-dashed border-slate-800 p-6 text-center text-xs text-slate-400">
+                          No players in {side.label} pool yet. Add players or
+                          load a preset in <strong>1. Squads</strong>.
+                        </div>
+                      ) : (
+                        <>
+                          <div className="grid grid-cols-1 gap-2 rounded-xl border border-slate-800 bg-slate-950/60 p-2.5 sm:grid-cols-2">
+                            <div>
+                              <label className="text-[10px] font-bold text-amber-300">
+                                Captain (C)
+                              </label>
+                              <select
+                                value={side.captainId}
+                                onChange={(e) =>
+                                  side.setCaptainId(e.target.value)
+                                }
+                                className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-[11px] text-white"
+                              >
+                                <option value="">-- Select Captain --</option>
+                                {side.pool.map((p) => (
+                                  <option key={p.id} value={p.id}>
+                                    {p.name}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                            <div>
+                              <label className="text-[10px] font-bold text-purple-300">
+                                Wicketkeeper (WK)
+                              </label>
+                              <select
+                                value={side.keeperId}
+                                onChange={(e) =>
+                                  side.setKeeperId(e.target.value)
+                                }
+                                className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-[11px] text-white"
+                              >
+                                <option value="">-- Select Keeper --</option>
+                                {side.pool.map((p) => (
+                                  <option key={p.id} value={p.id}>
+                                    {p.name}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          </div>
+
+                          <div className="max-h-[420px] space-y-1.5 overflow-y-auto pr-1">
+                            {side.pool.map((player, pIdx) => {
+                              const checked = side.xiIds.includes(player.id);
+                              return (
+                                <div
+                                  key={player.id}
+                                  className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs transition ${
+                                    checked
+                                      ? "border-emerald-500/45 bg-emerald-500/10"
+                                      : "border-slate-800 bg-slate-950/70"
+                                  }`}
+                                >
+                                  <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5">
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      onChange={() =>
+                                        togglePlayingXIMember(
+                                          side.sideKey,
+                                          player.id
+                                        )
+                                      }
+                                      className="h-4 w-4 shrink-0 accent-emerald-500"
+                                    />
+                                    {player.avatarUrl ? (
+                                      // eslint-disable-next-line @next/next/no-img-element
+                                      <img
+                                        src={player.avatarUrl}
+                                        alt={player.name}
+                                        className="h-7 w-7 shrink-0 rounded-full border border-slate-700 object-cover"
+                                      />
+                                    ) : (
+                                      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-slate-700 bg-slate-900 text-[10px] font-black text-slate-300">
+                                        {player.jerseyNumber ||
+                                          player.name.slice(0, 2).toUpperCase()}
+                                      </span>
+                                    )}
+                                    <div className="min-w-0">
+                                      <div className="truncate font-bold text-white">
+                                        {player.name}
+                                        {side.captainId === player.id && (
+                                          <span className="ml-1 text-amber-300">
+                                            (C)
+                                          </span>
+                                        )}
+                                        {side.keeperId === player.id && (
+                                          <span className="ml-1 text-purple-300">
+                                            (WK)
+                                          </span>
+                                        )}
+                                        {player.isViceCaptain && (
+                                          <span className="ml-1 text-sky-300">
+                                            (VC)
+                                          </span>
+                                        )}
+                                      </div>
+                                      <div className="text-[10px] text-slate-400">
+                                        {player.role}
+                                      </div>
+                                    </div>
+                                  </label>
+
+                                  <label className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[10px] font-bold text-sky-300">
+                                    <input
+                                      type="checkbox"
+                                      checked={Boolean(player.isViceCaptain)}
+                                      onChange={(e) =>
+                                        side.setPool((prev) =>
+                                          prev.map((p, i) =>
+                                            i === pIdx
+                                              ? {
+                                                  ...p,
+                                                  isViceCaptain:
+                                                    e.target.checked,
+                                                }
+                                              : p
+                                          )
+                                        )
+                                      }
+                                    />
+                                    VC
+                                  </label>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </form>
+          )}
+        </div>
+      )}
+
+      {/* TAB 4: OVER CHECKPOINTS (15 / 20 / 30 OV) */}
+      {tab === "checkpoints" && (
+        <div className="space-y-4">
+          {matches.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-slate-800 bg-slate-900/60 p-8 text-center text-xs text-slate-400">
+              Add a fixture first in <strong>0. Fixtures &amp; Series</strong>{" "}
+              before logging over checkpoints.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+              <form
+                onSubmit={handleSaveCheckpointEntry}
+                className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/75 p-5 lg:col-span-5"
+              >
+                <div>
+                  <h2 className="text-base font-black text-white">
+                    Log Over Checkpoint
+                  </h2>
+                  <p className="mt-0.5 text-xs text-slate-400">
+                    Record quick milestone snapshots after 15, 20, 30, 40, or 50
+                    overs while following ball-by-ball action.
+                  </p>
+                </div>
+
+                <div>
+                  <label className="text-[11px] font-semibold text-slate-400">
+                    Select Match
+                  </label>
+                  <select
+                    value={selectedMatch?.id ?? ""}
+                    onChange={(e) => {
+                      const found = matches.find(
+                        (m) => m.id === e.target.value
+                      );
+                      if (found) loadMatchIntoEditors(found);
+                    }}
+                    className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs font-bold text-white focus:border-emerald-400 focus:outline-none"
+                  >
+                    {matches.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        [{m.status}] {m.teamACode} vs {m.teamBCode} —{" "}
+                        {m.matchTitle}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* One-click Over Preset Buttons */}
+                <div>
+                  <label className="text-[11px] font-semibold text-slate-400">
+                    Quick Over Presets
+                  </label>
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    {[15, 20, 30, 40, 50].map((presetOv) => (
+                      <button
+                        key={presetOv}
+                        type="button"
+                        onClick={() => setCpOver(presetOv)}
+                        className={`cursor-pointer rounded-xl border px-3 py-1.5 text-xs font-extrabold transition ${
+                          cpOver === presetOv
+                            ? "border-amber-400 bg-amber-500/20 text-amber-200"
+                            : "border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-500"
+                        }`}
+                      >
+                        {presetOv} Ov
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-[11px] font-semibold text-slate-400">
+                      Innings
+                    </label>
+                    <select
+                      value={cpInningsIndex}
+                      onChange={(e) =>
+                        setCpInningsIndex(Number(e.target.value) || 0)
+                      }
+                      className="mt-1 w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs font-bold text-white"
+                    >
+                      <option value={0}>
+                        1st Innings ({selectedMatch?.teamACode ?? "Team A"})
+                      </option>
+                      <option value={1}>
+                        2nd Innings ({selectedMatch?.teamBCode ?? "Team B"})
+                      </option>
+                      <option value={2}>3rd Innings (Test)</option>
+                      <option value={3}>4th Innings (Test)</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="text-[11px] font-semibold text-slate-400">
+                      Over Number *
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={200}
+                      required
+                      value={cpOver}
+                      onChange={(e) => setCpOver(Number(e.target.value) || 0)}
+                      className="mt-1 w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs font-bold text-amber-300"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="text-[11px] font-semibold text-slate-400">
+                      Team Score *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="e.g. 112/2"
+                      value={cpTeamScore}
+                      onChange={(e) => setCpTeamScore(e.target.value)}
+                      className="mt-1 w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs font-bold text-emerald-300"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="text-[11px] font-semibold text-slate-400">
+                      Wickets Lost
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={10}
+                      value={cpWickets}
+                      onChange={(e) =>
+                        setCpWickets(
+                          Math.min(10, Math.max(0, Number(e.target.value) || 0))
+                        )
+                      }
+                      className="mt-1 w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs font-bold text-white"
+                    />
+                  </div>
+
+                  <div className="col-span-2">
+                    <label className="text-[11px] font-semibold text-slate-400">
+                      Run Rate (optional)
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g. 7.47"
+                      value={cpRunRate}
+                      onChange={(e) => setCpRunRate(e.target.value)}
+                      className="mt-1 w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white"
+                    />
+                  </div>
+
+                  <div className="col-span-2">
+                    <label className="text-[11px] font-semibold text-slate-400">
+                      Milestone / Partnership Note
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g. Rohit 62*(44), Gill 38*(36) — strong powerplay start"
+                      value={cpNote}
+                      onChange={(e) => setCpNote(e.target.value)}
+                      className="mt-1 w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white"
+                    />
+                  </div>
+                </div>
+
+                <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-sky-200">
+                  <input
+                    type="checkbox"
+                    checked={cpUpdateLiveNote}
+                    onChange={(e) => setCpUpdateLiveNote(e.target.checked)}
+                    className="h-4 w-4 accent-sky-500"
+                  />
+                  Also update match Live Snapshot Note
+                </label>
+
+                <button
+                  type="submit"
+                  disabled={savingCheckpoints}
+                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-black text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+                >
+                  <Save className="h-4 w-4" />
+                  {savingCheckpoints
+                    ? "Saving Checkpoint..."
+                    : `Save ${cpOver} Ov Checkpoint`}
+                </button>
+              </form>
+
+              <div className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/75 p-5 lg:col-span-7">
+                <h2 className="text-base font-bold text-white">
+                  Saved Over Checkpoints ({checkpoints.length})
+                </h2>
+
+                {checkpoints.length === 0 ? (
+                  <p className="rounded-xl border border-dashed border-slate-800 py-10 text-center text-xs text-slate-500">
+                    No over checkpoints logged for this match yet. Select a
+                    preset like 15 Ov or 20 Ov on the left to post a quick
+                    update.
+                  </p>
+                ) : (
+                  <div className="space-y-2.5">
+                    {checkpoints.map((cp, idx) => (
+                      <div
+                        key={`${cp.inningsIndex}-${cp.over}-${idx}`}
+                        className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/75 p-3.5"
+                      >
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="rounded-md border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[11px] font-black text-amber-200">
+                              Inn {cp.inningsIndex + 1} • {cp.over} Ov
+                            </span>
+                            <span className="font-mono text-sm font-black text-emerald-300">
+                              {cp.teamScore}
+                            </span>
+                            {cp.runRate && (
+                              <span className="text-[11px] font-semibold text-slate-400">
+                                RR {cp.runRate}
+                              </span>
+                            )}
+                          </div>
+                          {cp.note && (
+                            <p className="mt-1 text-xs text-slate-300">
+                              {cp.note}
+                            </p>
+                          )}
+                          <p className="mt-0.5 text-[10px] text-slate-500">
+                            Updated {new Date(cp.updatedAt).toLocaleString()}
+                          </p>
+                        </div>
+
+                        <button
+                          type="button"
+                          aria-label="Delete checkpoint"
+                          disabled={savingCheckpoints}
+                          onClick={() => handleDeleteCheckpoint(idx)}
+                          className="rounded-lg border border-slate-700 bg-slate-900 p-2 text-slate-400 hover:border-rose-500/50 hover:text-rose-300"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
           )}
         </div>
       )}

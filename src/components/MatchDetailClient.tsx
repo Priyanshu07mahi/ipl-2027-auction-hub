@@ -85,6 +85,40 @@ function PersonAvatar({
   );
 }
 
+function MatchTeamLogo({
+  code,
+  logoUrl,
+  tone = "sky",
+}: {
+  code: string;
+  logoUrl?: string;
+  tone?: "sky" | "amber";
+}) {
+  const [err, setErr] = useState(false);
+  if (logoUrl?.trim() && !err) {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={logoUrl.trim()}
+        alt={code}
+        onError={() => setErr(true)}
+        className="h-8 w-8 shrink-0 rounded-lg border border-slate-700 bg-slate-950 object-contain p-0.5"
+      />
+    );
+  }
+  return (
+    <span
+      className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border text-[11px] font-black ${
+        tone === "sky"
+          ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
+          : "border-amber-400/50 bg-amber-500/20 text-amber-100"
+      }`}
+    >
+      {code}
+    </span>
+  );
+}
+
 function resolveTeamSquadSplit(
   members: MatchSquadMember[],
   poolMembers?: MatchSquadMember[],
@@ -374,8 +408,24 @@ export function MatchDetailClient() {
               </span>
             </div>
 
-            <h1 className="mt-2 text-xl font-black text-white sm:text-2xl">
-              {match.teamAName} vs {match.teamBName}
+            <h1 className="mt-2 flex flex-wrap items-center gap-2.5 text-xl font-black text-white sm:text-2xl">
+              <span className="inline-flex items-center gap-2">
+                <MatchTeamLogo
+                  code={match.teamACode}
+                  logoUrl={match.teamALogoUrl}
+                  tone="sky"
+                />
+                <span>{match.teamAName}</span>
+              </span>
+              <span className="text-sm font-bold text-slate-400">vs</span>
+              <span className="inline-flex items-center gap-2">
+                <MatchTeamLogo
+                  code={match.teamBCode}
+                  logoUrl={match.teamBLogoUrl}
+                  tone="amber"
+                />
+                <span>{match.teamBName}</span>
+              </span>
             </h1>
 
             <div className="mt-2 flex flex-wrap items-center gap-4 text-xs text-slate-400">
@@ -637,6 +687,39 @@ export function MatchDetailClient() {
                           })}
                         </div>
                       </div>
+
+                      {/* Over Checkpoints Strip (15 / 20 / 30 Ov milestones) */}
+                      {match.checkpoints && match.checkpoints.length > 0 && (
+                        <div className="rounded-2xl border border-amber-500/30 bg-amber-950/20 p-3.5">
+                          <div className="mb-2 flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-amber-300">
+                            <Clock className="h-3.5 w-3.5" />
+                            <span>Over Checkpoints</span>
+                          </div>
+                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                            {match.checkpoints.map((cp, idx) => (
+                              <div
+                                key={`${cp.inningsIndex}-${cp.over}-${idx}`}
+                                className="rounded-xl border border-slate-800 bg-slate-950/75 px-3 py-2 text-xs"
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="font-extrabold text-amber-200">
+                                    Inn {cp.inningsIndex + 1} • {cp.over} Ov
+                                  </span>
+                                  <span className="font-mono font-black text-emerald-300">
+                                    {cp.teamScore}
+                                    {cp.runRate ? ` (RR ${cp.runRate})` : ""}
+                                  </span>
+                                </div>
+                                {cp.note && (
+                                  <p className="mt-1 text-[11px] text-slate-300">
+                                    {cp.note}
+                                  </p>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
 
                       {/* Innings Card */}
                       <div className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/80 shadow-[0_10px_32px_rgba(0,0,0,0.45)]">
@@ -1095,9 +1178,11 @@ export function MatchDetailClient() {
                   {/* Soft Mint / Emerald Header Strip */}
                   <div className="flex items-center justify-between rounded-2xl border border-emerald-500/30 bg-emerald-950/45 px-4 py-3">
                     <div className="flex items-center gap-2.5">
-                      <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-sky-400/50 bg-sky-500/20 text-[11px] font-black text-sky-100">
-                        {match.teamACode}
-                      </span>
+                      <MatchTeamLogo
+                        code={match.teamACode}
+                        logoUrl={match.teamALogoUrl}
+                        tone="sky"
+                      />
                       <div>
                         <div className="text-sm font-black text-white">
                           {match.teamAName}
@@ -1127,9 +1212,11 @@ export function MatchDetailClient() {
                               : "TBA"}
                         </div>
                       </div>
-                      <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-amber-400/50 bg-amber-500/20 text-[11px] font-black text-amber-100">
-                        {match.teamBCode}
-                      </span>
+                      <MatchTeamLogo
+                        code={match.teamBCode}
+                        logoUrl={match.teamBLogoUrl}
+                        tone="amber"
+                      />
                     </div>
                   </div>
 
