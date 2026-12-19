@@ -121,6 +121,52 @@ export interface MatchCheckpoint {
   updatedAt: string;
 }
 
+export interface MatchTossInfo {
+  winnerSide: "A" | "B";
+  decision: "BAT" | "BOWL";
+  summary?: string;
+}
+
+export interface MatchLiveStrip {
+  strikerName?: string;
+  nonStrikerName?: string;
+  bowlerName?: string;
+  recentBalls?: string[];
+  targetRuns?: number;
+  requiredRunRate?: string;
+  projectedScore?: string;
+}
+
+export type MatchCommentaryKind =
+  | "ball"
+  | "over"
+  | "wicket"
+  | "milestone"
+  | "drs"
+  | "note";
+
+export interface MatchCommentaryEntry {
+  id: string;
+  over: string;
+  kind: MatchCommentaryKind;
+  text: string;
+  createdAt: string;
+}
+
+export interface MatchDrsReviews {
+  teamA: number;
+  teamB: number;
+  totalPerTeam?: number;
+}
+
+export interface MatchOfficialsInfo {
+  umpires?: string;
+  tvUmpire?: string;
+  referee?: string;
+  pitchReport?: string;
+  weather?: string;
+}
+
 export interface CricketMatchDoc {
   id: string;
   seriesName: string;
@@ -161,6 +207,11 @@ export interface CricketMatchDoc {
   supportStaffA?: MatchSupportStaffMember[];
   supportStaffB?: MatchSupportStaffMember[];
   checkpoints?: MatchCheckpoint[];
+  toss?: MatchTossInfo;
+  liveStrip?: MatchLiveStrip;
+  commentaryFeed?: MatchCommentaryEntry[];
+  drsReviews?: MatchDrsReviews;
+  matchOfficials?: MatchOfficialsInfo;
   createdAt: number;
   updatedAt: number;
 }

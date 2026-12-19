@@ -4,13 +4,16 @@ import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import {
+  Activity,
   ArrowLeft,
   Award,
+  BarChart3,
   Calendar,
   Clock,
   Flag,
   Info,
   MapPin,
+  Radio,
   Shield,
   Trophy,
   Users,
@@ -40,7 +43,7 @@ import { PortalNavMenu } from "@/components/PortalNavMenu";
 import { SeasonCountdownBanner } from "@/components/SeasonCountdownBanner";
 import { TradeSpotlightBanner } from "@/components/TradeSpotlightBanner";
 
-type DetailTab = "summary" | "scorecard" | "squads";
+type DetailTab = "live" | "summary" | "scorecard" | "squads" | "graphs";
 
 function ordinalInningsLabel(num: number): string {
   if (num === 1) return "1st Inn";
@@ -578,9 +581,9 @@ export function MatchDetailClient() {
                 {match.resultSummary}
               </div>
             )}
-            {match.tossSummary && (
+            {(match.toss?.summary || match.tossSummary) && (
               <p className="mt-2 text-xs text-slate-300">
-                <strong>Toss:</strong> {match.tossSummary}
+                <strong>Toss:</strong> {match.toss?.summary || match.tossSummary}
               </p>
             )}
             {match.playerOfTheMatch && (
@@ -590,13 +593,15 @@ export function MatchDetailClient() {
               </div>
             )}
 
-            {/* Tabs: Summary / Info, Scorecard, Squads */}
+            {/* Tabs: Live, Summary / Info, Scorecard, Squads, Graphs */}
             <div className="mt-5 flex flex-wrap gap-2 border-t border-slate-800 pt-4">
               {(
                 [
+                  { id: "live", label: "Live", icon: Radio },
                   { id: "summary", label: "Summary / Info", icon: Info },
                   { id: "scorecard", label: "Scorecard", icon: Trophy },
                   { id: "squads", label: "Squads", icon: Users },
+                  { id: "graphs", label: "Graphs", icon: BarChart3 },
                 ] as const
               ).map((tab) => {
                 const Icon = tab.icon;
@@ -619,6 +624,229 @@ export function MatchDetailClient() {
               })}
             </div>
           </section>
+
+          {/* TAB: LIVE */}
+          {activeTab === "live" && (() => {
+            const strip = match.liveStrip;
+            const hasStrip = Boolean(
+              strip?.strikerName ||
+                strip?.nonStrikerName ||
+                strip?.bowlerName ||
+                (strip?.recentBalls && strip.recentBalls.length > 0) ||
+                strip?.targetRuns ||
+                strip?.requiredRunRate ||
+                strip?.projectedScore
+            );
+            const drs = match.drsReviews;
+            const drsTotal = drs?.totalPerTeam ?? 2;
+            const checkpoints = [...(match.checkpoints ?? [])].sort(
+              (a, b) => a.inningsIndex - b.inningsIndex || a.over - b.over
+            );
+            const commentary = match.commentaryFeed ?? [];
+
+            return (
+              <section className="space-y-4">
+                {/* Striker / Non-Striker / Bowler & Target Strip */}
+                <div className="rounded-2xl border border-slate-800/85 bg-slate-900/75 p-4 backdrop-blur-md sm:p-5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="flex items-center gap-2 text-sm font-black uppercase tracking-wider text-white">
+                      <Activity className="h-4 w-4 text-rose-400" />
+                      <span>Live Match Center</span>
+                    </h2>
+                    {drs && (
+                      <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
+                        <span className="rounded-lg border border-sky-500/35 bg-sky-500/10 px-2.5 py-1 text-sky-200">
+                          {match.teamACode} DRS: {drs.teamA}/{drsTotal}
+                        </span>
+                        <span className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-1 text-amber-200">
+                          {match.teamBCode} DRS: {drs.teamB}/{drsTotal}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  {!hasStrip ? (
+                    <div className="mt-3 rounded-xl border border-dashed border-slate-800 bg-slate-950/60 p-5 text-center text-xs text-slate-400">
+                      Live batter/bowler strip has not been updated yet for this match.
+                    </div>
+                  ) : (
+                    <div className="mt-3 space-y-3">
+                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                        <div className="rounded-xl border border-emerald-500/30 bg-emerald-950/20 p-3">
+                          <div className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-300">
+                            Striker *
+                          </div>
+                          <div className="mt-0.5 truncate text-sm font-black text-white">
+                            {strip?.strikerName || "—"}
+                          </div>
+                        </div>
+                        <div className="rounded-xl border border-slate-800 bg-slate-950/75 p-3">
+                          <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                            Non-Striker
+                          </div>
+                          <div className="mt-0.5 truncate text-sm font-bold text-slate-200">
+                            {strip?.nonStrikerName || "—"}
+                          </div>
+                        </div>
+                        <div className="rounded-xl border border-sky-500/30 bg-sky-950/20 p-3">
+                          <div className="text-[10px] font-extrabold uppercase tracking-wider text-sky-300">
+                            Bowling
+                          </div>
+                          <div className="mt-0.5 truncate text-sm font-black text-white">
+                            {strip?.bowlerName || "—"}
+                          </div>
+                        </div>
+                      </div>
+
+                      {(strip?.targetRuns ||
+                        strip?.requiredRunRate ||
+                        strip?.projectedScore) && (
+                        <div className="flex flex-wrap gap-2 text-xs font-bold">
+                          {typeof strip?.targetRuns === "number" &&
+                            strip.targetRuns > 0 && (
+                              <span className="rounded-lg border border-amber-500/35 bg-amber-500/15 px-3 py-1 text-amber-200">
+                                Target: {strip.targetRuns}
+                              </span>
+                            )}
+                          {strip?.requiredRunRate && (
+                            <span className="rounded-lg border border-rose-500/35 bg-rose-500/15 px-3 py-1 text-rose-200">
+                              RRR: {strip.requiredRunRate}
+                            </span>
+                          )}
+                          {strip?.projectedScore && (
+                            <span className="rounded-lg border border-emerald-500/35 bg-emerald-500/15 px-3 py-1 text-emerald-200">
+                              Projected: {strip.projectedScore}
+                            </span>
+                          )}
+                        </div>
+                      )}
+
+                      {strip?.recentBalls && strip.recentBalls.length > 0 && (
+                        <div className="rounded-xl border border-slate-800 bg-slate-950/75 p-3">
+                          <div className="mb-2 text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                            Recent Balls
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {strip.recentBalls.map((ball, i) => {
+                              const upper = ball.trim().toUpperCase();
+                              const isWicket = upper === "W" || upper.startsWith("W");
+                              const isSix = upper === "6";
+                              const isFour = upper === "4";
+                              const isExtra =
+                                upper.includes("WD") || upper.includes("NB");
+                              const chipClass = isWicket
+                                ? "border-rose-400 bg-rose-600 text-white"
+                                : isSix
+                                  ? "border-amber-400 bg-amber-500 text-slate-950"
+                                  : isFour
+                                    ? "border-emerald-400 bg-emerald-600 text-white"
+                                    : isExtra
+                                      ? "border-sky-500/50 bg-sky-500/20 text-sky-200"
+                                      : "border-slate-700 bg-slate-900 text-slate-200";
+                              return (
+                                <span
+                                  key={`${i}-${ball}`}
+                                  className={`inline-flex h-8 min-w-[2rem] items-center justify-center rounded-full border px-2 font-mono text-xs font-black ${chipClass}`}
+                                >
+                                  {ball}
+                                </span>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Over Checkpoints */}
+                {checkpoints.length > 0 && (
+                  <div className="rounded-2xl border border-slate-800/85 bg-slate-900/75 p-4 backdrop-blur-md sm:p-5">
+                    <h3 className="text-xs font-black uppercase tracking-wider text-amber-300">
+                      Over Checkpoints
+                    </h3>
+                    <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                      {checkpoints.map((cp, idx) => {
+                        const inn = match.innings[cp.inningsIndex];
+                        const teamLabel =
+                          inn?.battingTeamCode || `Inn ${cp.inningsIndex + 1}`;
+                        return (
+                          <div
+                            key={`${cp.inningsIndex}-${cp.over}-${idx}`}
+                            className="rounded-xl border border-slate-800 bg-slate-950/75 p-3 text-xs"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-extrabold text-amber-300">
+                                {teamLabel} • {cp.over} Ov
+                              </span>
+                              <span className="font-mono text-sm font-black text-white">
+                                {cp.teamScore}
+                              </span>
+                            </div>
+                            <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+                              <span>Wickets: {cp.wickets}</span>
+                              {cp.runRate && <span>RR: {cp.runRate}</span>}
+                            </div>
+                            {cp.note && (
+                              <p className="mt-1 text-[11px] font-medium text-slate-300">
+                                {cp.note}
+                              </p>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* Commentary Feed */}
+                <div className="rounded-2xl border border-slate-800/85 bg-slate-900/75 p-4 backdrop-blur-md sm:p-5">
+                  <h3 className="text-xs font-black uppercase tracking-wider text-sky-300">
+                    Commentary Feed
+                  </h3>
+                  {commentary.length === 0 ? (
+                    <div className="mt-3 rounded-xl border border-dashed border-slate-800 bg-slate-950/60 p-6 text-center text-xs text-slate-400">
+                      No commentary entries posted yet. Updates pushed from the
+                      Matches Admin Desk appear here in real time.
+                    </div>
+                  ) : (
+                    <div className="mt-3 space-y-2">
+                      {commentary.map((item) => {
+                        const kindBadge =
+                          item.kind === "wicket"
+                            ? "border-rose-500/45 bg-rose-500/20 text-rose-200"
+                            : item.kind === "milestone"
+                              ? "border-amber-500/45 bg-amber-500/20 text-amber-200"
+                              : item.kind === "drs"
+                                ? "border-sky-500/45 bg-sky-500/20 text-sky-200"
+                                : "border-slate-700 bg-slate-900 text-slate-300";
+                        return (
+                          <div
+                            key={item.id}
+                            className="flex items-start gap-3 rounded-xl border border-slate-800 bg-slate-950/75 px-3.5 py-2.5 text-xs"
+                          >
+                            <div className="shrink-0 space-y-1 text-center">
+                              <div className="font-mono text-[11px] font-black text-amber-300">
+                                {item.over || "—"}
+                              </div>
+                              <span
+                                className={`inline-block rounded border px-1.5 py-0.5 text-[9px] font-black uppercase ${kindBadge}`}
+                              >
+                                {item.kind}
+                              </span>
+                            </div>
+                            <p className="min-w-0 flex-1 leading-relaxed text-slate-200">
+                              {item.text}
+                            </p>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </section>
+            );
+          })()}
 
           {/* TAB: SUMMARY / INFO */}
           {activeTab === "summary" && (
@@ -652,7 +880,9 @@ export function MatchDetailClient() {
                 <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
                   <dt className="text-slate-400">Toss</dt>
                   <dd className="mt-0.5 font-bold text-white">
-                    {match.tossSummary || "To be updated at toss"}
+                    {match.toss?.summary ||
+                      match.tossSummary ||
+                      "To be updated at toss"}
                   </dd>
                 </div>
                 <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
@@ -663,6 +893,61 @@ export function MatchDetailClient() {
                       : "Squad TBA — awaiting admin selection"}
                   </dd>
                 </div>
+                {match.drsReviews && (
+                  <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3 sm:col-span-2">
+                    <dt className="text-slate-400">DRS Reviews Remaining</dt>
+                    <dd className="mt-1 flex flex-wrap gap-3 font-bold text-white">
+                      <span>
+                        {match.teamACode}: {match.drsReviews.teamA}/
+                        {match.drsReviews.totalPerTeam ?? 2}
+                      </span>
+                      <span>
+                        {match.teamBCode}: {match.drsReviews.teamB}/
+                        {match.drsReviews.totalPerTeam ?? 2}
+                      </span>
+                    </dd>
+                  </div>
+                )}
+                {match.matchOfficials?.umpires && (
+                  <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+                    <dt className="text-slate-400">On-field Umpires</dt>
+                    <dd className="mt-0.5 font-bold text-white">
+                      {match.matchOfficials.umpires}
+                    </dd>
+                  </div>
+                )}
+                {match.matchOfficials?.tvUmpire && (
+                  <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+                    <dt className="text-slate-400">TV Umpire</dt>
+                    <dd className="mt-0.5 font-bold text-white">
+                      {match.matchOfficials.tvUmpire}
+                    </dd>
+                  </div>
+                )}
+                {match.matchOfficials?.referee && (
+                  <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+                    <dt className="text-slate-400">Match Referee</dt>
+                    <dd className="mt-0.5 font-bold text-white">
+                      {match.matchOfficials.referee}
+                    </dd>
+                  </div>
+                )}
+                {match.matchOfficials?.weather && (
+                  <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+                    <dt className="text-slate-400">Weather</dt>
+                    <dd className="mt-0.5 font-bold text-white">
+                      {match.matchOfficials.weather}
+                    </dd>
+                  </div>
+                )}
+                {match.matchOfficials?.pitchReport && (
+                  <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3 sm:col-span-2">
+                    <dt className="text-slate-400">Pitch Report</dt>
+                    <dd className="mt-1 whitespace-pre-line font-semibold text-slate-200">
+                      {match.matchOfficials.pitchReport}
+                    </dd>
+                  </div>
+                )}
                 {match.playerOfTheMatch && (
                   <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 sm:col-span-2">
                     <dt className="text-amber-300/90">Player of the Match</dt>
@@ -1526,6 +1811,130 @@ export function MatchDetailClient() {
                 </section>
               );
             })()}
+
+          {/* TAB: GRAPHS */}
+          {activeTab === "graphs" && (() => {
+            const checkpoints = [...(match.checkpoints ?? [])].sort(
+              (a, b) => a.over - b.over || a.inningsIndex - b.inningsIndex
+            );
+            const parseScoreRuns = (teamScore: string) => {
+              const num = Number.parseInt(teamScore.split(/[/-]/)[0] ?? "", 10);
+              return Number.isFinite(num) ? Math.max(0, num) : 0;
+            };
+            const maxCheckpointRuns = checkpoints.reduce(
+              (acc, cp) => Math.max(acc, parseScoreRuns(cp.teamScore)),
+              0
+            );
+            const maxInningsRuns = match.innings.reduce(
+              (acc, inn) => Math.max(acc, inn.runs || 0),
+              0
+            );
+            const chartMax = Math.max(maxCheckpointRuns, maxInningsRuns, 1);
+
+            return (
+              <section className="space-y-4">
+                {match.innings.length === 0 && checkpoints.length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-slate-800 bg-slate-900/65 p-8 text-center text-xs text-slate-400">
+                    No innings totals or over checkpoints recorded yet. Run comparison
+                    and progression bars will appear here as soon as scoring begins.
+                  </div>
+                ) : (
+                  <>
+                    {match.innings.length > 0 && (
+                      <div className="rounded-2xl border border-slate-800/85 bg-slate-900/75 p-4 backdrop-blur-md sm:p-5">
+                        <h2 className="flex items-center gap-2 text-sm font-black uppercase tracking-wider text-white">
+                          <BarChart3 className="h-4 w-4 text-amber-400" />
+                          <span>Innings Totals &amp; Run Rate Comparison</span>
+                        </h2>
+                        <div className="mt-4 space-y-3">
+                          {match.innings.map((inn, idx) => {
+                            const pct = Math.max(
+                              6,
+                              Math.round(((inn.runs || 0) / chartMax) * 100)
+                            );
+                            const rr = computeInningsRunRate(inn.runs, inn.overs);
+                            const barColor =
+                              idx === 0
+                                ? "from-sky-500 to-emerald-400"
+                                : "from-amber-500 to-orange-400";
+                            return (
+                              <div key={inn.id} className="space-y-1">
+                                <div className="flex items-center justify-between text-xs font-bold">
+                                  <span className="text-slate-200">
+                                    {inn.battingTeamCode}{" "}
+                                    <span className="text-slate-500">
+                                      ({ordinalInningsLabel(inn.inningsNumber)})
+                                    </span>
+                                  </span>
+                                  <span className="font-mono text-white">
+                                    {inn.runs}/{inn.wickets} ({inn.overs} ov • CRR{" "}
+                                    {rr})
+                                  </span>
+                                </div>
+                                <div className="h-3 w-full overflow-hidden rounded-full bg-slate-950">
+                                  <div
+                                    className={`h-full rounded-full bg-gradient-to-r ${barColor}`}
+                                    style={{ width: `${pct}%` }}
+                                  />
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {checkpoints.length > 0 && (
+                      <div className="rounded-2xl border border-slate-800/85 bg-slate-900/75 p-4 backdrop-blur-md sm:p-5">
+                        <h3 className="text-xs font-black uppercase tracking-wider text-emerald-300">
+                          Cumulative Runs by Over Checkpoint
+                        </h3>
+                        <div className="mt-4 space-y-2.5">
+                          {checkpoints.map((cp, idx) => {
+                            const runs = parseScoreRuns(cp.teamScore);
+                            const pct = Math.max(
+                              6,
+                              Math.round((runs / chartMax) * 100)
+                            );
+                            const inn = match.innings[cp.inningsIndex];
+                            const code =
+                              inn?.battingTeamCode || `Inn ${cp.inningsIndex + 1}`;
+                            const isSecond = cp.inningsIndex === 1;
+                            return (
+                              <div
+                                key={`g-${cp.inningsIndex}-${cp.over}-${idx}`}
+                                className="space-y-1"
+                              >
+                                <div className="flex items-center justify-between text-xs">
+                                  <span className="font-bold text-slate-300">
+                                    {code} • Over {cp.over}
+                                  </span>
+                                  <span className="font-mono font-bold text-white">
+                                    {cp.teamScore}
+                                    {cp.runRate ? ` (RR ${cp.runRate})` : ""}
+                                  </span>
+                                </div>
+                                <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-950">
+                                  <div
+                                    className={`h-full rounded-full ${
+                                      isSecond
+                                        ? "bg-amber-400"
+                                        : "bg-emerald-400"
+                                    }`}
+                                    style={{ width: `${pct}%` }}
+                                  />
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </>
+                )}
+              </section>
+            );
+          })()}
         </div>
       )}
     </div>

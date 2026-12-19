@@ -18,9 +18,14 @@ import {
   MatchBatterLine,
   MatchBowlerLine,
   MatchCheckpoint,
+  MatchCommentaryEntry,
+  MatchDrsReviews,
   MatchInningsSnapshot,
+  MatchLiveStrip,
+  MatchOfficialsInfo,
   MatchSquadMember,
   MatchSupportStaffMember,
+  MatchTossInfo,
 } from "@/types/matches";
 
 export function formatDismissalLine(
@@ -1688,6 +1693,11 @@ export async function saveCricketFixture(
     ...(existing?.supportStaffA ? { supportStaffA: existing.supportStaffA } : {}),
     ...(existing?.supportStaffB ? { supportStaffB: existing.supportStaffB } : {}),
     ...(existing?.checkpoints ? { checkpoints: existing.checkpoints } : {}),
+    ...(existing?.toss ? { toss: existing.toss } : {}),
+    ...(existing?.liveStrip ? { liveStrip: existing.liveStrip } : {}),
+    ...(existing?.commentaryFeed ? { commentaryFeed: existing.commentaryFeed } : {}),
+    ...(existing?.drsReviews ? { drsReviews: existing.drsReviews } : {}),
+    ...(existing?.matchOfficials ? { matchOfficials: existing.matchOfficials } : {}),
     createdAt: existing?.createdAt ?? now,
     updatedAt: now,
   };
@@ -2081,6 +2091,112 @@ export async function saveMatchCheckpoints(
     ...(optionalLiveNote?.trim() ? { liveNote: optionalLiveNote.trim() } : {}),
     updatedAt: Date.now(),
   });
+}
+
+export function formatTossSummaryText(
+  teamAName: string,
+  teamBName: string,
+  winnerSide: "A" | "B",
+  decision: "BAT" | "BOWL"
+): string {
+  const winner = winnerSide === "A" ? teamAName.trim() : teamBName.trim();
+  const action = decision === "BAT" ? "bat" : "bowl";
+  return `${winner || (winnerSide === "A" ? "Team A" : "Team B")} won the toss and elected to ${action}`;
+}
+
+export async function saveMatchLiveCenter(
+  db: Firestore,
+  matchId: string,
+  params: {
+    toss?: MatchTossInfo;
+    tossSummary?: string;
+    liveStrip?: MatchLiveStrip;
+    commentaryFeed?: MatchCommentaryEntry[];
+    drsReviews?: MatchDrsReviews;
+    matchOfficials?: MatchOfficialsInfo;
+    liveNote?: string;
+    innings?: MatchInningsSnapshot[];
+  }
+): Promise<void> {
+  const payload: Record<string, unknown> = {
+    updatedAt: Date.now(),
+  };
+
+  if (params.toss) {
+    payload.toss = {
+      winnerSide: params.toss.winnerSide,
+      decision: params.toss.decision,
+      ...(params.toss.summary?.trim()
+        ? { summary: params.toss.summary.trim() }
+        : {}),
+    };
+  }
+  if (typeof params.tossSummary === "string") {
+    payload.tossSummary = params.tossSummary.trim();
+  }
+  if (params.liveStrip) {
+    const ls = params.liveStrip;
+    payload.liveStrip = {
+      ...(ls.strikerName?.trim() ? { strikerName: ls.strikerName.trim() } : {}),
+      ...(ls.nonStrikerName?.trim()
+        ? { nonStrikerName: ls.nonStrikerName.trim() }
+        : {}),
+      ...(ls.bowlerName?.trim() ? { bowlerName: ls.bowlerName.trim() } : {}),
+      recentBalls: (ls.recentBalls ?? [])
+        .map((b) => b.trim())
+        .filter(Boolean)
+        .slice(-18),
+      ...(typeof ls.targetRuns === "number" && ls.targetRuns > 0
+        ? { targetRuns: Math.round(ls.targetRuns) }
+        : {}),
+      ...(ls.requiredRunRate?.trim()
+        ? { requiredRunRate: ls.requiredRunRate.trim() }
+        : {}),
+      ...(ls.projectedScore?.trim()
+        ? { projectedScore: ls.projectedScore.trim() }
+        : {}),
+    };
+  }
+  if (params.commentaryFeed) {
+    payload.commentaryFeed = params.commentaryFeed
+      .filter((c) => c.text.trim().length > 0)
+      .slice(0, 80)
+      .map((c) => ({
+        id: c.id.trim() || `comm-${Date.now()}`,
+        over: c.over.trim() || "0.0",
+        kind: c.kind,
+        text: c.text.trim(),
+        createdAt: c.createdAt || new Date().toISOString(),
+      }));
+  }
+  if (params.drsReviews) {
+    payload.drsReviews = {
+      teamA: Math.max(0, Math.round(Number(params.drsReviews.teamA) || 0)),
+      teamB: Math.max(0, Math.round(Number(params.drsReviews.teamB) || 0)),
+      totalPerTeam: Math.max(
+        1,
+        Math.round(Number(params.drsReviews.totalPerTeam) || 2)
+      ),
+    };
+  }
+  if (params.matchOfficials) {
+    const mo = params.matchOfficials;
+    payload.matchOfficials = {
+      ...(mo.umpires?.trim() ? { umpires: mo.umpires.trim() } : {}),
+      ...(mo.tvUmpire?.trim() ? { tvUmpire: mo.tvUmpire.trim() } : {}),
+      ...(mo.referee?.trim() ? { referee: mo.referee.trim() } : {}),
+      ...(mo.pitchReport?.trim() ? { pitchReport: mo.pitchReport.trim() } : {}),
+      ...(mo.weather?.trim() ? { weather: mo.weather.trim() } : {}),
+    };
+  }
+  if (typeof params.liveNote === "string") {
+    payload.liveNote = params.liveNote.trim();
+  }
+  if (params.innings) {
+    payload.innings = params.innings;
+  }
+
+  await updateDoc(doc(db, "cricket_matches", matchId), payload);
 }
 
 export async function deleteCricketMatch(
