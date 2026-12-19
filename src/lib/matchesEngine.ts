@@ -4497,6 +4497,13 @@ export async function saveMatchLiveCenter(
     matchOfficials?: MatchOfficialsInfo;
     liveNote?: string;
     ballByBallNotes?: string;
+    playerOfTheMatch?: string;
+    manOfTheMatch?: MatchAwardDetails | null;
+    playerOfTheSeries?: string;
+    manOfTheSeries?: MatchAwardDetails | null;
+    matchNumber?: number;
+    seriesLength?: number;
+    isSeriesFinale?: boolean;
     innings?: MatchInningsSnapshot[];
     checkpoints?: MatchCheckpoint[];
     activeSubstituteFielders?: string[];
@@ -4753,6 +4760,29 @@ export async function saveMatchLiveCenter(
   }
   if (typeof params.ballByBallNotes === "string") {
     payload.ballByBallNotes = params.ballByBallNotes.trim();
+  }
+  if (params.manOfTheMatch !== undefined || typeof params.playerOfTheMatch === "string") {
+    const cleanMotm = sanitizeAwardDetails(params.manOfTheMatch);
+    const motmLegacyName =
+      cleanMotm?.name || (params.playerOfTheMatch ?? "").trim();
+    payload.playerOfTheMatch = motmLegacyName;
+    payload.manOfTheMatch = cleanMotm ? cleanMotm : deleteField();
+  }
+  if (params.manOfTheSeries !== undefined || typeof params.playerOfTheSeries === "string") {
+    const cleanPots = sanitizeAwardDetails(params.manOfTheSeries);
+    const potsLegacyName =
+      cleanPots?.name || (params.playerOfTheSeries ?? "").trim();
+    payload.playerOfTheSeries = potsLegacyName ? potsLegacyName : deleteField();
+    payload.manOfTheSeries = cleanPots ? cleanPots : deleteField();
+  }
+  if (typeof params.matchNumber === "number" && params.matchNumber > 0) {
+    payload.matchNumber = Math.round(params.matchNumber);
+  }
+  if (typeof params.seriesLength === "number" && params.seriesLength > 0) {
+    payload.seriesLength = Math.round(params.seriesLength);
+  }
+  if (typeof params.isSeriesFinale === "boolean") {
+    payload.isSeriesFinale = params.isSeriesFinale;
   }
   if (params.innings) {
     payload.innings = params.innings;

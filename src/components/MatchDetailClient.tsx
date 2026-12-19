@@ -2409,18 +2409,18 @@ export function MatchDetailClient() {
             )}
             {(() => {
               const seriesState = computeNextSeriesState(match, seriesMatches);
+              const isFinale = seriesState.isFinale;
               const motmName =
                 match.manOfTheMatch?.name?.trim() ||
                 match.playerOfTheMatch?.trim() ||
                 "";
-              const potsName =
-                match.manOfTheSeries?.name?.trim() ||
-                match.playerOfTheSeries?.trim() ||
-                "";
-              const showAwardCards = Boolean(motmName || potsName);
-              const showBothCards = Boolean(
-                potsName || (seriesState.isFinale && motmName)
-              );
+              const potsName = isFinale
+                ? match.manOfTheSeries?.name?.trim() ||
+                  match.playerOfTheSeries?.trim() ||
+                  ""
+                : "";
+              const showAwardCards = Boolean(motmName || (isFinale && potsName));
+              const showBothCards = Boolean(isFinale && potsName);
 
               return (
                 <>
@@ -2455,14 +2455,7 @@ export function MatchDetailClient() {
                               </div>
                               {match.manOfTheMatch?.matchContribution && (
                                 <p className="text-[11px] font-semibold text-amber-100">
-                                  <span className="text-slate-400">Match: </span>
                                   {match.manOfTheMatch.matchContribution}
-                                </p>
-                              )}
-                              {match.manOfTheMatch?.seriesContribution && (
-                                <p className="text-[11px] text-slate-300">
-                                  <span className="text-slate-400">Series: </span>
-                                  {match.manOfTheMatch.seriesContribution}
                                 </p>
                               )}
                             </div>
@@ -2495,15 +2488,8 @@ export function MatchDetailClient() {
                               <div className="truncate text-sm font-black text-white">
                                 {potsName}
                               </div>
-                              {match.manOfTheSeries?.matchContribution && (
-                                <p className="text-[11px] text-slate-300">
-                                  <span className="text-slate-400">Match: </span>
-                                  {match.manOfTheSeries.matchContribution}
-                                </p>
-                              )}
                               {match.manOfTheSeries?.seriesContribution && (
                                 <p className="text-[11px] font-semibold text-indigo-100">
-                                  <span className="text-slate-400">Series: </span>
                                   {match.manOfTheSeries.seriesContribution}
                                 </p>
                               )}
@@ -2512,24 +2498,40 @@ export function MatchDetailClient() {
                         )}
                       </div>
                     ) : (
-                      <div className="mt-2.5 inline-flex items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-bold text-amber-200">
-                        <MatchPlayerAvatar
-                          name={motmName}
-                          avatarUrl={
-                            match.manOfTheMatch?.avatarUrl ||
-                            playerAvatars.resolve(motmName)
-                          }
-                          tone="amber"
-                          sizeClass="h-6 w-6 text-[9px]"
-                        />
-                        <Award className="h-4 w-4 text-amber-400" />
-                        <span>
-                          Player of the Match: {motmName}
-                          {match.manOfTheMatch?.matchContribution
-                            ? ` — ${match.manOfTheMatch.matchContribution}`
-                            : ""}
-                        </span>
-                      </div>
+                      motmName && (
+                        <div className="mt-3 flex items-start gap-3 rounded-xl border border-amber-500/40 bg-gradient-to-br from-amber-950/35 to-slate-950/80 p-3 text-xs">
+                          <MatchPlayerAvatar
+                            name={motmName}
+                            avatarUrl={
+                              match.manOfTheMatch?.avatarUrl ||
+                              playerAvatars.resolve(motmName)
+                            }
+                            tone="amber"
+                            sizeClass="h-11 w-11 text-xs"
+                          />
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="inline-flex items-center gap-1 rounded bg-amber-400/20 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-amber-300">
+                                <Award className="h-3 w-3" />
+                                Man of the Match
+                              </span>
+                              {match.manOfTheMatch?.teamCode && (
+                                <span className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[9px] font-bold text-slate-300">
+                                  {match.manOfTheMatch.teamCode}
+                                </span>
+                              )}
+                            </div>
+                            <div className="truncate text-sm font-black text-white">
+                              {motmName}
+                            </div>
+                            {match.manOfTheMatch?.matchContribution && (
+                              <p className="text-[11px] font-semibold text-amber-100">
+                                {match.manOfTheMatch.matchContribution}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      )
                     ))}
 
                   {isSeriesWinnerBannerVisible(match, nowMs, seriesMatches) && (

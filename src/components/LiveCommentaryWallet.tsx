@@ -9,6 +9,7 @@ import {
   computeSecondInningsChaseMetrics,
   getPlayerInitials,
   isMatchWinnerBannerVisible,
+  isSeriesFinaleMatch,
   isSeriesWinnerBannerVisible,
   mergeCommentaryFeed,
   OFFICIAL_SEEDED_CRICKET_MATCHES,
@@ -143,6 +144,44 @@ export function LiveCommentaryWalletPanel({
     () => isSeriesWinnerBannerVisible(match, nowMs ?? null, matches),
     [match, nowMs, matches]
   );
+
+  const walletAwards = useMemo(() => {
+    if (!match) return null;
+    const isFinale = isSeriesFinaleMatch(match, matches);
+    const motmName =
+      match.manOfTheMatch?.name?.trim() ||
+      match.playerOfTheMatch?.trim() ||
+      "";
+    const potsName = isFinale
+      ? match.manOfTheSeries?.name?.trim() ||
+        match.playerOfTheSeries?.trim() ||
+        ""
+      : "";
+    if (!motmName && !potsName) return null;
+    return {
+      isFinale,
+      motm: motmName
+        ? {
+            name: motmName,
+            teamCode: match.manOfTheMatch?.teamCode,
+            avatarUrl:
+              match.manOfTheMatch?.avatarUrl ||
+              playerAvatars.resolve(motmName),
+            contribution: match.manOfTheMatch?.matchContribution,
+          }
+        : null,
+      pots: potsName
+        ? {
+            name: potsName,
+            teamCode: match.manOfTheSeries?.teamCode,
+            avatarUrl:
+              match.manOfTheSeries?.avatarUrl ||
+              playerAvatars.resolve(potsName),
+            contribution: match.manOfTheSeries?.seriesContribution,
+          }
+        : null,
+    };
+  }, [match, matches, playerAvatars]);
 
   const filteredItems = useMemo(() => {
     if (filter === "over_summary") {
@@ -279,6 +318,87 @@ export function LiveCommentaryWalletPanel({
               </option>
             ))}
           </select>
+        </div>
+      )}
+
+      {/* Awards Strip (MoM only on regular matches; MoM + MoS side-by-side on series finales) */}
+      {walletAwards && (
+        <div
+          className={`grid gap-2 border-b border-slate-800/80 bg-slate-950/55 px-4 py-2.5 ${
+            walletAwards.isFinale && walletAwards.pots
+              ? "grid-cols-2"
+              : "grid-cols-1"
+          }`}
+        >
+          {walletAwards.motm && (
+            <div className="flex items-center gap-2 rounded-xl border border-amber-500/35 bg-amber-950/25 p-2 text-[10px]">
+              {walletAwards.motm.avatarUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={walletAwards.motm.avatarUrl}
+                  alt={walletAwards.motm.name}
+                  className="h-8 w-8 shrink-0 rounded-full border border-amber-400/50 bg-slate-900 object-cover object-top"
+                />
+              ) : (
+                <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-amber-400/50 bg-amber-500/20 text-[9px] font-black text-amber-100">
+                  {getPlayerInitials(walletAwards.motm.name)}
+                </span>
+              )}
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1 font-black uppercase tracking-wider text-amber-300">
+                  <span>MoM</span>
+                  {walletAwards.motm.teamCode && (
+                    <span className="rounded bg-slate-900 px-1 py-0 font-mono text-[8px] text-slate-300">
+                      {walletAwards.motm.teamCode}
+                    </span>
+                  )}
+                </div>
+                <div className="truncate text-[11px] font-extrabold text-white">
+                  {walletAwards.motm.name}
+                </div>
+                {walletAwards.motm.contribution && (
+                  <div className="truncate text-[9px] text-amber-100/90">
+                    {walletAwards.motm.contribution}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {walletAwards.isFinale && walletAwards.pots && (
+            <div className="flex items-center gap-2 rounded-xl border border-indigo-400/40 bg-indigo-950/30 p-2 text-[10px]">
+              {walletAwards.pots.avatarUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={walletAwards.pots.avatarUrl}
+                  alt={walletAwards.pots.name}
+                  className="h-8 w-8 shrink-0 rounded-full border border-indigo-400/50 bg-slate-900 object-cover object-top"
+                />
+              ) : (
+                <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-indigo-400/50 bg-indigo-500/20 text-[9px] font-black text-indigo-100">
+                  {getPlayerInitials(walletAwards.pots.name)}
+                </span>
+              )}
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1 font-black uppercase tracking-wider text-indigo-200">
+                  <span>MoS</span>
+                  {walletAwards.pots.teamCode && (
+                    <span className="rounded bg-slate-900 px-1 py-0 font-mono text-[8px] text-slate-300">
+                      {walletAwards.pots.teamCode}
+                    </span>
+                  )}
+                </div>
+                <div className="truncate text-[11px] font-extrabold text-white">
+                  {walletAwards.pots.name}
+                </div>
+                {walletAwards.pots.contribution && (
+                  <div className="truncate text-[9px] text-indigo-100/90">
+                    {walletAwards.pots.contribution}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
