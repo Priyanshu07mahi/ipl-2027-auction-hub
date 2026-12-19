@@ -98,6 +98,35 @@ function parseMatchOrdinalFromTitle(title?: string): number | null {
   return null;
 }
 
+function getKnownSeriesLength(
+  match: CricketMatchDoc,
+  group: CricketMatchDoc[]
+): number {
+  const slug = getMatchSeriesSlug(match);
+  const fmt = (match.format ?? "").trim().toUpperCase();
+
+  // Known bilateral series defaults (IND vs SL 2026 ODIs & T20Is are 3-match series)
+  if (slug === "sl-in-ind-2026" && (fmt === "ODI" || fmt === "T20I")) {
+    const explicit =
+      typeof match.seriesLength === "number" && match.seriesLength >= 3
+        ? Math.round(match.seriesLength)
+        : 0;
+    return explicit || 3;
+  }
+
+  const maxGroupExplicit = group.reduce((max, m) => {
+    const len =
+      typeof m.seriesLength === "number" && m.seriesLength >= 2
+        ? Math.round(m.seriesLength)
+        : 0;
+    return Math.max(max, len);
+  }, 0);
+
+  if (maxGroupExplicit >= 2) return maxGroupExplicit;
+  if (group.length >= 3) return group.length;
+  return 0;
+}
+
 /** Detect whether a match is the finale of its series (e.g. 3rd of 3, 5th of 5, or explicit finale flag). */
 export function isSeriesFinaleMatch(
   match?: CricketMatchDoc | null,
@@ -107,28 +136,20 @@ export function isSeriesFinaleMatch(
   if (match.isSeriesFinale === true) return true;
   if (match.isSeriesFinale === false) return false;
 
-  const explicitLength =
-    typeof match.seriesLength === "number" && match.seriesLength > 0
-      ? Math.round(match.seriesLength)
-      : 0;
-  const explicitNum =
+  const group = getSameSeriesFormatMatches(match, seriesMatches);
+  const seriesLen = getKnownSeriesLength(match, group);
+  const matchNum =
     typeof match.matchNumber === "number" && match.matchNumber > 0
       ? Math.round(match.matchNumber)
       : parseMatchOrdinalFromTitle(match.matchTitle) ?? 0;
 
-  if (explicitLength > 0 && explicitNum > 0) {
-    return explicitNum >= explicitLength;
+  if (seriesLen >= 2 && matchNum > 0) {
+    return matchNum === seriesLen;
   }
 
   const lowerTitle = (match.matchTitle ?? "").toLowerCase();
   if (/\bfinal\b/.test(lowerTitle) && !/\bsemi/.test(lowerTitle)) {
     return true;
-  }
-
-  const group = getSameSeriesFormatMatches(match, seriesMatches);
-  if (group.length >= 2) {
-    const lastInGroup = group[group.length - 1];
-    if (lastInGroup.id === match.id) return true;
   }
 
   return false;
@@ -275,6 +296,7 @@ export function computeNextSeriesState(
   match: CricketMatchDoc | null | undefined,
   allMatches?: CricketMatchDoc[]
 ): {
+  seriesKey: string;
   isFinale: boolean;
   isSeriesCompleted: boolean;
   promptNextSeries: boolean;
@@ -284,6 +306,7 @@ export function computeNextSeriesState(
 } {
   if (!match) {
     return {
+      seriesKey: "",
       isFinale: false,
       isSeriesCompleted: false,
       promptNextSeries: false,
@@ -293,13 +316,9 @@ export function computeNextSeriesState(
     };
   }
 
+  const seriesKey = `${getMatchSeriesSlug(match)}::${(match.format ?? "").trim().toUpperCase()}`;
   const group = getSameSeriesFormatMatches(match, allMatches);
-  const seriesLength =
-    typeof match.seriesLength === "number" && match.seriesLength > 0
-      ? Math.round(match.seriesLength)
-      : group.length >= 2
-        ? group.length
-        : 3;
+  const seriesLength = getKnownSeriesLength(match, group) || 3;
   const matchNumber =
     typeof match.matchNumber === "number" && match.matchNumber > 0
       ? Math.round(match.matchNumber)
@@ -309,6 +328,10 @@ export function computeNextSeriesState(
   const isFinale = isSeriesFinaleMatch(match, allMatches);
   const statusUpper = String(match.status ?? "").toUpperCase();
   const isSeriesCompleted = isFinale && statusUpper === "COMPLETED";
+  const promptNextSeries =
+    isSeriesCompleted &&
+    (match.isSeriesFinale === true ||
+      (seriesLength >= 3 && matchNumber === seriesLength));
 
   const nextSeriesDefaults: NextSeriesDefaults = {
     seriesName: incrementSeriesLabel(match.seriesName),
@@ -330,9 +353,10 @@ export function computeNextSeriesState(
   };
 
   return {
+    seriesKey,
     isFinale,
     isSeriesCompleted,
-    promptNextSeries: isSeriesCompleted,
+    promptNextSeries,
     seriesLength,
     matchNumber,
     nextSeriesDefaults,
@@ -2561,6 +2585,9 @@ export const OFFICIAL_SEEDED_CRICKET_MATCHES: CricketMatchDoc[] = [
     venue: "ACA-VDCA Cricket Stadium, Visakhapatnam",
     startTimeIsoInput: "2026-12-13T13:30:00+05:30",
     status: "COMPLETED",
+    matchNumber: 1,
+    seriesLength: 3,
+    isSeriesFinale: false,
     resultSummary: "Sri Lanka won by 6 wickets",
     playerOfTheMatch: "Kusal Mendis",
     squadDeclared: true,
@@ -2672,6 +2699,9 @@ export const OFFICIAL_SEEDED_CRICKET_MATCHES: CricketMatchDoc[] = [
     venue: "M. Chinnaswamy Stadium, Bengaluru",
     startTimeIsoInput: "2026-12-16T13:30:00+05:30",
     status: "COMPLETED",
+    matchNumber: 2,
+    seriesLength: 3,
+    isSeriesFinale: false,
     resultSummary: "India won by 96 runs",
     playerOfTheMatch: "Rohit Sharma",
     squadDeclared: true,

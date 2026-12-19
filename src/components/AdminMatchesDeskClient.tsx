@@ -727,15 +727,20 @@ export function AdminMatchesDeskClient() {
     setScorePotsAvatar(m.manOfTheSeries?.avatarUrl ?? "");
     setScorePotsMatchContrib(m.manOfTheSeries?.matchContribution ?? "");
     setScorePotsSeriesContrib(m.manOfTheSeries?.seriesContribution ?? "");
+    const normalizedSeriesState = computeNextSeriesState(m, matches);
     setScoreMatchNumber(
-      typeof m.matchNumber === "number" && m.matchNumber > 0
-        ? String(m.matchNumber)
-        : ""
+      String(
+        typeof m.matchNumber === "number" && m.matchNumber > 0
+          ? m.matchNumber
+          : normalizedSeriesState.matchNumber || ""
+      )
     );
     setScoreSeriesLength(
-      typeof m.seriesLength === "number" && m.seriesLength > 0
-        ? String(m.seriesLength)
-        : ""
+      String(
+        typeof m.seriesLength === "number" && m.seriesLength >= 2
+          ? m.seriesLength
+          : normalizedSeriesState.seriesLength || ""
+      )
     );
     setScoreForceFinale(Boolean(m.isSeriesFinale));
     setScoreBallByBall(m.ballByBallNotes ?? "");
@@ -7016,9 +7021,7 @@ export function AdminMatchesDeskClient() {
                           matches
                         );
                         const showPots =
-                          seriesState.isFinale ||
-                          scoreForceFinale ||
-                          Boolean(scorePotsName.trim());
+                          seriesState.isFinale || scoreForceFinale;
                         const showNextSeriesBanner =
                           seriesState.promptNextSeries &&
                           seriesState.nextSeriesDefaults &&
