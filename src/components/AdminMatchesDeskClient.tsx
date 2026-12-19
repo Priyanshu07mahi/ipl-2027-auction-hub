@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   ClipboardList,
   Clock,
+  Copy,
   Edit3,
   ExternalLink,
   Flag,
@@ -37,14 +38,19 @@ import {
   computeBowlerEconomy,
   createBatchSeriesFixtures,
   deleteCricketMatch,
+  forceRefreshMatchSquadPreset,
+  forceReseedSl2026Matches,
   formatDismissalLine,
+  getMatchSeriesSlug,
   INDIA_ODI_SQUAD_TEMPLATE,
   INDIA_T20I_SQUAD_TEMPLATE,
   isIndiaCricketMatch,
+  resolveTeamXINames,
   saveCricketFixture,
   saveMatchCheckpoints,
   saveMatchScorecardSnapshot,
   saveMatchSquads,
+  SL_ODI_SQUAD_2026,
   SL_T20I_SQUAD_2026,
   syncOfficialCricketSchedules,
 } from "@/lib/matchesEngine";
@@ -344,6 +350,8 @@ export function AdminMatchesDeskClient() {
   const [savingFixture, setSavingFixture] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [syncingSchedules, setSyncingSchedules] = useState(false);
+  const [confirmForceReseedSl, setConfirmForceReseedSl] = useState(false);
+  const [reSeedingSl, setReSeedingSl] = useState(false);
 
   // Batch Series Creator state
   const [showBatchSeries, setShowBatchSeries] = useState(false);
@@ -439,6 +447,31 @@ export function AdminMatchesDeskClient() {
     () => matches.find((m) => m.id === selectedMatchId) ?? matches[0] ?? null,
     [matches, selectedMatchId]
   );
+
+  const previousMatchInSeries = useMemo(() => {
+    if (!selectedMatch) return null;
+    const slug = getMatchSeriesSlug(selectedMatch);
+    const sameFmt = matches
+      .filter(
+        (m) =>
+          m.id !== selectedMatch.id &&
+          getMatchSeriesSlug(m) === slug &&
+          m.format === selectedMatch.format &&
+          (m.startTimeMs || 0) < (selectedMatch.startTimeMs || 0)
+      )
+      .sort((a, b) => (b.startTimeMs || 0) - (a.startTimeMs || 0));
+    if (sameFmt.length > 0) return sameFmt[0];
+
+    const sameSeries = matches
+      .filter(
+        (m) =>
+          m.id !== selectedMatch.id &&
+          getMatchSeriesSlug(m) === slug &&
+          (m.startTimeMs || 0) < (selectedMatch.startTimeMs || 0)
+      )
+      .sort((a, b) => (b.startTimeMs || 0) - (a.startTimeMs || 0));
+    return sameSeries[0] ?? null;
+  }, [matches, selectedMatch]);
 
   function loadMatchIntoEditors(m: CricketMatchDoc) {
     setSelectedMatchId(m.id);
@@ -613,7 +646,7 @@ export function AdminMatchesDeskClient() {
       const res = await syncOfficialCricketSchedules(db);
       setNotice({
         kind: "success",
-        text: `Official schedules synced: ${res.createdCount} new fixture(s) seeded, ${res.skippedCount} existing fixture(s) preserved untouched.`,
+        text: `Official schedules synced: ${res.createdCount} new fixture(s) seeded, ${res.updatedSquadsCount} Sri Lanka squad(s) backfilled, ${res.skippedCount} existing fixture(s) preserved untouched.`,
       });
     } catch (err) {
       setNotice({
@@ -626,6 +659,129 @@ export function AdminMatchesDeskClient() {
     } finally {
       setSyncingSchedules(false);
     }
+  }
+
+  async function handleForceReseedSl2026() {
+    if (!db) return;
+    if (!confirmForceReseedSl) {
+      setConfirmForceReseedSl(true);
+      return;
+    }
+    setReSeedingSl(true);
+    setNotice(null);
+    try {
+      const count = await forceReseedSl2026Matches(db);
+      setConfirmForceReseedSl(false);
+      setNotice({
+        kind: "success",
+        text: `Force re-seeded ${count} Sri Lanka in India 2026 fixtures (1st & 2nd ODI full scorecards + India & Sri Lanka squads and Playing XIs).`,
+      });
+    } catch (err) {
+      setNotice({
+        kind: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : "Failed to force re-seed SL 2026 matches.",
+      });
+    } finally {
+      setReSeedingSl(false);
+    }
+  }
+
+  function handleCopyXIFromPreviousMatch(side: "A" | "B") {
+    if (!previousMatchInSeries || !selectedMatch) return;
+    const prevXiNames = resolveTeamXINames(previousMatchInSeries, side);
+    if (prevXiNames.length === 0) {
+      setNotice({
+        kind: "error",
+        text: `No Playing XI found on ${previousMatchInSeries.matchTitle} for Team ${side}.`,
+      });
+      return;
+    }
+
+    const currPool = side === "A" ? [...teamASquad] : [...teamBSquad];
+    const prevPool =
+      side === "A"
+        ? previousMatchInSeries.teamASquadPool?.length
+          ? previousMatchInSeries.teamASquadPool
+          : previousMatchInSeries.teamASquad
+        : previousMatchInSeries.teamBSquadPool?.length
+          ? previousMatchInSeries.teamBSquadPool
+          : previousMatchInSeries.teamBSquad;
+
+    const selectedIds: string[] = [];
+    for (const xiName of prevXiNames) {
+      let existing = currPool.find(
+        (p) => p.name.toLowerCase() === xiName.toLowerCase()
+      );
+      if (!existing) {
+        const fromPrev = prevPool.find(
+          (p) => p.name.toLowerCase() === xiName.toLowerCase()
+        );
+        const slugKey = xiName.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+        existing = fromPrev
+          ? {
+              ...fromPrev,
+              id: fromPrev.id || `sq-${side.toLowerCase()}-copy-${slugKey}-${currPool.length}`,
+            }
+          : {
+              id: `sq-${side.toLowerCase()}-copy-${slugKey}-${currPool.length}`,
+              name: xiName,
+              role: "Batter",
+              isPlayingXI: true,
+            };
+        currPool.push(existing);
+      }
+      selectedIds.push(existing.id);
+    }
+
+    const prevCap =
+      side === "A"
+        ? previousMatchInSeries.playingXICaptainA
+        : previousMatchInSeries.playingXICaptainB;
+    const prevWk =
+      side === "A"
+        ? previousMatchInSeries.playingXIKeeperA
+        : previousMatchInSeries.playingXIKeeperB;
+
+    const capId =
+      currPool.find(
+        (p) =>
+          p.id === prevCap ||
+          p.name.toLowerCase() === (prevCap ?? "").toLowerCase() ||
+          p.isCaptain
+      )?.id ?? "";
+    const wkId =
+      currPool.find(
+        (p) =>
+          p.id === prevWk ||
+          p.name.toLowerCase() === (prevWk ?? "").toLowerCase() ||
+          p.isWicketkeeper
+      )?.id ?? "";
+
+    const xiSet = new Set(selectedIds);
+    const updatedPool = currPool.map((p) => ({
+      ...p,
+      isPlayingXI: xiSet.has(p.id),
+    }));
+
+    if (side === "A") {
+      setTeamASquad(updatedPool);
+      setPlayingXIA(selectedIds);
+      if (capId) setPlayingXICaptainA(capId);
+      if (wkId) setPlayingXIKeeperA(wkId);
+    } else {
+      setTeamBSquad(updatedPool);
+      setPlayingXIB(selectedIds);
+      if (capId) setPlayingXICaptainB(capId);
+      if (wkId) setPlayingXIKeeperB(wkId);
+    }
+
+    setNotice({
+      kind: "success",
+      text: `Copied ${selectedIds.length} Playing XI players from ${previousMatchInSeries.matchTitle} for ${side === "A" ? selectedMatch.teamACode : selectedMatch.teamBCode}. Click "Save Playing XI" to persist.`,
+    });
   }
 
   async function handleCreateBatchSeries(e: React.FormEvent) {
@@ -1271,6 +1427,54 @@ export function AdminMatchesDeskClient() {
     }
   }
 
+  async function handleForceApplyPresetToFirestore(
+    side: "A" | "B",
+    template: MatchSquadMember[],
+    presetLabel: string
+  ) {
+    if (!db || !selectedMatch) return;
+    setSavingSquads(true);
+    setNotice(null);
+    try {
+      const savedPool = await forceRefreshMatchSquadPreset(
+        db,
+        selectedMatch.id,
+        {
+          side,
+          presetSquad: template,
+        }
+      );
+      const capId = savedPool.find((m) => m.isCaptain)?.id ?? "";
+      const wkId = savedPool.find((m) => m.isWicketkeeper)?.id ?? "";
+      if (side === "A") {
+        setTeamASquad(savedPool);
+        setPlayingXIA([]);
+        setPlayingXICaptainA(capId);
+        setPlayingXIKeeperA(wkId);
+      } else {
+        setTeamBSquad(savedPool);
+        setPlayingXIB([]);
+        setPlayingXICaptainB(capId);
+        setPlayingXIKeeperB(wkId);
+      }
+      setSquadDeclared(true);
+      setNotice({
+        kind: "success",
+        text: `Force-applied ${presetLabel} (${savedPool.length} players) to ${side === "A" ? selectedMatch.teamACode : selectedMatch.teamBCode} while keeping existing scorecard snapshots intact.`,
+      });
+    } catch (err) {
+      setNotice({
+        kind: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : "Failed to force-apply squad preset.",
+      });
+    } finally {
+      setSavingSquads(false);
+    }
+  }
+
   async function handleSaveSquads(e: React.FormEvent) {
     e.preventDefault();
     if (!db || !selectedMatch) return;
@@ -1339,6 +1543,38 @@ export function AdminMatchesDeskClient() {
                 : "Seed / Sync Official Schedules"}
             </span>
           </button>
+
+          {!confirmForceReseedSl ? (
+            <button
+              type="button"
+              onClick={() => setConfirmForceReseedSl(true)}
+              disabled={reSeedingSl}
+              className="inline-flex min-h-[40px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-amber-400/45 bg-amber-500/15 px-3.5 py-2 text-xs font-bold text-amber-200 transition hover:bg-amber-500/25 disabled:opacity-50"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              <span>Force Re-Seed SL 2026 Scorecards &amp; Squads</span>
+            </button>
+          ) : (
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => void handleForceReseedSl2026()}
+                disabled={reSeedingSl}
+                className="inline-flex min-h-[40px] cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-rose-500 px-3.5 py-2 text-xs font-black text-white hover:bg-rose-400 disabled:opacity-50"
+              >
+                {reSeedingSl
+                  ? "Re-Seeding..."
+                  : "Confirm Overwrite SL 2026"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmForceReseedSl(false)}
+                className="inline-flex min-h-[40px] cursor-pointer items-center justify-center rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-2 text-xs font-semibold text-slate-300"
+              >
+                Cancel
+              </button>
+            </div>
+          )}
 
           <Link
             href="/matches"
@@ -3380,6 +3616,8 @@ export function AdminMatchesDeskClient() {
                     [
                       {
                         sideKey: "A" as const,
+                        teamCode: selectedMatch.teamACode,
+                        teamName: selectedMatch.teamAName,
                         label: `${selectedMatch.teamAName} (${selectedMatch.teamACode})`,
                         prefix: "sq-a",
                         list: teamASquad,
@@ -3396,6 +3634,8 @@ export function AdminMatchesDeskClient() {
                       },
                       {
                         sideKey: "B" as const,
+                        teamCode: selectedMatch.teamBCode,
+                        teamName: selectedMatch.teamBName,
                         label: `${selectedMatch.teamBName} (${selectedMatch.teamBCode})`,
                         prefix: "sq-b",
                         list: teamBSquad,
@@ -3411,7 +3651,38 @@ export function AdminMatchesDeskClient() {
                         setDraft: setCreateDraftB,
                       },
                     ] as const
-                  ).map((side) => (
+                  ).map((side) => {
+                    const isSLSide =
+                      side.teamCode.trim().toUpperCase() === "SL" ||
+                      side.teamName.toLowerCase().includes("sri lanka");
+                    const isINDSide =
+                      side.teamCode.trim().toUpperCase() === "IND" ||
+                      side.teamName.toLowerCase().includes("india");
+                    const autoPreset = isSLSide
+                      ? selectedMatch.format === "T20I" ||
+                        selectedMatch.format === "T20"
+                        ? {
+                            template: SL_T20I_SQUAD_2026,
+                            label: "SL T20I 2026",
+                          }
+                        : {
+                            template: SL_ODI_SQUAD_2026,
+                            label: "SL ODI 2026",
+                          }
+                      : isINDSide
+                        ? selectedMatch.format === "T20I" ||
+                          selectedMatch.format === "T20"
+                          ? {
+                              template: INDIA_T20I_SQUAD_TEMPLATE,
+                              label: "IND T20I",
+                            }
+                          : {
+                              template: INDIA_ODI_SQUAD_TEMPLATE,
+                              label: "IND ODI",
+                            }
+                        : null;
+
+                    return (
                     <div
                       key={side.prefix}
                       className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/75 p-4"
@@ -3450,7 +3721,11 @@ export function AdminMatchesDeskClient() {
                                 "ODI"
                               )
                             }
-                            className="rounded-lg border border-sky-500/35 bg-sky-500/10 px-2 py-1 text-[10px] font-bold text-sky-200 hover:bg-sky-500/20"
+                            className={`rounded-lg border px-2 py-1 text-[10px] font-bold transition ${
+                              isINDSide
+                                ? "border-sky-400/50 bg-sky-500/20 text-sky-100 hover:bg-sky-500/30"
+                                : "border-sky-500/35 bg-sky-500/10 text-sky-200 hover:bg-sky-500/20"
+                            }`}
                           >
                             Load IND ODI
                           </button>
@@ -3463,9 +3738,30 @@ export function AdminMatchesDeskClient() {
                                 "T20I"
                               )
                             }
-                            className="rounded-lg border border-sky-500/35 bg-sky-500/10 px-2 py-1 text-[10px] font-bold text-sky-200 hover:bg-sky-500/20"
+                            className={`rounded-lg border px-2 py-1 text-[10px] font-bold transition ${
+                              isINDSide
+                                ? "border-sky-400/50 bg-sky-500/20 text-sky-100 hover:bg-sky-500/30"
+                                : "border-sky-500/35 bg-sky-500/10 text-sky-200 hover:bg-sky-500/20"
+                            }`}
                           >
                             Load IND T20I
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              applySquadTemplate(
+                                side.sideKey,
+                                SL_ODI_SQUAD_2026,
+                                "ODI"
+                              )
+                            }
+                            className={`rounded-lg border px-2 py-1 text-[10px] font-bold transition ${
+                              isSLSide
+                                ? "border-amber-400/60 bg-amber-500/25 text-amber-100 hover:bg-amber-500/35"
+                                : "border-amber-500/35 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20"
+                            }`}
+                          >
+                            Load SL ODI
                           </button>
                           <button
                             type="button"
@@ -3476,10 +3772,32 @@ export function AdminMatchesDeskClient() {
                                 "T20I"
                               )
                             }
-                            className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-2 py-1 text-[10px] font-bold text-amber-200 hover:bg-amber-500/20"
+                            className={`rounded-lg border px-2 py-1 text-[10px] font-bold transition ${
+                              isSLSide
+                                ? "border-amber-400/60 bg-amber-500/25 text-amber-100 hover:bg-amber-500/35"
+                                : "border-amber-500/35 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20"
+                            }`}
                           >
-                            Load SL T20I 2026
+                            Load SL T20I
                           </button>
+                          {autoPreset && (
+                            <button
+                              type="button"
+                              disabled={savingSquads}
+                              onClick={() =>
+                                void handleForceApplyPresetToFirestore(
+                                  side.sideKey,
+                                  autoPreset.template,
+                                  autoPreset.label
+                                )
+                              }
+                              title="Force-refresh Firestore squad pool without wiping scorecards"
+                              className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/45 bg-emerald-500/15 px-2 py-1 text-[10px] font-extrabold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
+                            >
+                              <RefreshCw className="h-2.5 w-2.5" />
+                              Force-Apply {autoPreset.label}
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() =>
@@ -3852,7 +4170,8 @@ export function AdminMatchesDeskClient() {
                         ))}
                       </div>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
 
@@ -4090,13 +4409,27 @@ export function AdminMatchesDeskClient() {
                           </div>
                         </div>
 
-                        <button
-                          type="button"
-                          onClick={() => setTab("squads")}
-                          className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-[11px] font-bold text-sky-300 hover:border-sky-400"
-                        >
-                          Edit Squad Pool →
-                        </button>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {previousMatchInSeries && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleCopyXIFromPreviousMatch(side.sideKey)
+                              }
+                              className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/45 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-bold text-emerald-200 hover:bg-emerald-500/25"
+                            >
+                              <Copy className="h-3 w-3" />
+                              Copy XI from {previousMatchInSeries.matchTitle}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setTab("squads")}
+                            className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-[11px] font-bold text-sky-300 hover:border-sky-400"
+                          >
+                            Edit Squad Pool →
+                          </button>
+                        </div>
                       </div>
 
                       {side.pool.length === 0 ? (

@@ -266,14 +266,38 @@ export const INDIA_T20I_SQUAD_TEMPLATE: MatchSquadMember[] = [
   sq("ind-t20i", 14, "Gurnoor Brar", "Bowler"),
 ];
 
+export const SL_ODI_SQUAD_2026: MatchSquadMember[] = [
+  sq("sl-odi", 0, "Kusal Mendis", "Wicketkeeper", {
+    isCaptain: true,
+    isWicketkeeper: true,
+  }),
+  sq("sl-odi", 1, "Pathum Nissanka", "Batter"),
+  sq("sl-odi", 2, "Avishka Fernando", "Batter"),
+  sq("sl-odi", 3, "Pavan Rathnayake", "Batter"),
+  sq("sl-odi", 4, "Kamindu Mendis", "All-Rounder"),
+  sq("sl-odi", 5, "Janith Liyanage", "All-Rounder"),
+  sq("sl-odi", 6, "Sonal Dinusha", "All-Rounder"),
+  sq("sl-odi", 7, "Dasun Shanaka", "All-Rounder"),
+  sq("sl-odi", 8, "Wanindu Hasaranga", "All-Rounder"),
+  sq("sl-odi", 9, "Dunith Wellalage", "All-Rounder"),
+  sq("sl-odi", 10, "Maheesh Theekshana", "Bowler"),
+  sq("sl-odi", 11, "Dushmantha Chameera", "Bowler"),
+  sq("sl-odi", 12, "Asitha Fernando", "Bowler"),
+  sq("sl-odi", 13, "Dilshan Madushanka", "Bowler"),
+  sq("sl-odi", 14, "Eshan Malinga", "Bowler"),
+];
+
 export const SL_T20I_SQUAD_2026: MatchSquadMember[] = [
-  sq("sl-t20i", 0, "Kusal Mendis", "Wicketkeeper", { isWicketkeeper: true }),
+  sq("sl-t20i", 0, "Kusal Mendis", "Wicketkeeper", {
+    isCaptain: true,
+    isWicketkeeper: true,
+  }),
   sq("sl-t20i", 1, "Pathum Nissanka", "Batter"),
-  sq("sl-t20i", 2, "Lahiru Udara", "Batter"),
+  sq("sl-t20i", 2, "Lahiru Udara", "Wicketkeeper", { isWicketkeeper: true }),
   sq("sl-t20i", 3, "Sineth Jayawardena", "Batter"),
   sq("sl-t20i", 4, "Kamindu Mendis", "All-Rounder"),
   sq("sl-t20i", 5, "Chamindu Wickramasinghe", "All-Rounder"),
-  sq("sl-t20i", 6, "Dasun Shanaka", "All-Rounder", { isCaptain: true }),
+  sq("sl-t20i", 6, "Dasun Shanaka", "All-Rounder"),
   sq("sl-t20i", 7, "Janith Liyanage", "All-Rounder"),
   sq("sl-t20i", 8, "Vijayakanth Viyaskanth", "Bowler"),
   sq("sl-t20i", 9, "Tharindu Rathnayake", "Bowler"),
@@ -309,6 +333,82 @@ function bowl(
   return { id, name, overs, maidens, runs, wickets, noBalls, wides };
 }
 
+export function resolveTeamXINames(
+  match: CricketMatchDoc,
+  side: "A" | "B"
+): string[] {
+  const pool =
+    side === "A"
+      ? match.teamASquadPool && match.teamASquadPool.length > 0
+        ? match.teamASquadPool
+        : match.teamASquad
+      : match.teamBSquadPool && match.teamBSquadPool.length > 0
+        ? match.teamBSquadPool
+        : match.teamBSquad;
+  const xiRaw = side === "A" ? match.playingXIA : match.playingXIB;
+
+  if (xiRaw && xiRaw.length > 0) {
+    const byId = new Map(pool.map((p) => [p.id, p.name]));
+    return xiRaw
+      .map((val) => byId.get(val) ?? val)
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }
+
+  return pool
+    .filter((p) => p.isPlayingXI)
+    .map((p) => p.name.trim())
+    .filter(Boolean);
+}
+
+export interface PlayingXIChanges {
+  inA: string[];
+  outA: string[];
+  inB: string[];
+  outB: string[];
+  hasPreviousMatch: boolean;
+}
+
+export function computePlayingXIChanges(
+  currentMatch: CricketMatchDoc,
+  previousMatchInSeries: CricketMatchDoc | null | undefined
+): PlayingXIChanges {
+  if (!previousMatchInSeries) {
+    return {
+      inA: [],
+      outA: [],
+      inB: [],
+      outB: [],
+      hasPreviousMatch: false,
+    };
+  }
+
+  const diffSide = (side: "A" | "B") => {
+    const currNames = resolveTeamXINames(currentMatch, side);
+    const prevNames = resolveTeamXINames(previousMatchInSeries, side);
+    if (currNames.length === 0 || prevNames.length === 0) {
+      return { inList: [] as string[], outList: [] as string[] };
+    }
+    const currSet = new Set(currNames.map((n) => n.toLowerCase()));
+    const prevSet = new Set(prevNames.map((n) => n.toLowerCase()));
+    return {
+      inList: currNames.filter((n) => !prevSet.has(n.toLowerCase())),
+      outList: prevNames.filter((n) => !currSet.has(n.toLowerCase())),
+    };
+  };
+
+  const diffA = diffSide("A");
+  const diffB = diffSide("B");
+
+  return {
+    inA: diffA.inList,
+    outA: diffA.outList,
+    inB: diffB.inList,
+    outB: diffB.outList,
+    hasPreviousMatch: true,
+  };
+}
+
 function makeSeedMatch(params: {
   id: string;
   seriesName: string;
@@ -333,8 +433,11 @@ function makeSeedMatch(params: {
   teamASquad?: MatchSquadMember[];
   teamBSquad?: MatchSquadMember[];
   playingXIA?: string[];
+  playingXIB?: string[];
   playingXICaptainA?: string;
   playingXIKeeperA?: string;
+  playingXICaptainB?: string;
+  playingXIKeeperB?: string;
 }): CricketMatchDoc {
   const { startTimeIso, startTimeMs, startTimeDisplayIst } =
     formatIstDisplayFromIso(params.startTimeIsoInput);
@@ -376,12 +479,18 @@ function makeSeedMatch(params: {
     teamASquadPool: poolA,
     teamBSquadPool: poolB,
     playingXIA: params.playingXIA ?? [],
-    playingXIB: [],
+    playingXIB: params.playingXIB ?? [],
     ...(params.playingXICaptainA
       ? { playingXICaptainA: params.playingXICaptainA }
       : {}),
     ...(params.playingXIKeeperA
       ? { playingXIKeeperA: params.playingXIKeeperA }
+      : {}),
+    ...(params.playingXICaptainB
+      ? { playingXICaptainB: params.playingXICaptainB }
+      : {}),
+    ...(params.playingXIKeeperB
+      ? { playingXIKeeperB: params.playingXIKeeperB }
       : {}),
     createdAt: startTimeMs || 1765500000000,
     updatedAt: startTimeMs || 1765500000000,
@@ -408,6 +517,7 @@ export const OFFICIAL_SEEDED_CRICKET_MATCHES: CricketMatchDoc[] = [
     playerOfTheMatch: "Kusal Mendis",
     squadDeclared: true,
     teamASquad: INDIA_ODI_SQUAD_TEMPLATE,
+    teamBSquad: SL_ODI_SQUAD_2026,
     playingXIA: [
       "Rohit Sharma",
       "Shubman Gill",
@@ -421,8 +531,23 @@ export const OFFICIAL_SEEDED_CRICKET_MATCHES: CricketMatchDoc[] = [
       "Kuldeep Yadav",
       "Jasprit Bumrah",
     ],
+    playingXIB: [
+      "Pathum Nissanka",
+      "Avishka Fernando",
+      "Kusal Mendis",
+      "Pavan Rathnayake",
+      "Janith Liyanage",
+      "Dasun Shanaka",
+      "Wanindu Hasaranga",
+      "Dunith Wellalage",
+      "Dushmantha Chameera",
+      "Asitha Fernando",
+      "Dilshan Madushanka",
+    ],
     playingXICaptainA: "Shubman Gill",
     playingXIKeeperA: "KL Rahul",
+    playingXICaptainB: "Kusal Mendis",
+    playingXIKeeperB: "Kusal Mendis",
     innings: [
       {
         id: "sl-ind-odi1-inn1",
@@ -503,6 +628,7 @@ export const OFFICIAL_SEEDED_CRICKET_MATCHES: CricketMatchDoc[] = [
     playerOfTheMatch: "Rohit Sharma",
     squadDeclared: true,
     teamASquad: INDIA_ODI_SQUAD_TEMPLATE,
+    teamBSquad: SL_ODI_SQUAD_2026,
     playingXIA: [
       "Rohit Sharma",
       "Shubman Gill",
@@ -516,8 +642,23 @@ export const OFFICIAL_SEEDED_CRICKET_MATCHES: CricketMatchDoc[] = [
       "Mohammed Siraj",
       "Jasprit Bumrah",
     ],
+    playingXIB: [
+      "Pathum Nissanka",
+      "Avishka Fernando",
+      "Kusal Mendis",
+      "Pavan Rathnayake",
+      "Janith Liyanage",
+      "Dasun Shanaka",
+      "Wanindu Hasaranga",
+      "Dunith Wellalage",
+      "Dushmantha Chameera",
+      "Asitha Fernando",
+      "Dilshan Madushanka",
+    ],
     playingXICaptainA: "Shubman Gill",
     playingXIKeeperA: "KL Rahul",
+    playingXICaptainB: "Kusal Mendis",
+    playingXIKeeperB: "Kusal Mendis",
     innings: [
       {
         id: "sl-ind-odi2-inn1",
@@ -728,8 +869,65 @@ export const OFFICIAL_SEEDED_CRICKET_MATCHES: CricketMatchDoc[] = [
         wickets: 10,
         overs: "39.4",
         note: "Target 398",
-        batting: [],
-        bowling: [],
+        extras: {
+          byes: 0,
+          legByes: 0,
+          wides: 15,
+          noBalls: 1,
+          penalty: 0,
+          total: 16,
+        },
+        fallOfWickets: [
+          "49-1 (Pathum Nissanka)",
+          "75-2 (Avishka Fernando)",
+          "84-3 (Kusal Mendis)",
+          "93-4 (Pavan Rathnayake)",
+          "136-5 (Janith Liyanage)",
+          "140-6 (Dasun Shanaka)",
+          "282-7 (Wanindu Hasaranga)",
+          "282-8 (Dushmantha Chameera)",
+          "301-9 (Dunith Wellalage)",
+          "301-10 (Asitha Fernando)",
+        ],
+        fallOfWicketsList: [
+          { player: "Pathum Nissanka", score: "1-49", over: "-" },
+          { player: "Avishka Fernando", score: "2-75", over: "-" },
+          { player: "Kusal Mendis", score: "3-84", over: "-" },
+          { player: "Pavan Rathnayake", score: "4-93", over: "-" },
+          { player: "Janith Liyanage", score: "5-136", over: "-" },
+          { player: "Dasun Shanaka", score: "6-140", over: "-" },
+          { player: "Wanindu Hasaranga", score: "7-282", over: "-" },
+          { player: "Dushmantha Chameera", score: "8-282", over: "-" },
+          { player: "Dunith Wellalage", score: "9-301", over: "-" },
+          { player: "Asitha Fernando", score: "10-301", over: "-" },
+        ],
+        batting: [
+          bat("o2-s1", "Pathum Nissanka", "c R Jadeja b GS Brar", 43, 36),
+          bat("o2-s2", "Avishka Fernando", "c I Kishan b M Siraj", 23, 22),
+          bat("o2-s3", "Kusal Mendis", "lbw b GS Brar", 10, 15),
+          bat("o2-s4", "Pavan Rathnayake", "c KL Rahul b N K Reddy", 8, 7),
+          bat("o2-s5", "Janith Liyanage", "c KL Rahul b J Bumrah", 29, 23),
+          bat("o2-s6", "Dasun Shanaka", "c I Kishan b R Jadeja", 20, 28),
+          bat("o2-s7", "Wanindu Hasaranga", "c R Jadeja b M Siraj", 58, 39),
+          bat("o2-s8", "Dunith Wellalage", "c KL Rahul b J Bumrah", 94, 65),
+          bat(
+            "o2-s9",
+            "Dushmantha Chameera",
+            "hit wicket b M Siraj",
+            0,
+            1
+          ),
+          bat("o2-s10", "Asitha Fernando", "c & b N K Reddy", 0, 3),
+          bat("o2-s11", "Dilshan Madushanka", "not out", 0, 0),
+        ],
+        bowling: [
+          bowl("o2-ib1", "Jasprit Bumrah", "8.4", 37, 2, 0, 0, 0),
+          bowl("o2-ib2", "Mohammed Siraj", "9", 83, 3, 0, 0, 0),
+          bowl("o2-ib3", "Gurnoor Brar", "6", 65, 2, 0, 0, 0),
+          bowl("o2-ib4", "Ravindra Jadeja", "7", 44, 1, 0, 0, 0),
+          bowl("o2-ib5", "Nitish Kumar Reddy", "7", 51, 2, 0, 0, 0),
+          bowl("o2-ib6", "Washington Sundar", "2", 21, 0, 0, 0, 0),
+        ],
       },
     ],
   }),
@@ -751,8 +949,11 @@ export const OFFICIAL_SEEDED_CRICKET_MATCHES: CricketMatchDoc[] = [
     status: "UPCOMING",
     squadDeclared: true,
     teamASquad: INDIA_ODI_SQUAD_TEMPLATE,
+    teamBSquad: SL_ODI_SQUAD_2026,
     playingXICaptainA: "Shubman Gill",
     playingXIKeeperA: "KL Rahul",
+    playingXICaptainB: "Kusal Mendis",
+    playingXIKeeperB: "Kusal Mendis",
   }),
 
   // 4-6. Sri Lanka in India 2026 — Remaining T20Is
@@ -772,8 +973,11 @@ export const OFFICIAL_SEEDED_CRICKET_MATCHES: CricketMatchDoc[] = [
     status: "UPCOMING",
     squadDeclared: true,
     teamASquad: INDIA_T20I_SQUAD_TEMPLATE,
+    teamBSquad: SL_T20I_SQUAD_2026,
     playingXICaptainA: "Shreyas Iyer",
     playingXIKeeperA: "Ishan Kishan",
+    playingXICaptainB: "Kusal Mendis",
+    playingXIKeeperB: "Kusal Mendis",
   }),
   makeSeedMatch({
     id: "sl-ind-2026-t20i-2",
@@ -791,8 +995,11 @@ export const OFFICIAL_SEEDED_CRICKET_MATCHES: CricketMatchDoc[] = [
     status: "UPCOMING",
     squadDeclared: true,
     teamASquad: INDIA_T20I_SQUAD_TEMPLATE,
+    teamBSquad: SL_T20I_SQUAD_2026,
     playingXICaptainA: "Shreyas Iyer",
     playingXIKeeperA: "Ishan Kishan",
+    playingXICaptainB: "Kusal Mendis",
+    playingXIKeeperB: "Kusal Mendis",
   }),
   makeSeedMatch({
     id: "sl-ind-2026-t20i-3",
@@ -810,8 +1017,11 @@ export const OFFICIAL_SEEDED_CRICKET_MATCHES: CricketMatchDoc[] = [
     status: "UPCOMING",
     squadDeclared: true,
     teamASquad: INDIA_T20I_SQUAD_TEMPLATE,
+    teamBSquad: SL_T20I_SQUAD_2026,
     playingXICaptainA: "Shreyas Iyer",
     playingXIKeeperA: "Ishan Kishan",
+    playingXICaptainB: "Kusal Mendis",
+    playingXIKeeperB: "Kusal Mendis",
   }),
 
   // 7-9. Zimbabwe in India 2027 (3 ODIs)
@@ -1192,18 +1402,26 @@ export const OFFICIAL_SEEDED_CRICKET_MATCHES: CricketMatchDoc[] = [
 ];
 
 /**
- * Idempotent, non-destructive seed helper: writes only deterministic match IDs
- * that do not yet exist in `cricket_matches`. Never overwrites manual admin
- * edits or custom series/matches.
+ * Idempotent, non-destructive seed helper: writes missing deterministic match IDs
+ * AND attaches SL_ODI_SQUAD_2026 / SL_T20I_SQUAD_2026 to the 6 SL vs IND 2026
+ * matches whenever `teamBSquadPool` is empty, without touching existing innings,
+ * scorecards, or manual edits.
  */
 export async function syncOfficialCricketSchedules(
   db: Firestore
-): Promise<{ createdCount: number; skippedCount: number }> {
+): Promise<{
+  createdCount: number;
+  updatedSquadsCount: number;
+  skippedCount: number;
+}> {
   const existingSnap = await getDocs(collection(db, "cricket_matches"));
-  const existingIds = new Set(existingSnap.docs.map((d) => d.id));
+  const existingMap = new Map<string, CricketMatchDoc>();
+  for (const d of existingSnap.docs) {
+    existingMap.set(d.id, d.data() as CricketMatchDoc);
+  }
 
   const missing = OFFICIAL_SEEDED_CRICKET_MATCHES.filter(
-    (m) => !existingIds.has(m.id)
+    (m) => !existingMap.has(m.id)
   );
 
   const CHUNK = 400;
@@ -1216,10 +1434,129 @@ export async function syncOfficialCricketSchedules(
     await batch.commit();
   }
 
+  const slBackfillIds = new Set([
+    "sl-ind-2026-odi-1",
+    "sl-ind-2026-odi-2",
+    "sl-ind-2026-odi-3",
+    "sl-ind-2026-t20i-1",
+    "sl-ind-2026-t20i-2",
+    "sl-ind-2026-t20i-3",
+  ]);
+  let updatedSquadsCount = 0;
+  const backfillBatch = writeBatch(db);
+
+  for (const seed of OFFICIAL_SEEDED_CRICKET_MATCHES) {
+    if (!slBackfillIds.has(seed.id)) continue;
+    const existing = existingMap.get(seed.id);
+    if (!existing) continue;
+
+    const poolBEmpty =
+      (!existing.teamBSquadPool || existing.teamBSquadPool.length === 0) &&
+      (!existing.teamBSquad || existing.teamBSquad.length === 0);
+    if (poolBEmpty && (seed.teamBSquadPool?.length ?? 0) > 0) {
+      const clonedB = (seed.teamBSquadPool ?? []).map((m) => ({ ...m }));
+      backfillBatch.update(doc(db, "cricket_matches", seed.id), {
+        squadDeclared: true,
+        teamBSquadPool: clonedB,
+        teamBSquad: clonedB,
+        ...(existing.playingXICaptainB
+          ? {}
+          : seed.playingXICaptainB
+            ? { playingXICaptainB: seed.playingXICaptainB }
+            : {}),
+        ...(existing.playingXIKeeperB
+          ? {}
+          : seed.playingXIKeeperB
+            ? { playingXIKeeperB: seed.playingXIKeeperB }
+            : {}),
+        updatedAt: Date.now(),
+      });
+      updatedSquadsCount++;
+    }
+  }
+
+  if (updatedSquadsCount > 0) {
+    await backfillBatch.commit();
+  }
+
   return {
     createdCount: missing.length,
-    skippedCount: OFFICIAL_SEEDED_CRICKET_MATCHES.length - missing.length,
+    updatedSquadsCount,
+    skippedCount:
+      OFFICIAL_SEEDED_CRICKET_MATCHES.length -
+      missing.length -
+      updatedSquadsCount,
   };
+}
+
+/**
+ * Force-applies updated squad pool(s) onto an existing match document in
+ * Firestore without touching `innings`, scorecards, checkpoints, or status.
+ */
+export async function forceRefreshMatchSquadPreset(
+  db: Firestore,
+  matchId: string,
+  params: {
+    side: "A" | "B";
+    presetSquad: MatchSquadMember[];
+  }
+): Promise<MatchSquadMember[]> {
+  const cloned = params.presetSquad.map((m, idx) => ({
+    ...m,
+    id: `${params.side.toLowerCase()}-preset-${m.id || idx}-${Date.now()}`,
+    isPlayingXI: false,
+  }));
+  const capId = cloned.find((m) => m.isCaptain)?.id ?? "";
+  const wkId = cloned.find((m) => m.isWicketkeeper)?.id ?? "";
+
+  if (params.side === "A") {
+    await updateDoc(doc(db, "cricket_matches", matchId), {
+      squadDeclared: true,
+      teamASquadPool: cloned,
+      teamASquad: cloned,
+      playingXICaptainA: capId,
+      playingXIKeeperA: wkId,
+      updatedAt: Date.now(),
+    });
+  } else {
+    await updateDoc(doc(db, "cricket_matches", matchId), {
+      squadDeclared: true,
+      teamBSquadPool: cloned,
+      teamBSquad: cloned,
+      playingXICaptainB: capId,
+      playingXIKeeperB: wkId,
+      updatedAt: Date.now(),
+    });
+  }
+
+  return cloned;
+}
+
+/**
+ * Force-writes the 6 official SL in IND 2026 fixtures (scorecards + both teams'
+ * squads & Playing XIs) to Firestore so stale partial snapshots are replaced,
+ * while preserving any team logos already uploaded on those documents.
+ */
+export async function forceReseedSl2026Matches(
+  db: Firestore
+): Promise<number> {
+  const slMatches = OFFICIAL_SEEDED_CRICKET_MATCHES.filter(
+    (m) => m.seriesSlug === "sl-in-ind-2026"
+  );
+  const batch = writeBatch(db);
+  for (const seed of slMatches) {
+    const ref = doc(db, "cricket_matches", seed.id);
+    const snap = await getDoc(ref);
+    const existing = snap.exists() ? (snap.data() as CricketMatchDoc) : null;
+    batch.set(ref, {
+      ...seed,
+      ...(existing?.teamALogoUrl ? { teamALogoUrl: existing.teamALogoUrl } : {}),
+      ...(existing?.teamBLogoUrl ? { teamBLogoUrl: existing.teamBLogoUrl } : {}),
+      updatedAt: Date.now(),
+    });
+  }
+  await batch.commit();
+  return slMatches.length;
 }
 
 export interface SaveFixtureInput {

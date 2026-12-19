@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import {
@@ -15,12 +15,19 @@ import {
   Trophy,
   Users,
 } from "lucide-react";
-import { doc, onSnapshot } from "firebase/firestore";
+import {
+  collection,
+  doc,
+  onSnapshot,
+  orderBy,
+  query,
+} from "firebase/firestore";
 import { db, isFirebaseConfigured } from "@/lib/firebase";
 import {
   computeBatterStrikeRate,
   computeBowlerEconomy,
   computeInningsRunRate,
+  computePlayingXIChanges,
   formatDismissalLine,
   getMatchSeriesSlug,
   isIndiaCricketMatch,
@@ -163,6 +170,9 @@ export function MatchDetailClient() {
   const configured = isFirebaseConfigured();
 
   const [match, setMatch] = useState<CricketMatchDoc | null>(null);
+  const [seriesMatches, setSeriesMatches] = useState<CricketMatchDoc[]>(
+    OFFICIAL_SEEDED_CRICKET_MATCHES
+  );
   const [loading, setLoading] = useState(() => Boolean(configured && matchId));
   const [tradeBanner, setTradeBanner] = useState<TradeBannerDoc | null>(null);
   const [nowMs, setNowMs] = useState<number | null>(null);
@@ -184,6 +194,7 @@ export function MatchDetailClient() {
         OFFICIAL_SEEDED_CRICKET_MATCHES.find((m) => m.id === matchId) ?? null;
       const t = window.setTimeout(() => {
         setMatch(seeded);
+        setSeriesMatches(OFFICIAL_SEEDED_CRICKET_MATCHES);
         setLoading(false);
       }, 0);
       return () => window.clearTimeout(t);
@@ -210,6 +221,25 @@ export function MatchDetailClient() {
       }
     );
 
+    const unsubAll = onSnapshot(
+      query(collection(db, "cricket_matches"), orderBy("startTimeMs", "asc")),
+      (snap) => {
+        if (snap.docs.length > 0) {
+          setSeriesMatches(
+            snap.docs.map((d) => ({
+              ...(d.data() as CricketMatchDoc),
+              id: d.id,
+            }))
+          );
+        } else {
+          setSeriesMatches(OFFICIAL_SEEDED_CRICKET_MATCHES);
+        }
+      },
+      () => {
+        setSeriesMatches(OFFICIAL_SEEDED_CRICKET_MATCHES);
+      }
+    );
+
     const unsubBanner = onSnapshot(
       doc(db, "trade_banner", "active"),
       (snap) => {
@@ -220,9 +250,40 @@ export function MatchDetailClient() {
 
     return () => {
       unsubMatch();
+      unsubAll();
       unsubBanner();
     };
   }, [configured, matchId]);
+
+  const previousMatchInSeries = useMemo(() => {
+    if (!match) return null;
+    const currSlug = getMatchSeriesSlug(match);
+    const sameFormatPrev = seriesMatches
+      .filter(
+        (m) =>
+          m.id !== match.id &&
+          getMatchSeriesSlug(m) === currSlug &&
+          m.format === match.format &&
+          (m.startTimeMs || 0) < (match.startTimeMs || 0)
+      )
+      .sort((a, b) => (b.startTimeMs || 0) - (a.startTimeMs || 0));
+    if (sameFormatPrev.length > 0) return sameFormatPrev[0];
+
+    const sameSeriesPrev = seriesMatches
+      .filter(
+        (m) =>
+          m.id !== match.id &&
+          getMatchSeriesSlug(m) === currSlug &&
+          (m.startTimeMs || 0) < (match.startTimeMs || 0)
+      )
+      .sort((a, b) => (b.startTimeMs || 0) - (a.startTimeMs || 0));
+    return sameSeriesPrev[0] ?? null;
+  }, [match, seriesMatches]);
+
+  const xiChanges = useMemo(() => {
+    if (!match) return null;
+    return computePlayingXIChanges(match, previousMatchInSeries);
+  }, [match, previousMatchInSeries]);
 
   const effectiveStatus = match
     ? resolveEffectiveMatchStatus(match, nowMs)
@@ -263,7 +324,8 @@ export function MatchDetailClient() {
     player: MatchSquadMember,
     idx: number,
     alignRight: boolean,
-    accent: "emerald" | "sky"
+    accent: "emerald" | "sky",
+    xiChange?: "in" | "out"
   ) => {
     const tags = [
       player.isCaptain ? "C" : "",
@@ -273,14 +335,21 @@ export function MatchDetailClient() {
       .filter(Boolean)
       .join(", ");
 
+    const rowStyle =
+      xiChange === "in"
+        ? "border-emerald-500/45 bg-emerald-500/12"
+        : xiChange === "out"
+          ? "border-rose-500/45 bg-rose-500/12"
+          : player.isSubstitute || player.roleBadge
+            ? "border-amber-500/35 bg-amber-500/10"
+            : "border-slate-800/80 bg-slate-900/75";
+
     return (
       <div
         key={player.id || `${idx}-${player.name}`}
-        className={`flex items-center justify-between gap-3 rounded-xl border px-3 py-2.5 text-xs transition ${
-          player.isSubstitute || player.roleBadge
-            ? "border-amber-500/35 bg-amber-500/10"
-            : "border-slate-800/80 bg-slate-900/75"
-        } ${alignRight ? "sm:flex-row-reverse sm:text-right" : ""}`}
+        className={`flex items-center justify-between gap-3 rounded-xl border px-3 py-2.5 text-xs transition ${rowStyle} ${
+          alignRight ? "sm:flex-row-reverse sm:text-right" : ""
+        }`}
       >
         <div
           className={`flex min-w-0 items-center gap-2.5 ${
@@ -293,11 +362,27 @@ export function MatchDetailClient() {
             accent={accent}
           />
           <div className="min-w-0">
-            <div className="truncate font-bold text-white">
-              {player.name}
+            <div className="flex flex-wrap items-center gap-1.5 font-bold text-white">
+              <span className="truncate">{player.name}</span>
               {tags ? (
-                <span className="ml-1 text-amber-300">({tags})</span>
+                <span className="text-amber-300">({tags})</span>
               ) : null}
+              {xiChange === "in" && (
+                <span
+                  title="Brought into Playing XI"
+                  className="inline-flex items-center gap-0.5 rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-black text-emerald-300"
+                >
+                  ▲ IN
+                </span>
+              )}
+              {xiChange === "out" && (
+                <span
+                  title="Left out from previous Playing XI"
+                  className="inline-flex items-center gap-0.5 rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-black text-rose-300"
+                >
+                  ▼ OUT
+                </span>
+              )}
             </div>
             <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400">
               <span>{player.role}</span>
@@ -745,7 +830,7 @@ export function MatchDetailClient() {
                               </p>
                             ) : (
                               <div className="overflow-x-auto">
-                                <table className="w-full min-w-[520px] text-left text-xs">
+                                <table className="w-full min-w-[640px] text-left text-xs">
                                   <thead>
                                     <tr className="border-b border-slate-800 bg-slate-950/70 text-[10px] uppercase tracking-wider text-slate-400">
                                       <th className="px-2 py-2.5 font-semibold">
@@ -882,7 +967,7 @@ export function MatchDetailClient() {
                               </p>
                             ) : (
                               <div className="overflow-x-auto">
-                                <table className="w-full min-w-[520px] text-left text-xs">
+                                <table className="w-full min-w-[640px] text-left text-xs">
                                   <thead>
                                     <tr className="border-b border-slate-800 bg-slate-950/70 text-[10px] uppercase tracking-wider text-slate-400">
                                       <th className="px-2 py-2.5 font-semibold">
@@ -1161,6 +1246,58 @@ export function MatchDetailClient() {
                 );
               }
 
+              const inASet = new Set(
+                (xiChanges?.inA ?? []).map((n) => n.toLowerCase())
+              );
+              const outASet = new Set(
+                (xiChanges?.outA ?? []).map((n) => n.toLowerCase())
+              );
+              const inBSet = new Set(
+                (xiChanges?.inB ?? []).map((n) => n.toLowerCase())
+              );
+              const outBSet = new Set(
+                (xiChanges?.outB ?? []).map((n) => n.toLowerCase())
+              );
+              const hasAnyDiff =
+                inASet.size + outASet.size + inBSet.size + outBSet.size > 0;
+
+              const benchAWithOut: MatchSquadMember[] = [...splitA.bench];
+              for (const outName of xiChanges?.outA ?? []) {
+                if (
+                  !benchAWithOut.some(
+                    (p) => p.name.toLowerCase() === outName.toLowerCase()
+                  ) &&
+                  !splitA.playingXI.some(
+                    (p) => p.name.toLowerCase() === outName.toLowerCase()
+                  )
+                ) {
+                  benchAWithOut.push({
+                    id: `out-a-${outName}`,
+                    name: outName,
+                    role: "Player",
+                    isPlayingXI: false,
+                  });
+                }
+              }
+              const benchBWithOut: MatchSquadMember[] = [...splitB.bench];
+              for (const outName of xiChanges?.outB ?? []) {
+                if (
+                  !benchBWithOut.some(
+                    (p) => p.name.toLowerCase() === outName.toLowerCase()
+                  ) &&
+                  !splitB.playingXI.some(
+                    (p) => p.name.toLowerCase() === outName.toLowerCase()
+                  )
+                ) {
+                  benchBWithOut.push({
+                    id: `out-b-${outName}`,
+                    name: outName,
+                    role: "Player",
+                    isPlayingXI: false,
+                  });
+                }
+              }
+
               const staffA = match.supportStaffA ?? [];
               const staffB = match.supportStaffB ?? [];
               const hasSupportStaff = staffA.length > 0 || staffB.length > 0;
@@ -1169,8 +1306,8 @@ export function MatchDetailClient() {
                 splitB.playingXI.length
               );
               const maxBenchLen = Math.max(
-                splitA.bench.length,
-                splitB.bench.length
+                benchAWithOut.length,
+                benchBWithOut.length
               );
 
               return (
@@ -1220,6 +1357,20 @@ export function MatchDetailClient() {
                     </div>
                   </div>
 
+                  {hasAnyDiff && previousMatchInSeries && (
+                    <div className="flex flex-wrap items-center justify-center gap-3 rounded-xl border border-slate-800 bg-slate-950/75 px-3 py-2 text-[11px] text-slate-300">
+                      <span className="font-bold text-slate-400">
+                        XI Changes vs {previousMatchInSeries.matchTitle}:
+                      </span>
+                      <span className="font-bold text-emerald-300">
+                        ▲ Brought In
+                      </span>
+                      <span className="font-bold text-rose-300">
+                        ▼ Left Out
+                      </span>
+                    </div>
+                  )}
+
                   {/* Playing XI (2-column grid) */}
                   {maxXiLen > 0 && (
                     <div>
@@ -1234,7 +1385,15 @@ export function MatchDetailClient() {
                             </p>
                           ) : (
                             splitA.playingXI.map((player, idx) =>
-                              renderSquadPlayerRow(player, idx, false, "sky")
+                              renderSquadPlayerRow(
+                                player,
+                                idx,
+                                false,
+                                "sky",
+                                inASet.has(player.name.toLowerCase())
+                                  ? "in"
+                                  : undefined
+                              )
                             )
                           )}
                         </div>
@@ -1249,7 +1408,10 @@ export function MatchDetailClient() {
                                 player,
                                 idx,
                                 true,
-                                "emerald"
+                                "emerald",
+                                inBSet.has(player.name.toLowerCase())
+                                  ? "in"
+                                  : undefined
                               )
                             )
                           )}
@@ -1266,28 +1428,39 @@ export function MatchDetailClient() {
                       </h3>
                       <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                         <div className="space-y-2">
-                          {splitA.bench.length === 0 ? (
+                          {benchAWithOut.length === 0 ? (
                             <p className="rounded-xl border border-dashed border-slate-800 p-4 text-center text-xs text-slate-500">
                               No bench players listed for {match.teamACode}
                             </p>
                           ) : (
-                            splitA.bench.map((player, idx) =>
-                              renderSquadPlayerRow(player, idx, false, "sky")
+                            benchAWithOut.map((player, idx) =>
+                              renderSquadPlayerRow(
+                                player,
+                                idx,
+                                false,
+                                "sky",
+                                outASet.has(player.name.toLowerCase())
+                                  ? "out"
+                                  : undefined
+                              )
                             )
                           )}
                         </div>
                         <div className="space-y-2">
-                          {splitB.bench.length === 0 ? (
+                          {benchBWithOut.length === 0 ? (
                             <p className="rounded-xl border border-dashed border-slate-800 p-4 text-center text-xs text-slate-500">
                               {match.teamBCode} squad TBA
                             </p>
                           ) : (
-                            splitB.bench.map((player, idx) =>
+                            benchBWithOut.map((player, idx) =>
                               renderSquadPlayerRow(
                                 player,
                                 idx,
                                 true,
-                                "emerald"
+                                "emerald",
+                                outBSet.has(player.name.toLowerCase())
+                                  ? "out"
+                                  : undefined
                               )
                             )
                           )}
