@@ -6,9 +6,10 @@ import { collection, onSnapshot, orderBy, query } from "firebase/firestore";
 import { db, isFirebaseConfigured } from "@/lib/firebase";
 import {
   buildMatchPlayerAvatarLookup,
-  computeNextSeriesState,
   computeSecondInningsChaseMetrics,
   getPlayerInitials,
+  isMatchWinnerBannerVisible,
+  isSeriesWinnerBannerVisible,
   mergeCommentaryFeed,
   OFFICIAL_SEEDED_CRICKET_MATCHES,
   resolveEffectiveMatchStatus,
@@ -138,9 +139,9 @@ export function LiveCommentaryWalletPanel({
     };
   }, [mergedFeed]);
 
-  const seriesCompleteInfo = useMemo(
-    () => computeNextSeriesState(match, matches),
-    [match, matches]
+  const showSeriesWinnerFooter = useMemo(
+    () => isSeriesWinnerBannerVisible(match, nowMs ?? null, matches),
+    [match, nowMs, matches]
   );
 
   const filteredItems = useMemo(() => {
@@ -168,7 +169,10 @@ export function LiveCommentaryWalletPanel({
 
   const walletBanner = useMemo(() => {
     if (!match) return null;
-    if (match.resultSummary || match.liveStrip?.completedMatchSummary) {
+    if (
+      (match.resultSummary || match.liveStrip?.completedMatchSummary) &&
+      isMatchWinnerBannerVisible(match, nowMs ?? null)
+    ) {
       return {
         tone: "victory" as const,
         text: match.resultSummary || match.liveStrip?.completedMatchSummary || "",
@@ -199,7 +203,7 @@ export function LiveCommentaryWalletPanel({
       };
     }
     return null;
-  }, [match, visibleInnings]);
+  }, [match, visibleInnings, nowMs]);
 
   return (
     <div className="flex h-full flex-col">
@@ -409,7 +413,7 @@ export function LiveCommentaryWalletPanel({
         )}
       </div>
 
-      {seriesCompleteInfo.isSeriesCompleted && (
+      {showSeriesWinnerFooter && (
         <div className="flex items-center justify-between gap-2 border-t border-emerald-500/30 bg-emerald-950/35 px-4 py-2.5 text-[11px]">
           <span className="font-extrabold text-emerald-200">
             Series Complete — Ready for Next Series

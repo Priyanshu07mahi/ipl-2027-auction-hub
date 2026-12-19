@@ -598,6 +598,42 @@ export function formatDismissalLine(
 }
 
 export const COMPLETED_HOME_RETENTION_MS = 30 * 60 * 60 * 1000;
+export const MATCH_WINNER_BANNER_TTL_MS = 12 * 60 * 60 * 1000;
+export const SERIES_WINNER_BANNER_TTL_MS = 24 * 60 * 60 * 1000;
+
+export function isMatchWinnerBannerVisible(
+  match: Pick<CricketMatchDoc, "status" | "completedAt" | "resultSummary" | "liveStrip"> | null | undefined,
+  nowMs: number | null
+): boolean {
+  if (!match) return false;
+  const hasWinnerText = Boolean(
+    match.resultSummary?.trim() || match.liveStrip?.completedMatchSummary?.trim()
+  );
+  if (!hasWinnerText) return false;
+  if (match.status !== "COMPLETED" && !match.liveStrip?.completedMatchSummary) {
+    return false;
+  }
+  if (nowMs === null) return false;
+  if (typeof match.completedAt !== "number" || match.completedAt <= 0) {
+    return true;
+  }
+  return nowMs - match.completedAt <= MATCH_WINNER_BANNER_TTL_MS;
+}
+
+export function isSeriesWinnerBannerVisible(
+  match: CricketMatchDoc | null | undefined,
+  nowMs: number | null,
+  seriesMatches?: CricketMatchDoc[]
+): boolean {
+  if (!match) return false;
+  const state = computeNextSeriesState(match, seriesMatches);
+  if (!state.isSeriesCompleted) return false;
+  if (nowMs === null) return false;
+  if (typeof match.completedAt !== "number" || match.completedAt <= 0) {
+    return true;
+  }
+  return nowMs - match.completedAt <= SERIES_WINNER_BANNER_TTL_MS;
+}
 
 export function slugifySeriesName(name: string): string {
   return name
@@ -2436,6 +2472,10 @@ function makeSeedMatch(params: {
   playingXIKeeperA?: string;
   playingXICaptainB?: string;
   playingXIKeeperB?: string;
+  matchNumber?: number;
+  seriesLength?: number;
+  isSeriesFinale?: boolean;
+  checkpoints?: MatchCheckpoint[];
 }): CricketMatchDoc {
   const { startTimeIso, startTimeMs, startTimeDisplayIst } =
     formatIstDisplayFromIso(params.startTimeIsoInput);
@@ -2469,6 +2509,16 @@ function makeSeedMatch(params: {
     ...(params.playerOfTheMatch
       ? { playerOfTheMatch: params.playerOfTheMatch }
       : {}),
+    ...(typeof params.matchNumber === "number"
+      ? { matchNumber: params.matchNumber }
+      : {}),
+    ...(typeof params.seriesLength === "number"
+      ? { seriesLength: params.seriesLength }
+      : {}),
+    ...(typeof params.isSeriesFinale === "boolean"
+      ? { isSeriesFinale: params.isSeriesFinale }
+      : {}),
+    ...(params.checkpoints ? { checkpoints: params.checkpoints } : {}),
     ...(completedAt ? { completedAt } : {}),
     innings: params.innings ?? [],
     squadDeclared: Boolean(params.squadDeclared),
@@ -2945,6 +2995,9 @@ export const OFFICIAL_SEEDED_CRICKET_MATCHES: CricketMatchDoc[] = [
     venue: "Narendra Modi Stadium, Ahmedabad",
     startTimeIsoInput: "2026-12-19T14:00:00+05:30",
     status: "UPCOMING",
+    matchNumber: 3,
+    seriesLength: 3,
+    isSeriesFinale: true,
     squadDeclared: true,
     teamASquad: INDIA_ODI_SQUAD_TEMPLATE,
     teamBSquad: SL_ODI_SQUAD_2026,
@@ -2952,6 +3005,184 @@ export const OFFICIAL_SEEDED_CRICKET_MATCHES: CricketMatchDoc[] = [
     playingXIKeeperA: "KL Rahul",
     playingXICaptainB: "Kusal Mendis",
     playingXIKeeperB: "Kusal Mendis",
+    checkpoints: [
+      {
+        over: 10,
+        inningsIndex: 0,
+        teamScore: "63/0",
+        wickets: 0,
+        runRate: "6.30",
+        note: "Powerplay 1 (0.1 - 10.0)",
+        updatedAt: "2026-12-19T14:45:00+05:30",
+      },
+      {
+        over: 40,
+        inningsIndex: 0,
+        teamScore: "198/4",
+        wickets: 4,
+        runRate: "4.95",
+        note: "Middle Overs (11 - 40)",
+        updatedAt: "2026-12-19T16:45:00+05:30",
+      },
+      {
+        over: 50,
+        inningsIndex: 0,
+        teamScore: "311/5",
+        wickets: 5,
+        runRate: "6.22",
+        note: "Death Overs (41 - 50)",
+        updatedAt: "2026-12-19T17:30:00+05:30",
+      },
+    ],
+    innings: [
+      {
+        id: "sl-ind-odi3-inn1",
+        inningsNumber: 1,
+        battingTeamCode: "SL",
+        battingTeamName: "Sri Lanka",
+        runs: 311,
+        wickets: 5,
+        overs: "50.0",
+        note: "Innings Complete",
+        extras: {
+          byes: 0,
+          legByes: 0,
+          wides: 0,
+          noBalls: 0,
+          penalty: 0,
+          total: 0,
+        },
+        fallOfWickets: [
+          "70-1 (Kamindu Mendis, 12.2)",
+          "95-2 (Pathum Nissanka, 18.3)",
+          "95-3 (Pavan Rathnayake, 18.6)",
+          "140-4 (Janith Liyanage, 27.6)",
+          "289-5 (Kusal Mendis, 48.3)",
+        ],
+        fallOfWicketsList: [
+          { player: "Kamindu Mendis", score: "70-1", over: "12.2" },
+          { player: "Pathum Nissanka", score: "95-2", over: "18.3" },
+          { player: "Pavan Rathnayake", score: "95-3", over: "18.6" },
+          { player: "Janith Liyanage", score: "140-4", over: "27.6" },
+          { player: "Kusal Mendis", score: "289-5", over: "48.3" },
+        ],
+        powerplays: [{ label: "Mandatory", overs: "0.1 - 10.0", runs: 63 }],
+        partnerships: [
+          {
+            batter1Name: "Pathum Nissanka",
+            batter1Runs: 34,
+            batter1Balls: 36,
+            totalRuns: 70,
+            totalBalls: 74,
+            batter2Name: "Kamindu Mendis",
+            batter2Runs: 36,
+            batter2Balls: 38,
+            batterRuns: 70,
+            wides: 0,
+            noBalls: 0,
+            byes: 0,
+            legByes: 0,
+            penalty: 0,
+            extrasIncluded: 0,
+          },
+          {
+            batter1Name: "Pathum Nissanka",
+            batter1Runs: 14,
+            batter1Balls: 18,
+            totalRuns: 25,
+            totalBalls: 37,
+            batter2Name: "Kusal Mendis",
+            batter2Runs: 11,
+            batter2Balls: 19,
+            batterRuns: 25,
+            wides: 0,
+            noBalls: 0,
+            byes: 0,
+            legByes: 0,
+            penalty: 0,
+            extrasIncluded: 0,
+          },
+          {
+            batter1Name: "Pavan Rathnayake",
+            batter1Runs: 0,
+            batter1Balls: 3,
+            totalRuns: 0,
+            totalBalls: 3,
+            batter2Name: "Kusal Mendis",
+            batter2Runs: 0,
+            batter2Balls: 0,
+            batterRuns: 0,
+            wides: 0,
+            noBalls: 0,
+            byes: 0,
+            legByes: 0,
+            penalty: 0,
+            extrasIncluded: 0,
+          },
+          {
+            batter1Name: "Janith Liyanage",
+            batter1Runs: 22,
+            batter1Balls: 26,
+            totalRuns: 45,
+            totalBalls: 54,
+            batter2Name: "Kusal Mendis",
+            batter2Runs: 23,
+            batter2Balls: 28,
+            batterRuns: 45,
+            wides: 0,
+            noBalls: 0,
+            byes: 0,
+            legByes: 0,
+            penalty: 0,
+            extrasIncluded: 0,
+          },
+          {
+            batter1Name: "Kusal Mendis",
+            batter1Runs: 78,
+            batter1Balls: 68,
+            totalRuns: 149,
+            totalBalls: 123,
+            batter2Name: "Charith Asalanka",
+            batter2Runs: 71,
+            batter2Balls: 55,
+            batterRuns: 149,
+            wides: 0,
+            noBalls: 0,
+            byes: 0,
+            legByes: 0,
+            penalty: 0,
+            extrasIncluded: 0,
+          },
+          {
+            batter1Name: "Charith Asalanka",
+            batter1Runs: 16,
+            batter1Balls: 6,
+            totalRuns: 22,
+            totalBalls: 9,
+            batter2Name: "Dasun Shanaka",
+            batter2Runs: 6,
+            batter2Balls: 3,
+            batterRuns: 22,
+            wides: 0,
+            noBalls: 0,
+            byes: 0,
+            legByes: 0,
+            penalty: 0,
+            extrasIncluded: 0,
+          },
+        ],
+        batting: [
+          bat("o3-s1", "Pathum Nissanka", "b Jasprit Bumrah", 48, 54, 5, 0),
+          bat("o3-s2", "Kamindu Mendis", "c & b Ravindra Jadeja", 36, 38, 4, 1),
+          bat("o3-s3", "Kusal Mendis", "c KL Rahul b Mohammed Siraj", 112, 115, 10, 3),
+          bat("o3-s4", "Pavan Rathnayake", "lbw b Jasprit Bumrah", 0, 3, 0, 0),
+          bat("o3-s5", "Janith Liyanage", "b Kuldeep Yadav", 22, 26, 2, 0),
+          bat("o3-s6", "Charith Asalanka", "not out", 87, 61, 8, 3),
+          bat("o3-s7", "Dasun Shanaka", "not out", 6, 3, 1, 0),
+        ],
+        bowling: [],
+      },
+    ],
   }),
 
   // 4-6. Sri Lanka in India 2026 — Remaining T20Is

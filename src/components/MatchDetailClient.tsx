@@ -52,7 +52,9 @@ import {
   getMaxInningsOvers,
   getPlayerInitials,
   isIndiaCricketMatch,
+  isMatchWinnerBannerVisible,
   isSameCricketer,
+  isSeriesWinnerBannerVisible,
   mergeCommentaryFeed,
   OFFICIAL_SEEDED_CRICKET_MATCHES,
   oversStringToTotalBalls,
@@ -2352,7 +2354,8 @@ export function MatchDetailClient() {
                       );
                     })()}
 
-                  {victoryText && (isCompleted || Boolean(match.liveStrip?.completedMatchSummary)) && (
+                  {victoryText &&
+                    isMatchWinnerBannerVisible(match, nowMs) && (
                     <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-400/60 bg-gradient-to-r from-emerald-950/75 via-slate-900/90 to-emerald-950/50 px-4 py-3 text-xs shadow-[0_0_24px_rgba(16,185,129,0.18)]">
                       <div className="flex items-center gap-2">
                         <span className="inline-flex items-center gap-1 rounded bg-emerald-400 px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-slate-950">
@@ -2529,7 +2532,7 @@ export function MatchDetailClient() {
                       </div>
                     ))}
 
-                  {seriesState.isSeriesCompleted && (
+                  {isSeriesWinnerBannerVisible(match, nowMs, seriesMatches) && (
                     <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/40 bg-emerald-950/25 px-3.5 py-2 text-xs">
                       <span className="font-extrabold text-emerald-200">
                         Series Complete — Ready for Next Series
