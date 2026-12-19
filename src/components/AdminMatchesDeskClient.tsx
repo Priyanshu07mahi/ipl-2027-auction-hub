@@ -91,6 +91,7 @@ import {
   triggerLiveDrsReview,
   triggerMatchCelebration,
   upsertCheckpointIntoListAndInnings,
+  validatePartnershipsIntegrity,
 } from "@/lib/matchesEngine";
 import {
   CricketFormat,
@@ -1098,14 +1099,33 @@ export function AdminMatchesDeskClient() {
   async function handleUndoLastBall() {
     if (ballUndoStack.length === 0) return;
     const prev = ballUndoStack[ballUndoStack.length - 1];
-    const restoredInnings = prev.innings.map((inn) =>
-      inn.ballLog && inn.ballLog.length > 0
-        ? {
-            ...inn,
-            bowling: recomputeInningsBowlingMaidens(inn.bowling, inn.ballLog),
+    const restoredInnings = prev.innings.map((inn, idx) => {
+      const withMaidens =
+        inn.ballLog && inn.ballLog.length > 0
+          ? {
+              ...inn,
+              bowling: recomputeInningsBowlingMaidens(inn.bowling, inn.ballLog),
+            }
+          : inn;
+      if (!autoSyncPartnerships || withMaidens.batting.length < 2) {
+        return withMaidens;
+      }
+      const isLiveInn = idx === Math.max(0, liveInningsIndex);
+      return {
+        ...withMaidens,
+        partnerships: derivePartnershipsFromInnings(
+          withMaidens,
+          withMaidens.extras,
+          {
+            preservePerStandExtras: withMaidens.partnerships,
+            activeStrikerName: isLiveInn ? prev.liveStrip.strikerName : undefined,
+            activeNonStrikerName: isLiveInn
+              ? prev.liveStrip.nonStrikerName
+              : undefined,
           }
-        : inn
-    );
+        ),
+      };
+    });
     const activeInnAfterUndo =
       restoredInnings[Math.max(0, liveInningsIndex)] ??
       restoredInnings[restoredInnings.length - 1];
@@ -2193,6 +2213,8 @@ export function AdminMatchesDeskClient() {
     if (flags.partnerships && next.batting.length >= 2) {
       next.partnerships = derivePartnershipsFromInnings(next, next.extras, {
         preservePerStandExtras: next.partnerships,
+        activeStrikerName: liveStrip.strikerName,
+        activeNonStrikerName: liveStrip.nonStrikerName,
       });
     }
     return next;
@@ -8197,6 +8219,34 @@ export function AdminMatchesDeskClient() {
                         </button>
                       </div>
                     </div>
+                    {(() => {
+                      const pCheck = validatePartnershipsIntegrity(
+                        inn.partnerships,
+                        inn
+                      );
+                      if (!pCheck.hasAnomaly) return null;
+                      return (
+                        <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-950/35 px-3 py-2 text-[11px] text-amber-200">
+                          <div>
+                            <span className="font-bold">
+                              Partnership Integrity Warning:
+                            </span>{" "}
+                            {pCheck.warnings[0] ??
+                              "Detected a mismatch between a dismissal and partnership runs."}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              syncInningsSectionNow(innIdx, "partnerships")
+                            }
+                            className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-amber-400/60 bg-amber-500/20 px-2.5 py-1 text-[11px] font-bold text-amber-100 hover:bg-amber-500/30"
+                          >
+                            <RefreshCw className="h-3 w-3" />
+                            Re-derive Partnerships
+                          </button>
+                        </div>
+                      );
+                    })()}
                     <div className="space-y-2">
                       {(inn.partnerships ?? []).map((pt, pi) => (
                         <div

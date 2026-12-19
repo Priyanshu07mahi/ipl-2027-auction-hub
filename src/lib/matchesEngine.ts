@@ -746,6 +746,8 @@ export function derivePowerplaysFromInnings(
 export interface DerivePartnershipsOptions {
   preservePerStandExtras?: MatchPartnershipEntry[];
   activePairBeforeWicket?: [string, string];
+  activeStrikerName?: string;
+  activeNonStrikerName?: string;
   activeStandExtraDelta?: {
     wides?: number;
     noBalls?: number;
@@ -753,6 +755,109 @@ export interface DerivePartnershipsOptions {
     legByes?: number;
     penalty?: number;
   };
+}
+
+export interface PartnershipIntegrityCheck {
+  hasAnomaly: boolean;
+  warnings: string[];
+}
+
+export function validatePartnershipsIntegrity(
+  partnerships: MatchPartnershipEntry[] | undefined,
+  innings: MatchInningsSnapshot
+): PartnershipIntegrityCheck {
+  const list = partnerships ?? [];
+  if (list.length === 0) {
+    return { hasAnomaly: false, warnings: [] };
+  }
+
+  const warnings: string[] = [];
+  const batting = innings.batting ?? [];
+  const fowList = extractFowEntriesFromInningsList(innings);
+
+  list.forEach((pt, idx) => {
+    const batSum =
+      (Number(pt.batter1Runs) || 0) + (Number(pt.batter2Runs) || 0);
+    const totalRuns = Number(pt.totalRuns) || 0;
+    const extras = Number(pt.extrasIncluded) || 0;
+
+    if (
+      pt.batter1Runs === 0 &&
+      pt.batter1Balls === 0 &&
+      pt.batter2Runs === 0 &&
+      pt.batter2Balls === 0 &&
+      totalRuns - extras >= 20
+    ) {
+      warnings.push(
+        `Stand #${idx + 1} (${pt.batter1Name} & ${pt.batter2Name}) has 0 batter runs/balls but shows ${totalRuns} runs.`
+      );
+    }
+
+    // Check closed wicket stands where one batter was out on 0 runs / 0 balls
+    if (idx < fowList.length) {
+      const prevScore = idx > 0 ? parseScoreRuns(fowList[idx - 1].score) : 0;
+      const currScore = parseScoreRuns(fowList[idx].score);
+      const fowStandDelta = Math.max(0, currScore - prevScore);
+      const outBat = batting.find((b) =>
+        isSameCricketer(b.name, fowList[idx].player)
+      );
+      const outIsZeroBallDuck =
+        outBat &&
+        isBatterDismissedForDerived(outBat) &&
+        outBat.runs === 0 &&
+        outBat.balls === 0;
+
+      if (
+        outIsZeroBallDuck &&
+        totalRuns >= 20 &&
+        fowStandDelta < 20 &&
+        batSum < 20
+      ) {
+        warnings.push(
+          `Stand #${idx + 1} (${pt.batter1Name} & ${pt.batter2Name}) has a 0-ball duck (${outBat.name}) and FOW delta ${fowStandDelta}, yet shows ${totalRuns} runs.`
+        );
+      } else if (
+        outIsZeroBallDuck &&
+        currScore === prevScore &&
+        totalRuns >= 20
+      ) {
+        warnings.push(
+          `Stand #${idx + 1} (${pt.batter1Name} & ${pt.batter2Name}) occurred with no score advance (${currScore}), yet shows ${totalRuns} runs.`
+        );
+      }
+    }
+  });
+
+  return {
+    hasAnomaly: warnings.length > 0,
+    warnings,
+  };
+}
+
+function extractFowEntriesFromInningsList(
+  innings: MatchInningsSnapshot
+): MatchFallOfWicketEntry[] {
+  if (innings.fallOfWicketsList && innings.fallOfWicketsList.length > 0) {
+    return innings.fallOfWicketsList
+      .filter((f) => f.player?.trim() || f.score?.trim())
+      .map((f) => ({
+        player: (f.player ?? "").trim(),
+        score: (f.score ?? "").trim(),
+        over: (f.over ?? "").trim(),
+      }));
+  }
+  const parsed: MatchFallOfWicketEntry[] = [];
+  for (const raw of innings.fallOfWickets ?? []) {
+    const m = raw.match(/^\s*([^\s(]+)\s*\(([^,)]+),\s*([^)]+)\)/);
+    if (m) {
+      parsed.push({
+        score: m[1].trim(),
+        player: m[2].trim(),
+        over: m[3].trim(),
+      });
+    }
+  }
+  return parsed;
 }
 
 export function normalizePartnershipEntry(
@@ -812,16 +917,12 @@ export function derivePartnershipsFromInnings(
   const batting = (innings.batting ?? []).filter((b) => b.name.trim().length > 0);
   if (batting.length < 2) return [];
 
+  const fowList = extractFowEntriesFromInningsList(innings);
   const fowOrder = new Map<string, number>();
-  const fowScoreByPlayer = new Map<string, number>();
-  (innings.fallOfWicketsList ?? []).forEach((f, idx) => {
+  fowList.forEach((f, idx) => {
     const key = f.player.trim().toLowerCase();
     if (key && !fowOrder.has(key)) {
       fowOrder.set(key, idx);
-      const parsed = Number.parseInt(f.score.split(/[/-]/)[0] ?? "", 10);
-      if (Number.isFinite(parsed)) {
-        fowScoreByPlayer.set(key, parsed);
-      }
     }
   });
 
@@ -830,12 +931,106 @@ export function derivePartnershipsFromInnings(
     Math.max(0, Math.round(Number(b.balls) || 0))
   );
   const isOutFlags = batting.map((b) => isBatterDismissedForDerived(b));
+  const isRetiredHurtFlags = batting.map(
+    (b) =>
+      b.dismissalType === "retired_hurt" ||
+      (b.dismissalText ?? b.status ?? "").trim().toLowerCase().includes("retired hurt")
+  );
+
+  const pairKey = (a: string, b: string) =>
+    [a.trim().toLowerCase(), b.trim().toLowerCase()].sort().join("|");
+
+  const preservedList =
+    options?.preservePerStandExtras ?? innings.partnerships ?? [];
+  const usedPreservedIndices = new Set<number>();
+
+  const findPreservedExtrasForStand = (
+    standIndex: number,
+    name1: string,
+    name2: string
+  ) => {
+    const targetKey = pairKey(name1, name2);
+    let matchPrev: MatchPartnershipEntry | undefined;
+
+    if (
+      standIndex < preservedList.length &&
+      !usedPreservedIndices.has(standIndex) &&
+      pairKey(
+        preservedList[standIndex].batter1Name,
+        preservedList[standIndex].batter2Name
+      ) === targetKey
+    ) {
+      usedPreservedIndices.add(standIndex);
+      matchPrev = preservedList[standIndex];
+    } else {
+      const foundIdx = preservedList.findIndex(
+        (p, pi) =>
+          !usedPreservedIndices.has(pi) &&
+          pairKey(p.batter1Name, p.batter2Name) === targetKey
+      );
+      if (foundIdx >= 0) {
+        usedPreservedIndices.add(foundIdx);
+        matchPrev = preservedList[foundIdx];
+      }
+    }
+
+    const wides = matchPrev
+      ? Math.max(0, Math.round(Number(matchPrev.wides) || 0))
+      : 0;
+    const noBalls = matchPrev
+      ? Math.max(0, Math.round(Number(matchPrev.noBalls) || 0))
+      : 0;
+    const byes = matchPrev
+      ? Math.max(0, Math.round(Number(matchPrev.byes) || 0))
+      : 0;
+    const legByes = matchPrev
+      ? Math.max(0, Math.round(Number(matchPrev.legByes) || 0))
+      : 0;
+    const penalty = matchPrev
+      ? Math.max(0, Math.round(Number(matchPrev.penalty) || 0))
+      : 0;
+
+    return {
+      wides,
+      noBalls,
+      byes,
+      legByes,
+      penalty,
+      total: wides + noBalls + byes + legByes + penalty,
+    };
+  };
+
+  const findBatterIndexByName = (name: string): number => {
+    const clean = name.trim();
+    if (!clean) return -1;
+    const exactIdx = batting.findIndex(
+      (b) => b.name.trim().toLowerCase() === clean.toLowerCase()
+    );
+    if (exactIdx >= 0) return exactIdx;
+    return batting.findIndex((b) => isSameCricketer(b.name, clean));
+  };
 
   const partnerships: MatchPartnershipEntry[] = [];
+  const usedIndices = new Set<number>([0, 1]);
   let i1 = 0;
   let i2 = 1;
-  let nextIdx = 2;
   let prevFowScore = 0;
+  let prevFowBalls = 0;
+
+  const pickNextIncomingIndex = (preferredName?: string): number => {
+    if (preferredName) {
+      const prefIdx = findBatterIndexByName(preferredName);
+      if (prefIdx >= 0 && !usedIndices.has(prefIdx)) {
+        return prefIdx;
+      }
+    }
+    for (let idx = 0; idx < batting.length; idx++) {
+      if (!usedIndices.has(idx)) {
+        return idx;
+      }
+    }
+    return -1;
+  };
 
   const chooseDismissedSlot = (idxA: number, idxB: number): "A" | "B" | null => {
     const outA = isOutFlags[idxA];
@@ -852,73 +1047,116 @@ export function derivePartnershipsFromInnings(
     return idxA <= idxB ? "A" : "B";
   };
 
-  while (i1 < batting.length && i2 < batting.length) {
-    const outSlot = chooseDismissedSlot(i1, i2);
-    if (!outSlot) {
-      // Unbroken / final active stand
-      const b1R = remRuns[i1];
-      const b1B = remBalls[i1];
-      const b2R = remRuns[i2];
-      const b2B = remBalls[i2];
-      partnerships.push({
-        batter1Name: batting[i1].name.trim(),
-        batter1Runs: b1R,
-        batter1Balls: b1B,
-        totalRuns: b1R + b2R,
-        totalBalls: b1B + b2B,
-        batter2Name: batting[i2].name.trim(),
-        batter2Runs: b2R,
-        batter2Balls: b2B,
-        batterRuns: b1R + b2R,
-        wides: 0,
-        noBalls: 0,
-        byes: 0,
-        legByes: 0,
-        penalty: 0,
-        extrasIncluded: 0,
-      });
-      break;
+  // Anchor closed stands strictly by FOW wicket sequence w = 0, 1, 2, ...
+  for (let w = 0; w < fowList.length; w++) {
+    const fow = fowList[w];
+    const standIdx = partnerships.length;
+
+    // Handle any retired-hurt batter at the crease before this wicket if a replacement entered
+    if (
+      isRetiredHurtFlags[i1] &&
+      !isSameCricketer(batting[i1].name, fow.player) &&
+      usedIndices.size < batting.length
+    ) {
+      const repIdx = pickNextIncomingIndex(fow.player);
+      if (repIdx >= 0) {
+        usedIndices.add(repIdx);
+        i1 = repIdx;
+      }
+    } else if (
+      isRetiredHurtFlags[i2] &&
+      !isSameCricketer(batting[i2].name, fow.player) &&
+      usedIndices.size < batting.length
+    ) {
+      const repIdx = pickNextIncomingIndex(fow.player);
+      if (repIdx >= 0) {
+        usedIndices.add(repIdx);
+        i2 = repIdx;
+      }
     }
+
+    let outSlot: "A" | "B" | null = null;
+    if (isSameCricketer(batting[i1].name, fow.player)) {
+      outSlot = "A";
+    } else if (isSameCricketer(batting[i2].name, fow.player)) {
+      outSlot = "B";
+    } else {
+      const fowIdx = findBatterIndexByName(fow.player);
+      if (fowIdx >= 0 && isOutFlags[fowIdx]) {
+        // Reconcile crease if batting rows were reordered
+        usedIndices.add(fowIdx);
+        if (isOutFlags[i1] && !isOutFlags[i2]) {
+          i1 = fowIdx;
+          outSlot = "A";
+        } else {
+          i2 = fowIdx;
+          outSlot = "B";
+        }
+      } else {
+        outSlot = chooseDismissedSlot(i1, i2);
+      }
+    }
+
+    if (!outSlot) break;
 
     const outIdx = outSlot === "A" ? i1 : i2;
     const stayIdx = outSlot === "A" ? i2 : i1;
     const outRuns = remRuns[outIdx];
     const outBalls = remBalls[outIdx];
 
-    const stayIsDismissedLater = isOutFlags[stayIdx];
-    const hasMoreBatters = nextIdx < batting.length;
+    const fowScore = parseScoreRuns(fow.score);
+    const standTeamRuns = Math.max(0, fowScore - prevFowScore);
+    prevFowScore = Math.max(prevFowScore, fowScore);
 
-    let stayRuns = 0;
+    const fowBalls = oversStringToTotalBalls(fow.over);
+    const hasValidFowOver = Boolean(fow.over?.trim()) && fowBalls >= prevFowBalls;
+    const intervalBalls = hasValidFowOver ? fowBalls - prevFowBalls : -1;
+    if (hasValidFowOver) {
+      prevFowBalls = Math.max(prevFowBalls, fowBalls);
+    }
+
+    const prevStandExt = findPreservedExtrasForStand(
+      standIdx,
+      batting[i1].name,
+      batting[i2].name
+    );
+
+    const liveDeltaMatchesThisStand =
+      Boolean(options?.activeStandExtraDelta) &&
+      Boolean(options?.activePairBeforeWicket) &&
+      pairKey(batting[i1].name, batting[i2].name) ===
+        pairKey(
+          options!.activePairBeforeWicket![0],
+          options!.activePairBeforeWicket![1]
+        ) &&
+      w === fowList.length - 1;
+
+    const liveDeltaTotal = liveDeltaMatchesThisStand
+      ? Math.max(0, options!.activeStandExtraDelta!.wides ?? 0) +
+        Math.max(0, options!.activeStandExtraDelta!.noBalls ?? 0) +
+        Math.max(0, options!.activeStandExtraDelta!.byes ?? 0) +
+        Math.max(0, options!.activeStandExtraDelta!.legByes ?? 0) +
+        Math.max(0, options!.activeStandExtraDelta!.penalty ?? 0)
+      : 0;
+
+    const standExtrasKnown = prevStandExt.total + liveDeltaTotal;
+    const targetBatterRunsInStand = Math.max(0, standTeamRuns - standExtrasKnown);
+    const stayRuns = Math.min(
+      remRuns[stayIdx],
+      Math.max(0, targetBatterRunsInStand - outRuns)
+    );
+
     let stayBalls = 0;
-
-    if (!stayIsDismissedLater && !hasMoreBatters) {
-      stayRuns = remRuns[stayIdx];
-      stayBalls = remBalls[stayIdx];
-    } else {
-      const fowScore = fowScoreByPlayer.get(
-        batting[outIdx].name.trim().toLowerCase()
+    if (standTeamRuns === 0 && outRuns === 0 && intervalBalls >= 0) {
+      stayBalls = Math.min(remBalls[stayIdx], Math.max(0, intervalBalls - outBalls));
+    } else if (intervalBalls >= outBalls && intervalBalls >= 0) {
+      stayBalls = Math.min(remBalls[stayIdx], Math.max(0, intervalBalls - outBalls));
+    } else if (remRuns[stayIdx] > 0) {
+      const runShare = stayRuns / remRuns[stayIdx];
+      stayBalls = Math.min(
+        remBalls[stayIdx],
+        Math.round(remBalls[stayIdx] * runShare)
       );
-      if (typeof fowScore === "number" && fowScore >= prevFowScore) {
-        const standTarget = Math.max(0, fowScore - prevFowScore);
-        stayRuns = Math.min(remRuns[stayIdx], Math.max(0, standTarget - outRuns));
-        prevFowScore = fowScore;
-      } else {
-        const ratio = remRuns[stayIdx] > 0 ? 0.5 : 0;
-        stayRuns = Math.min(
-          remRuns[stayIdx],
-          Math.round(remRuns[stayIdx] * ratio)
-        );
-      }
-
-      if (remRuns[stayIdx] > 0) {
-        const runShare = stayRuns / remRuns[stayIdx];
-        stayBalls = Math.min(
-          remBalls[stayIdx],
-          Math.round(remBalls[stayIdx] * runShare)
-        );
-      } else if (remBalls[stayIdx] > 0) {
-        stayBalls = Math.min(remBalls[stayIdx], Math.round(remBalls[stayIdx] * 0.5));
-      }
     }
 
     remRuns[outIdx] = 0;
@@ -935,79 +1173,219 @@ export function derivePartnershipsFromInnings(
       batter1Name: batting[i1].name.trim(),
       batter1Runs: b1Runs,
       batter1Balls: b1Balls,
-      totalRuns: b1Runs + b2Runs,
+      totalRuns: b1Runs + b2Runs + prevStandExt.total,
       totalBalls: b1Balls + b2Balls,
       batter2Name: batting[i2].name.trim(),
       batter2Runs: b2Runs,
       batter2Balls: b2Balls,
       batterRuns: b1Runs + b2Runs,
-      wides: 0,
-      noBalls: 0,
-      byes: 0,
-      legByes: 0,
-      penalty: 0,
-      extrasIncluded: 0,
+      wides: prevStandExt.wides,
+      noBalls: prevStandExt.noBalls,
+      byes: prevStandExt.byes,
+      legByes: prevStandExt.legByes,
+      penalty: prevStandExt.penalty,
+      extrasIncluded: prevStandExt.total,
     });
 
-    if (nextIdx >= batting.length) {
+    const nextFowPlayer = fowList[w + 1]?.player;
+    const nextBatterIdx = pickNextIncomingIndex(nextFowPlayer);
+    if (nextBatterIdx < 0) {
+      // No incoming batter recorded yet after this wicket
+      if (outSlot === "A") {
+        i1 = -1;
+      } else {
+        i2 = -1;
+      }
       break;
     }
+
+    usedIndices.add(nextBatterIdx);
     if (outSlot === "A") {
-      i1 = nextIdx;
+      i1 = nextBatterIdx;
     } else {
-      i2 = nextIdx;
+      i2 = nextBatterIdx;
     }
-    nextIdx += 1;
+  }
+
+  // Fallback for any dismissed batters when FOW entries were absent/incomplete
+  while (i1 >= 0 && i2 >= 0) {
+    const outSlot = chooseDismissedSlot(i1, i2);
+    if (!outSlot) break;
+
+    const outIdx = outSlot === "A" ? i1 : i2;
+    const stayIdx = outSlot === "A" ? i2 : i1;
+    const outRuns = remRuns[outIdx];
+    const outBalls = remBalls[outIdx];
+
+    const stayIsDismissedLater = isOutFlags[stayIdx];
+    const nextIncoming = pickNextIncomingIndex();
+    let stayRuns = 0;
+    let stayBalls = 0;
+
+    if (!stayIsDismissedLater && nextIncoming < 0) {
+      stayRuns = remRuns[stayIdx];
+      stayBalls = remBalls[stayIdx];
+    } else {
+      const ratio = remRuns[stayIdx] > 0 ? 0.5 : 0;
+      stayRuns = Math.min(
+        remRuns[stayIdx],
+        Math.round(remRuns[stayIdx] * ratio)
+      );
+      if (remRuns[stayIdx] > 0) {
+        stayBalls = Math.min(
+          remBalls[stayIdx],
+          Math.round(remBalls[stayIdx] * (stayRuns / remRuns[stayIdx]))
+        );
+      }
+    }
+
+    remRuns[outIdx] = 0;
+    remBalls[outIdx] = 0;
+    remRuns[stayIdx] = Math.max(0, remRuns[stayIdx] - stayRuns);
+    remBalls[stayIdx] = Math.max(0, remBalls[stayIdx] - stayBalls);
+
+    const b1Runs = outSlot === "A" ? outRuns : stayRuns;
+    const b1Balls = outSlot === "A" ? outBalls : stayBalls;
+    const b2Runs = outSlot === "B" ? outRuns : stayRuns;
+    const b2Balls = outSlot === "B" ? outBalls : stayBalls;
+    const prevExt = findPreservedExtrasForStand(
+      partnerships.length,
+      batting[i1].name,
+      batting[i2].name
+    );
+
+    partnerships.push({
+      batter1Name: batting[i1].name.trim(),
+      batter1Runs: b1Runs,
+      batter1Balls: b1Balls,
+      totalRuns: b1Runs + b2Runs + prevExt.total,
+      totalBalls: b1Balls + b2Balls,
+      batter2Name: batting[i2].name.trim(),
+      batter2Runs: b2Runs,
+      batter2Balls: b2Balls,
+      batterRuns: b1Runs + b2Runs,
+      wides: prevExt.wides,
+      noBalls: prevExt.noBalls,
+      byes: prevExt.byes,
+      legByes: prevExt.legByes,
+      penalty: prevExt.penalty,
+      extrasIncluded: prevExt.total,
+    });
+
+    if (nextIncoming < 0) {
+      if (outSlot === "A") {
+        i1 = -1;
+      } else {
+        i2 = -1;
+      }
+      break;
+    }
+    usedIndices.add(nextIncoming);
+    if (outSlot === "A") {
+      i1 = nextIncoming;
+    } else {
+      i2 = nextIncoming;
+    }
+  }
+
+  // Final unbroken active partnership (verify against current striker / nonStriker when supplied)
+  let act1 = i1;
+  let act2 = i2;
+  if (options?.activeStrikerName && options?.activeNonStrikerName) {
+    const sIdx = findBatterIndexByName(options.activeStrikerName);
+    const nsIdx = findBatterIndexByName(options.activeNonStrikerName);
+    if (
+      sIdx >= 0 &&
+      nsIdx >= 0 &&
+      sIdx !== nsIdx &&
+      !isOutFlags[sIdx] &&
+      !isOutFlags[nsIdx]
+    ) {
+      act1 = sIdx;
+      act2 = nsIdx;
+    }
+  }
+
+  let hasActiveUnbrokenStand = false;
+  if (
+    act1 >= 0 &&
+    act2 >= 0 &&
+    act1 !== act2 &&
+    !isOutFlags[act1] &&
+    !isOutFlags[act2]
+  ) {
+    const b1R = remRuns[act1];
+    const b1B = remBalls[act1];
+    const b2R = remRuns[act2];
+    const b2B = remBalls[act2];
+    const prevExt = findPreservedExtrasForStand(
+      partnerships.length,
+      batting[act1].name,
+      batting[act2].name
+    );
+    hasActiveUnbrokenStand = true;
+    partnerships.push({
+      batter1Name: batting[act1].name.trim(),
+      batter1Runs: b1R,
+      batter1Balls: b1B,
+      totalRuns: b1R + b2R + prevExt.total,
+      totalBalls: b1B + b2B,
+      batter2Name: batting[act2].name.trim(),
+      batter2Runs: b2R,
+      batter2Balls: b2B,
+      batterRuns: b1R + b2R,
+      wides: prevExt.wides,
+      noBalls: prevExt.noBalls,
+      byes: prevExt.byes,
+      legByes: prevExt.legByes,
+      penalty: prevExt.penalty,
+      extrasIncluded: prevExt.total,
+    });
   }
 
   if (partnerships.length === 0) return partnerships;
 
-  const pairKey = (a: string, b: string) =>
-    [a.trim().toLowerCase(), b.trim().toLowerCase()].sort().join("|");
-
-  // 1. Restore previously attributed per-stand extras
-  const preservedList = options?.preservePerStandExtras ?? innings.partnerships ?? [];
-  const preservedByKey = new Map<string, MatchPartnershipEntry>();
-  for (const prev of preservedList) {
-    const key = pairKey(prev.batter1Name, prev.batter2Name);
-    if (key && !preservedByKey.has(key)) {
-      preservedByKey.set(key, prev);
-    }
-  }
-
-  for (let idx = 0; idx < partnerships.length; idx++) {
-    const pt = partnerships[idx];
-    const matchPrev =
-      preservedByKey.get(pairKey(pt.batter1Name, pt.batter2Name)) ??
-      preservedList[idx];
-    if (matchPrev) {
-      pt.wides = Math.max(0, Math.round(Number(matchPrev.wides) || 0));
-      pt.noBalls = Math.max(0, Math.round(Number(matchPrev.noBalls) || 0));
-      pt.byes = Math.max(0, Math.round(Number(matchPrev.byes) || 0));
-      pt.legByes = Math.max(0, Math.round(Number(matchPrev.legByes) || 0));
-      pt.penalty = Math.max(0, Math.round(Number(matchPrev.penalty) || 0));
-    }
-  }
-
-  // 2. Apply live ball extra delta onto the stand active during this ball
+  // Apply live ball extra delta onto the stand active during this ball
   const delta = options?.activeStandExtraDelta;
   if (delta) {
     const targetKey = options?.activePairBeforeWicket
-      ? pairKey(options.activePairBeforeWicket[0], options.activePairBeforeWicket[1])
+      ? pairKey(
+          options.activePairBeforeWicket[0],
+          options.activePairBeforeWicket[1]
+        )
       : "";
-    const targetStand =
-      (targetKey
-        ? partnerships.find((p) => pairKey(p.batter1Name, p.batter2Name) === targetKey)
-        : undefined) ?? partnerships[partnerships.length - 1];
+    let targetStand: MatchPartnershipEntry | undefined;
+    if (targetKey) {
+      // Search backwards so we attach to the most recent matching stand
+      for (let pi = partnerships.length - 1; pi >= 0; pi--) {
+        if (
+          pairKey(
+            partnerships[pi].batter1Name,
+            partnerships[pi].batter2Name
+          ) === targetKey
+        ) {
+          targetStand = partnerships[pi];
+          break;
+        }
+      }
+    }
+    if (!targetStand) {
+      targetStand = partnerships[partnerships.length - 1];
+    }
 
-    targetStand.wides = (targetStand.wides ?? 0) + Math.max(0, delta.wides ?? 0);
-    targetStand.noBalls = (targetStand.noBalls ?? 0) + Math.max(0, delta.noBalls ?? 0);
-    targetStand.byes = (targetStand.byes ?? 0) + Math.max(0, delta.byes ?? 0);
-    targetStand.legByes = (targetStand.legByes ?? 0) + Math.max(0, delta.legByes ?? 0);
-    targetStand.penalty = (targetStand.penalty ?? 0) + Math.max(0, delta.penalty ?? 0);
+    targetStand.wides =
+      (targetStand.wides ?? 0) + Math.max(0, delta.wides ?? 0);
+    targetStand.noBalls =
+      (targetStand.noBalls ?? 0) + Math.max(0, delta.noBalls ?? 0);
+    targetStand.byes =
+      (targetStand.byes ?? 0) + Math.max(0, delta.byes ?? 0);
+    targetStand.legByes =
+      (targetStand.legByes ?? 0) + Math.max(0, delta.legByes ?? 0);
+    targetStand.penalty =
+      (targetStand.penalty ?? 0) + Math.max(0, delta.penalty ?? 0);
   }
 
-  // 3. Attribute any unallocated innings-level extras delta cleanly to the active/latest stand
+  // Attribute any unallocated innings-level extras delta cleanly to the active/latest stand
   const effectiveExtras = extrasOverride ?? innings.extras;
   const innW = Math.max(0, Math.round(Number(effectiveExtras?.wides) || 0));
   const innNb = Math.max(0, Math.round(Number(effectiveExtras?.noBalls) || 0));
@@ -1022,13 +1400,18 @@ export function derivePartnershipsFromInnings(
   const sumPen = partnerships.reduce((s, p) => s + (p.penalty ?? 0), 0);
 
   const latestStand = partnerships[partnerships.length - 1];
-  if (innW > sumW) latestStand.wides = (latestStand.wides ?? 0) + (innW - sumW);
-  if (innNb > sumNb) latestStand.noBalls = (latestStand.noBalls ?? 0) + (innNb - sumNb);
-  if (innB > sumB) latestStand.byes = (latestStand.byes ?? 0) + (innB - sumB);
-  if (innLb > sumLb) latestStand.legByes = (latestStand.legByes ?? 0) + (innLb - sumLb);
-  if (innPen > sumPen) latestStand.penalty = (latestStand.penalty ?? 0) + (innPen - sumPen);
+  // Only allocate unattributed extras onto the active unbroken stand (or when no active stand exists yet, latest stand)
+  if (hasActiveUnbrokenStand || partnerships.length === 1) {
+    if (innW > sumW) latestStand.wides = (latestStand.wides ?? 0) + (innW - sumW);
+    if (innNb > sumNb)
+      latestStand.noBalls = (latestStand.noBalls ?? 0) + (innNb - sumNb);
+    if (innB > sumB) latestStand.byes = (latestStand.byes ?? 0) + (innB - sumB);
+    if (innLb > sumLb)
+      latestStand.legByes = (latestStand.legByes ?? 0) + (innLb - sumLb);
+    if (innPen > sumPen)
+      latestStand.penalty = (latestStand.penalty ?? 0) + (innPen - sumPen);
+  }
 
-  // Also carry uncategorized extras.total if legacy doc only set extras.total
   const compGrandTotal = partnerships.reduce(
     (s, p) =>
       s +
@@ -1043,9 +1426,12 @@ export function derivePartnershipsFromInnings(
     0,
     Math.round(Number(effectiveExtras?.total) || 0)
   );
-  const uncategorizedDelta = Math.max(0, rawExtrasTotal - compGrandTotal);
+  const uncategorizedDelta =
+    hasActiveUnbrokenStand || partnerships.length === 1
+      ? Math.max(0, rawExtrasTotal - compGrandTotal)
+      : 0;
 
-  return partnerships.map((pt, idx) => {
+  const finalPartnerships = partnerships.map((pt, idx) => {
     const compSum =
       (pt.wides ?? 0) +
       (pt.noBalls ?? 0) +
@@ -1062,6 +1448,18 @@ export function derivePartnershipsFromInnings(
       totalRuns: batterRuns + extrasIncluded,
     };
   });
+
+  if (process.env.NODE_ENV !== "production") {
+    const integrity = validatePartnershipsIntegrity(finalPartnerships, innings);
+    if (integrity.hasAnomaly) {
+      console.warn(
+        "[PartnershipIntegrity]",
+        integrity.warnings.join(" | ")
+      );
+    }
+  }
+
+  return finalPartnerships;
 }
 
 export function formatIstDisplayFromIso(isoInput: string): {
@@ -4175,6 +4573,8 @@ export function applyLiveBallToMatchState(
     inn.partnerships = derivePartnershipsFromInnings(inn, extras, {
       preservePerStandExtras: inn.partnerships,
       activePairBeforeWicket,
+      activeStrikerName: striker,
+      activeNonStrikerName: nonStriker,
       activeStandExtraDelta: {
         wides: ballWides,
         noBalls: ballNoBalls,

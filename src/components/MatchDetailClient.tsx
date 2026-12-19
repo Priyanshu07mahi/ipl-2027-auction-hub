@@ -51,6 +51,7 @@ import {
   oversStringToTotalBalls,
   resolveEffectiveMatchStatus,
   isCelebrationExpired,
+  validatePartnershipsIntegrity,
 } from "@/lib/matchesEngine";
 import {
   CricketFormat,
@@ -2897,11 +2898,21 @@ export function MatchDetailClient() {
                       ? inn.powerplays
                       : derivePowerplaysFromInnings(inn, match.checkpoints);
                   const hasPowerplays = displayPowerplays.length > 0;
+                  const storedPartnerships = Array.isArray(inn.partnerships)
+                    ? inn.partnerships
+                    : [];
+                  const storedIntegrity =
+                    storedPartnerships.length > 0
+                      ? validatePartnershipsIntegrity(storedPartnerships, inn)
+                      : { hasAnomaly: true, warnings: [] };
                   const displayPartnerships =
-                    Array.isArray(inn.partnerships) &&
-                    inn.partnerships.length > 0
-                      ? inn.partnerships
-                      : derivePartnershipsFromInnings(inn, inn.extras);
+                    storedPartnerships.length > 0 && !storedIntegrity.hasAnomaly
+                      ? storedPartnerships
+                      : derivePartnershipsFromInnings(inn, inn.extras, {
+                          preservePerStandExtras: storedPartnerships,
+                          activeStrikerName: match.liveStrip?.strikerName,
+                          activeNonStrikerName: match.liveStrip?.nonStrikerName,
+                        });
                   const hasPartnerships = displayPartnerships.length > 0;
 
                   return (
