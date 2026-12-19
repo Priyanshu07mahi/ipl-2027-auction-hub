@@ -14,9 +14,12 @@ import {
   Info,
   MapPin,
   Radio,
+  RotateCcw,
   Shield,
+  Sparkles,
   Trophy,
   Users,
+  X,
 } from "lucide-react";
 import {
   collection,
@@ -36,17 +39,22 @@ import {
   deriveInningsExtrasTotal,
   derivePartnershipsFromInnings,
   derivePowerplaysFromInnings,
-  formatDismissalLine,
+  formatDismissalDisplay,
   formatFielderDismissalLabel,
   getFormatProjectionConfig,
   getMatchSeriesSlug,
   isIndiaCricketMatch,
   OFFICIAL_SEEDED_CRICKET_MATCHES,
+  oversStringToTotalBalls,
+  recomputeInningsBowlingMaidens,
   resolveEffectiveMatchStatus,
+  isCelebrationExpired,
 } from "@/lib/matchesEngine";
 import {
   CricketFormat,
   CricketMatchDoc,
+  MatchCelebrationEvent,
+  MatchCelebrationKind,
   MatchDroppedCatchEvent,
   MatchDrsReviewEvent,
   MatchInningsSnapshot,
@@ -366,6 +374,157 @@ function ActiveDrsBroadcastBanner({
   );
 }
 
+function celebrationKindBadge(kind: MatchCelebrationKind): string {
+  switch (kind) {
+    case "FIFTY":
+      return "50 • HALF-CENTURY";
+    case "CENTURY":
+      return "100 • CENTURY";
+    case "ONE_FIFTY":
+      return "150 • MILESTONE";
+    case "DOUBLE_CENTURY":
+      return "200 • DOUBLE TON";
+    case "WICKET":
+      return "WICKET!";
+    case "THREE_FOR":
+      return "3-WICKET HAUL";
+    case "FIVE_FOR":
+      return "5-WICKET HAUL";
+    case "MILESTONE_NOTE":
+      return "MILESTONE";
+  }
+}
+
+function celebrationShortChip(kind: MatchCelebrationKind): string {
+  switch (kind) {
+    case "FIFTY":
+      return "50";
+    case "CENTURY":
+      return "100";
+    case "ONE_FIFTY":
+      return "150";
+    case "DOUBLE_CENTURY":
+      return "200";
+    case "WICKET":
+      return "W";
+    case "THREE_FOR":
+      return "3W";
+    case "FIVE_FOR":
+      return "5W";
+    case "MILESTONE_NOTE":
+      return "★";
+  }
+}
+
+function ActiveCelebrationBanner({
+  event,
+  teamACode,
+  teamBCode,
+  currentLegalBalls,
+  isCheckpointMode,
+  isReplay,
+  onDismiss,
+}: {
+  event: MatchCelebrationEvent | null;
+  teamACode: string;
+  teamBCode: string;
+  currentLegalBalls?: number;
+  isCheckpointMode?: boolean;
+  isReplay?: boolean;
+  onDismiss: () => void;
+}) {
+  if (!event) return null;
+
+  const isWicketOrBowling =
+    event.kind === "WICKET" ||
+    event.kind === "THREE_FOR" ||
+    event.kind === "FIVE_FOR";
+  const isCustom = event.kind === "MILESTONE_NOTE";
+  const teamCode = event.teamSide === "A" ? teamACode : teamBCode;
+
+  const wrapperClass = isWicketOrBowling
+    ? "border-fuchsia-400/55 bg-gradient-to-r from-fuchsia-950/85 via-slate-950 to-rose-950/80 shadow-[0_0_24px_rgba(217,70,239,0.2)]"
+    : isCustom
+      ? "border-cyan-400/55 bg-gradient-to-r from-cyan-950/85 via-slate-950 to-emerald-950/80 shadow-[0_0_24px_rgba(34,211,238,0.18)]"
+      : "border-indigo-400/60 bg-gradient-to-r from-indigo-950/90 via-slate-950 to-amber-950/75 shadow-[0_0_26px_rgba(129,140,248,0.24)]";
+
+  const pillClass = isWicketOrBowling
+    ? "bg-fuchsia-500 text-white"
+    : isCustom
+      ? "bg-cyan-400 text-slate-950"
+      : "bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950";
+
+  let ttlLabel = "";
+  if (isReplay) {
+    ttlLabel = "Replayed Moment";
+  } else if (
+    !isCheckpointMode &&
+    typeof event.triggeredAtLegalBalls === "number" &&
+    typeof currentLegalBalls === "number" &&
+    currentLegalBalls >= event.triggeredAtLegalBalls
+  ) {
+    const limit = event.dismissAfterBalls === 1 ? 1 : 2;
+    const left = Math.max(0, limit - (currentLegalBalls - event.triggeredAtLegalBalls));
+    ttlLabel =
+      left > 0
+        ? `Clears in ${left} ball${left === 1 ? "" : "s"}`
+        : "Expiring";
+  } else {
+    ttlLabel = "Moment Alert";
+  }
+
+  return (
+    <div className={`mt-3 overflow-hidden rounded-xl border p-3.5 ${wrapperClass}`}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <span
+            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider ${pillClass}`}
+          >
+            <Sparkles className="h-3 w-3" />
+            {celebrationKindBadge(event.kind)}
+          </span>
+          <span className="rounded border border-slate-700 bg-slate-900/90 px-2 py-0.5 text-[10px] font-black text-slate-200">
+            {teamCode}
+          </span>
+          {event.over && (
+            <span className="rounded border border-slate-700/80 bg-slate-900/80 px-2 py-0.5 font-mono text-[10px] font-bold text-slate-300">
+              Ov {event.over}
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2">
+          <span className="text-[10px] font-bold uppercase tracking-wide text-slate-300/85">
+            {ttlLabel}
+          </span>
+          <button
+            type="button"
+            onClick={onDismiss}
+            aria-label="Dismiss celebration banner"
+            className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-lg border border-slate-700 bg-slate-900/90 text-slate-300 transition hover:border-slate-500 hover:text-white"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+
+      <div className="mt-2 flex flex-wrap items-baseline justify-between gap-2">
+        <div className="text-base font-black text-white sm:text-lg">
+          {event.playerName}
+        </div>
+        <div className="font-mono text-sm font-black text-amber-200 sm:text-base">
+          {event.statLine}
+        </div>
+      </div>
+      {event.subtext && (
+        <p className="mt-0.5 text-xs font-medium text-slate-300">
+          {event.subtext}
+        </p>
+      )}
+    </div>
+  );
+}
+
 function DroppedCatchesAndSubsPanel({
   droppedCatches,
   activeSubs,
@@ -490,8 +649,45 @@ export function MatchDetailClient() {
   const [tradeBanner, setTradeBanner] = useState<TradeBannerDoc | null>(null);
   const [nowMs, setNowMs] = useState<number | null>(null);
   const [drsNowMs, setDrsNowMs] = useState<number | null>(null);
+  const [celNowMs, setCelNowMs] = useState<number | null>(null);
+  const [suppressedOnLoadCelIds, setSuppressedOnLoadCelIds] = useState<
+    Set<string>
+  >(() => new Set());
+  const [dismissedCelIds, setDismissedCelIds] = useState<Set<string>>(
+    () => new Set()
+  );
+  const [replayedCelebration, setReplayedCelebration] =
+    useState<MatchCelebrationEvent | null>(null);
   const [activeTab, setActiveTab] = useState<DetailTab>("scorecard");
   const [selectedInningsIdx, setSelectedInningsIdx] = useState<number>(0);
+
+  useEffect(() => {
+    if (!matchId || typeof window === "undefined") return;
+    try {
+      const raw = window.sessionStorage.getItem(`ipl2027_seen_cels_${matchId}`);
+      const parsed = raw ? (JSON.parse(raw) as unknown) : [];
+      const initial = Array.isArray(parsed)
+        ? new Set(parsed.filter((v): v is string => typeof v === "string"))
+        : new Set<string>();
+      const t = window.setTimeout(() => {
+        setSuppressedOnLoadCelIds(initial);
+      }, 0);
+      return () => window.clearTimeout(t);
+    } catch {
+      return undefined;
+    }
+  }, [matchId]);
+
+  const activeCelebrationId = match?.activeCelebration?.id ?? null;
+  useEffect(() => {
+    if (!activeCelebrationId) return;
+    const initTimer = window.setTimeout(() => setCelNowMs(Date.now()), 0);
+    const timer = window.setInterval(() => setCelNowMs(Date.now()), 1000);
+    return () => {
+      window.clearTimeout(initTimer);
+      window.clearInterval(timer);
+    };
+  }, [activeCelebrationId]);
 
   useEffect(() => {
     const initTimer = window.setTimeout(() => setNowMs(Date.now()), 0);
@@ -618,6 +814,91 @@ export function MatchDetailClient() {
   const isLive = effectiveStatus === "LIVE";
   const isCompleted = effectiveStatus === "COMPLETED";
   const isIndia = match ? isIndiaCricketMatch(match) : false;
+
+  const activeCelebrationDisplay = useMemo(() => {
+    if (replayedCelebration) {
+      return { event: replayedCelebration, isReplay: true };
+    }
+    const activeCel = match?.activeCelebration;
+    if (!activeCel || !match) return null;
+    if (activeDrsState === "IN_REVIEW") return null;
+    if (
+      suppressedOnLoadCelIds.has(activeCel.id) ||
+      dismissedCelIds.has(activeCel.id)
+    ) {
+      return null;
+    }
+    const isCpMode =
+      (match.scoringMode ?? match.liveStrip?.scoringMode) === "checkpoints";
+    const latestInn =
+      match.innings[Math.max(0, match.innings.length - 1)] ?? match.innings[0];
+    const currentLegalBalls =
+      !isCpMode && latestInn
+        ? oversStringToTotalBalls(latestInn.overs)
+        : undefined;
+    if (
+      isCelebrationExpired(
+        activeCel,
+        currentLegalBalls,
+        celNowMs ?? activeCel.triggeredAtMs
+      )
+    ) {
+      return null;
+    }
+    return {
+      event: activeCel,
+      isReplay: false,
+      currentLegalBalls,
+      isCheckpointMode: isCpMode,
+    };
+  }, [
+    replayedCelebration,
+    match,
+    activeDrsState,
+    suppressedOnLoadCelIds,
+    dismissedCelIds,
+    celNowMs,
+  ]);
+
+  useEffect(() => {
+    if (
+      !matchId ||
+      !activeCelebrationDisplay ||
+      activeCelebrationDisplay.isReplay ||
+      typeof window === "undefined"
+    ) {
+      return;
+    }
+    try {
+      const storageKey = `ipl2027_seen_cels_${matchId}`;
+      const raw = window.sessionStorage.getItem(storageKey);
+      const parsed = raw ? (JSON.parse(raw) as unknown) : [];
+      const arr = Array.isArray(parsed)
+        ? parsed.filter((v): v is string => typeof v === "string")
+        : [];
+      if (!arr.includes(activeCelebrationDisplay.event.id)) {
+        const next = [activeCelebrationDisplay.event.id, ...arr].slice(0, 60);
+        window.sessionStorage.setItem(storageKey, JSON.stringify(next));
+      }
+    } catch {
+      // Ignore storage quota / privacy errors
+    }
+  }, [matchId, activeCelebrationDisplay]);
+
+  function handleDismissCelebration() {
+    if (replayedCelebration) {
+      setReplayedCelebration(null);
+      return;
+    }
+    const activeId = match?.activeCelebration?.id;
+    if (activeId) {
+      setDismissedCelIds((prev) => {
+        const next = new Set(prev);
+        next.add(activeId);
+        return next;
+      });
+    }
+  }
 
   const leadershipRoleByName = new Map<
     string,
@@ -911,6 +1192,17 @@ export function MatchDetailClient() {
               teamBCode={match.teamBCode}
               drsNowMs={drsNowMs}
             />
+            {activeTab !== "live" && activeCelebrationDisplay && (
+              <ActiveCelebrationBanner
+                event={activeCelebrationDisplay.event}
+                teamACode={match.teamACode}
+                teamBCode={match.teamBCode}
+                currentLegalBalls={activeCelebrationDisplay.currentLegalBalls}
+                isCheckpointMode={activeCelebrationDisplay.isCheckpointMode}
+                isReplay={activeCelebrationDisplay.isReplay}
+                onDismiss={handleDismissCelebration}
+              />
+            )}
             {(match.toss?.summary || match.tossSummary) && (
               <p className="mt-2 text-xs text-slate-300">
                 <strong>Toss:</strong> {match.toss?.summary || match.tossSummary}
@@ -974,7 +1266,13 @@ export function MatchDetailClient() {
                 b.name.toLowerCase() ===
                 (strip?.nonStrikerName ?? "").trim().toLowerCase()
             );
-            const bowlerStats = activeInn?.bowling.find(
+            const liveBowlingResolved = activeInn
+              ? recomputeInningsBowlingMaidens(
+                  activeInn.bowling,
+                  activeInn.ballLog
+                )
+              : [];
+            const bowlerStats = liveBowlingResolved.find(
               (bw) =>
                 bw.name.toLowerCase() ===
                 (strip?.bowlerName ?? "").trim().toLowerCase()
@@ -994,6 +1292,17 @@ export function MatchDetailClient() {
               (a, b) => a.inningsIndex - b.inningsIndex || a.over - b.over
             );
             const commentary = match.commentaryFeed ?? [];
+            const recentMoments: MatchCelebrationEvent[] = [];
+            const seenMomentIds = new Set<string>();
+            for (const ev of [
+              ...(match.activeCelebration ? [match.activeCelebration] : []),
+              ...(match.celebrationHistory ?? []),
+            ]) {
+              if (ev && !seenMomentIds.has(ev.id)) {
+                seenMomentIds.add(ev.id);
+                recentMoments.push(ev);
+              }
+            }
 
             return (
               <section className="space-y-4">
@@ -1003,6 +1312,17 @@ export function MatchDetailClient() {
                   teamBCode={match.teamBCode}
                   drsNowMs={drsNowMs}
                 />
+                {activeCelebrationDisplay && (
+                  <ActiveCelebrationBanner
+                    event={activeCelebrationDisplay.event}
+                    teamACode={match.teamACode}
+                    teamBCode={match.teamBCode}
+                    currentLegalBalls={activeCelebrationDisplay.currentLegalBalls}
+                    isCheckpointMode={activeCelebrationDisplay.isCheckpointMode}
+                    isReplay={activeCelebrationDisplay.isReplay}
+                    onDismiss={handleDismissCelebration}
+                  />
+                )}
 
                 {/* Striker / Non-Striker / Bowler & Target Strip */}
                 <div className="rounded-2xl border border-slate-800/85 bg-slate-900/75 p-4 backdrop-blur-md sm:p-5">
@@ -1089,10 +1409,27 @@ export function MatchDetailClient() {
                               {strip?.bowlerName || "—"}
                             </span>
                             {bowlerStats && (
-                              <span className="shrink-0 font-mono text-xs font-extrabold text-sky-200">
-                                {bowlerStats.wickets}-{bowlerStats.runs} (
-                                {bowlerStats.overs})
-                              </span>
+                              <div className="flex shrink-0 items-center gap-1.5 font-mono text-xs font-extrabold text-sky-200">
+                                <span>
+                                  {bowlerStats.wickets}-{bowlerStats.runs} (
+                                  {bowlerStats.overs})
+                                </span>
+                                {bowlerStats.maidens > 0 && (
+                                  <span className="text-[11px] font-bold text-slate-300">
+                                    {bowlerStats.maidens}M
+                                  </span>
+                                )}
+                                {(bowlerStats.wicketMaidens ?? 0) > 0 && (
+                                  <span
+                                    title={`${bowlerStats.wicketMaidens} wicket maiden${bowlerStats.wicketMaidens === 1 ? "" : "s"}`}
+                                    className="inline-flex items-center rounded bg-amber-500/20 px-1 py-0.5 text-[9px] font-black uppercase text-amber-300 ring-1 ring-amber-400/35"
+                                  >
+                                    {(bowlerStats.wicketMaidens ?? 0) > 1
+                                      ? `${bowlerStats.wicketMaidens}WM`
+                                      : "WM"}
+                                  </span>
+                                )}
+                              </div>
                             )}
                           </div>
                         </div>
@@ -1167,6 +1504,58 @@ export function MatchDetailClient() {
                     </div>
                   )}
                 </div>
+
+                {recentMoments.length > 0 && (
+                  <div className="rounded-2xl border border-indigo-500/25 bg-slate-900/75 p-4 backdrop-blur-md">
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-indigo-300">
+                        <Sparkles className="h-3.5 w-3.5" />
+                        Recent Milestones &amp; Wickets
+                      </span>
+                      <span className="text-[10px] text-slate-400">
+                        Tap any moment to replay banner
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {recentMoments.slice(0, 8).map((ev) => {
+                        const isWkt =
+                          ev.kind === "WICKET" ||
+                          ev.kind === "THREE_FOR" ||
+                          ev.kind === "FIVE_FOR";
+                        return (
+                          <button
+                            key={`moment-${ev.id}`}
+                            type="button"
+                            onClick={() => setReplayedCelebration(ev)}
+                            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
+                              isWkt
+                                ? "border-fuchsia-500/40 bg-fuchsia-500/10 text-fuchsia-200 hover:bg-fuchsia-500/20"
+                                : "border-indigo-400/40 bg-indigo-500/10 text-indigo-100 hover:bg-indigo-500/20"
+                            }`}
+                          >
+                            <span
+                              className={`rounded px-1.5 py-0 text-[9px] font-black ${
+                                isWkt
+                                  ? "bg-fuchsia-500 text-white"
+                                  : "bg-amber-400 text-slate-950"
+                              }`}
+                            >
+                              {celebrationShortChip(ev.kind)}
+                            </span>
+                            <span>{ev.playerName}</span>
+                            <span className="font-mono text-[10px] text-slate-300">
+                              {ev.statLine}
+                            </span>
+                            <span className="inline-flex items-center gap-0.5 text-[10px] font-extrabold text-amber-300">
+                              <RotateCcw className="h-2.5 w-2.5" />
+                              Replay
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
                 {/* Over Checkpoints */}
                 {checkpoints.length > 0 && (
@@ -1645,10 +2034,7 @@ export function MatchDetailClient() {
                                         .filter(Boolean)
                                         .join(" & ");
                                       const dismissalDisplay =
-                                        b.fielderIsSubstitute && b.dismissalType
-                                          ? formatDismissalLine(b)
-                                          : b.dismissalText?.trim() ||
-                                            formatDismissalLine(b);
+                                        formatDismissalDisplay(b);
                                       return (
                                         <tr
                                           key={b.id}
@@ -1778,7 +2164,10 @@ export function MatchDetailClient() {
                                     </tr>
                                   </thead>
                                   <tbody className="divide-y divide-slate-800/70">
-                                    {inn.bowling.map((bw) => (
+                                    {recomputeInningsBowlingMaidens(
+                                      inn.bowling,
+                                      inn.ballLog
+                                    ).map((bw) => (
                                       <tr
                                         key={bw.id}
                                         className="hover:bg-slate-800/35"
@@ -1790,7 +2179,17 @@ export function MatchDetailClient() {
                                           {bw.overs}
                                         </td>
                                         <td className="px-2 py-2.5 text-right tabular-nums text-slate-300">
-                                          {bw.maidens}
+                                          <span>{bw.maidens}</span>
+                                          {(bw.wicketMaidens ?? 0) > 0 && (
+                                            <span
+                                              title={`${bw.wicketMaidens} wicket maiden${bw.wicketMaidens === 1 ? "" : "s"}`}
+                                              className="ml-1 inline-flex items-center rounded bg-amber-500/20 px-1 py-0.5 text-[9px] font-black uppercase tracking-tight text-amber-300 ring-1 ring-amber-400/35"
+                                            >
+                                              {(bw.wicketMaidens ?? 0) > 1
+                                                ? `${bw.wicketMaidens}WM`
+                                                : "WM"}
+                                            </span>
+                                          )}
                                         </td>
                                         <td className="px-2 py-2.5 text-right tabular-nums text-slate-300">
                                           {bw.runs}
@@ -1847,18 +2246,25 @@ export function MatchDetailClient() {
                                             bt.name.trim().toLowerCase() ===
                                             fow.player.trim().toLowerCase()
                                         );
-                                        const subCatchLabel =
-                                          matchedBat?.fielderIsSubstitute &&
-                                          matchedBat.dismissalType
-                                            ? formatDismissalLine(matchedBat)
+                                        const fowDismissal =
+                                          matchedBat &&
+                                          matchedBat.dismissalType !== "not_out"
+                                            ? formatDismissalDisplay(matchedBat)
                                             : "";
+                                        const showFowLabel =
+                                          Boolean(fowDismissal) &&
+                                          (matchedBat?.fielderIsSubstitute ||
+                                            fowDismissal.startsWith("c & b"));
                                         return (
-                                          <tr key={`${fow.player}-${idx}`}>
+                                          <tr
+                                            key={`${fow.player}-${idx}`}
+                                            title={fowDismissal || undefined}
+                                          >
                                             <td className="px-3 py-2 font-bold text-sky-300">
                                               <span>{fow.player}</span>
-                                              {subCatchLabel && (
+                                              {showFowLabel && (
                                                 <span className="ml-1.5 text-[10px] font-medium text-amber-300">
-                                                  ({subCatchLabel})
+                                                  ({fowDismissal})
                                                 </span>
                                               )}
                                             </td>

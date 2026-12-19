@@ -20,6 +20,8 @@ import {
   LiveScoringMode,
   MatchBatterLine,
   MatchBowlerLine,
+  MatchCelebrationEvent,
+  MatchCelebrationKind,
   MatchCheckpoint,
   MatchCommentaryEntry,
   MatchCommentaryKind,
@@ -34,6 +36,7 @@ import {
   MatchInningsSnapshot,
   MatchLiveStrip,
   MatchOfficialsInfo,
+  MatchOverBallLog,
   MatchPartnershipEntry,
   MatchPowerplayEntry,
   MatchSquadMember,
@@ -52,7 +55,68 @@ export function formatFielderDismissalLabel(
   return `${clean} (sub)`;
 }
 
-export function formatDismissalLine(
+function normalizeCricketerTokens(raw: string): string[] {
+  const stripped = (raw ?? "")
+    .replace(/\((?:sub|c|wk|c\s*&\s*wk)\)/gi, " ")
+    .replace(/[.,'`-]/g, " ")
+    .trim()
+    .toLowerCase();
+  if (!stripped) return [];
+  const rawTokens = stripped.split(/\s+/).filter(Boolean);
+  if (rawTokens.length <= 1) return rawTokens;
+
+  // Combine consecutive leading single-letter initials (e.g. "k l rahul" -> "kl rahul")
+  const merged: string[] = [];
+  let initialBuf = "";
+  for (let i = 0; i < rawTokens.length; i++) {
+    const tok = rawTokens[i];
+    if (i < rawTokens.length - 1 && tok.length === 1) {
+      initialBuf += tok;
+    } else {
+      if (initialBuf) {
+        merged.push(initialBuf);
+        initialBuf = "";
+      }
+      merged.push(tok);
+    }
+  }
+  if (initialBuf) merged.push(initialBuf);
+  return merged;
+}
+
+export function isSameCricketer(a?: string, b?: string): boolean {
+  const tokA = normalizeCricketerTokens(a ?? "");
+  const tokB = normalizeCricketerTokens(b ?? "");
+  if (tokA.length === 0 || tokB.length === 0) return false;
+
+  const joinedA = tokA.join(" ");
+  const joinedB = tokB.join(" ");
+  if (joinedA === joinedB) return true;
+
+  if (tokA.length === 1 || tokB.length === 1) {
+    return false;
+  }
+
+  const lastA = tokA[tokA.length - 1];
+  const lastB = tokB[tokB.length - 1];
+  if (lastA !== lastB || lastA.length < 2) return false;
+
+  const firstA = tokA[0];
+  const firstB = tokB[0];
+  if (firstA === firstB) {
+    // Compare middle tokens if both have them
+    if (tokA.length === 2 || tokB.length === 2) return true;
+    return tokA.slice(1, -1).join(" ") === tokB.slice(1, -1).join(" ");
+  }
+
+  // Safe single-initial check (e.g. "J Bumrah" vs "Jasprit Bumrah")
+  if (firstA.length === 1 && firstB.startsWith(firstA)) return true;
+  if (firstB.length === 1 && firstA.startsWith(firstB)) return true;
+
+  return false;
+}
+
+export function formatDismissalDisplay(
   line: Pick<
     MatchBatterLine,
     | "dismissalType"
@@ -61,7 +125,8 @@ export function formatDismissalLine(
     | "dismissedByBowler"
     | "dismissalText"
     | "status"
-  >
+  >,
+  bowlerNameOverride?: string
 ): string {
   const type = line.dismissalType;
   const rawFielder = (line.dismissedByFielder ?? "").trim();
@@ -69,14 +134,24 @@ export function formatDismissalLine(
     rawFielder,
     line.fielderIsSubstitute
   );
-  const bowler = (line.dismissedByBowler ?? "").trim();
+  const bowler = (bowlerNameOverride ?? line.dismissedByBowler ?? "").trim();
 
   if (!type) {
-    return (line.dismissalText ?? line.status ?? "not out").trim() || "not out";
+    const rawText = (line.dismissalText ?? line.status ?? "not out").trim() || "not out";
+    const cbMatch = rawText.match(/^c\s+(.+?)\s+b\s+(.+)$/i);
+    if (cbMatch && isSameCricketer(cbMatch[1], cbMatch[2])) {
+      return `c & b ${cbMatch[2].trim()}`;
+    }
+    return rawText;
   }
 
   switch (type) {
+    case "caught_and_bowled":
+      return bowler ? `c & b ${bowler}` : "c & b";
     case "caught": {
+      if (rawFielder && bowler && isSameCricketer(rawFielder, bowler)) {
+        return `c & b ${bowler}`;
+      }
       if (fielder && bowler) return `c ${fielder} b ${bowler}`;
       if (bowler) return `c & b ${bowler}`;
       if (fielder) return `c ${fielder}`;
@@ -104,6 +179,20 @@ export function formatDismissalLine(
     default:
       return "not out";
   }
+}
+
+export function formatDismissalLine(
+  line: Pick<
+    MatchBatterLine,
+    | "dismissalType"
+    | "dismissedByFielder"
+    | "fielderIsSubstitute"
+    | "dismissedByBowler"
+    | "dismissalText"
+    | "status"
+  >
+): string {
+  return formatDismissalDisplay(line);
 }
 
 export const COMPLETED_HOME_RETENTION_MS = 30 * 60 * 60 * 1000;
@@ -212,6 +301,80 @@ export function computeBowlerEconomy(runs: number, oversStr: string): string {
   const decimalOvers = oversStringToDecimal(oversStr);
   if (decimalOvers <= 0) return "0.00";
   return (runs / decimalOvers).toFixed(2);
+}
+
+/** Recompute a bowler's maidens and wicket-maidens from per-over ball logs, ignoring byes and leg-byes. */
+export function recomputeBowlerMaidenStats(
+  bowlerLine: MatchBowlerLine,
+  overLogs: MatchOverBallLog[]
+): MatchBowlerLine {
+  const cleanName = (bowlerLine.name ?? "").trim();
+  if (!cleanName || !Array.isArray(overLogs) || overLogs.length === 0) {
+    return {
+      ...bowlerLine,
+      maidens: 0,
+      wicketMaidens: 0,
+    };
+  }
+
+  const perOver = new Map<
+    number,
+    { legalBalls: number; bowlerRuns: number; wickets: number }
+  >();
+
+  for (const log of overLogs) {
+    if (!isSameCricketer(log.bowlerName, cleanName)) continue;
+    const overNo = Math.max(1, Math.round(Number(log.overNumber) || 1));
+    const bucket = perOver.get(overNo) ?? {
+      legalBalls: 0,
+      bowlerRuns: 0,
+      wickets: 0,
+    };
+
+    if (log.isLegalBall) {
+      bucket.legalBalls += 1;
+    }
+    const batRuns = Math.max(0, Math.round(Number(log.batRuns) || 0));
+    const wides = Math.max(0, Math.round(Number(log.wides) || 0));
+    const noBalls = Math.max(0, Math.round(Number(log.noBalls) || 0));
+    // Byes and leg-byes do not count against the bowler's maiden eligibility.
+    bucket.bowlerRuns += batRuns + wides + noBalls;
+
+    if (log.isWicket && log.dismissalType !== "retired_hurt") {
+      bucket.wickets += 1;
+    }
+
+    perOver.set(overNo, bucket);
+  }
+
+  let maidens = 0;
+  let wicketMaidens = 0;
+  for (const stats of perOver.values()) {
+    const isMaiden = stats.legalBalls === 6 && stats.bowlerRuns === 0;
+    const isWicketMaiden = isMaiden && stats.wickets >= 1;
+    if (isMaiden) maidens += 1;
+    if (isWicketMaiden) wicketMaidens += 1;
+  }
+
+  return {
+    ...bowlerLine,
+    maidens,
+    wicketMaidens,
+  };
+}
+
+/** Recompute maidens/wicket-maidens for bowlers present in an innings ball log without overwriting manual rows absent from the log. */
+export function recomputeInningsBowlingMaidens(
+  bowling: MatchBowlerLine[],
+  ballLog?: MatchOverBallLog[]
+): MatchBowlerLine[] {
+  if (!ballLog || ballLog.length === 0) {
+    return bowling;
+  }
+  return bowling.map((bw) => {
+    const hasLogs = ballLog.some((l) => isSameCricketer(l.bowlerName, bw.name));
+    return hasLogs ? recomputeBowlerMaidenStats(bw, ballLog) : bw;
+  });
 }
 
 export function computeInningsRunRate(runs: number, oversStr: string): string {
@@ -2525,7 +2688,15 @@ export async function saveMatchScorecardSnapshot(
             dismissalText: bLine.dismissalText,
             status: bLine.status,
           });
-          const finalText = (bLine.dismissalText ?? "").trim() || computedText;
+          const forceCAndB =
+            validType === "caught_and_bowled" ||
+            (validType === "caught" &&
+              fielder.length > 0 &&
+              bowler.length > 0 &&
+              isSameCricketer(fielder, bowler));
+          const finalText = forceCAndB
+            ? computedText
+            : (bLine.dismissalText ?? "").trim() || computedText;
           return {
             id: bLine.id?.trim() || `bat-${idx}-${bIdx}-${Date.now()}`,
             ...(bLine.playerId?.trim() ? { playerId: bLine.playerId.trim() } : {}),
@@ -2542,6 +2713,55 @@ export async function saveMatchScorecardSnapshot(
             sixes: Math.max(0, Math.round(Number(bLine.sixes) || 0)),
           };
         }
+      );
+
+      const cleanBallLog: MatchOverBallLog[] = (inn.ballLog ?? []).map(
+        (log, lIdx) => {
+          const penalty = Math.max(0, Math.round(Number(log.penalty) || 0));
+          return {
+            id: log.id?.trim() || `ball-${idx}-${lIdx}-${Date.now()}`,
+            overNumber: Math.max(1, Math.round(Number(log.overNumber) || 1)),
+            bowlerName: (log.bowlerName ?? "").trim() || "Bowler",
+            deliveryKind: log.deliveryKind ?? "legal",
+            isLegalBall: Boolean(log.isLegalBall),
+            batRuns: Math.max(0, Math.round(Number(log.batRuns) || 0)),
+            wides: Math.max(0, Math.round(Number(log.wides) || 0)),
+            noBalls: Math.max(0, Math.round(Number(log.noBalls) || 0)),
+            byes: Math.max(0, Math.round(Number(log.byes) || 0)),
+            legByes: Math.max(0, Math.round(Number(log.legByes) || 0)),
+            ...(penalty > 0 ? { penalty } : {}),
+            ...(log.isWicket
+              ? {
+                  isWicket: true,
+                  ...(log.dismissalType
+                    ? { dismissalType: log.dismissalType }
+                    : {}),
+                }
+              : {}),
+          };
+        }
+      );
+
+      const sanitizedBowling = recomputeInningsBowlingMaidens(
+        (inn.bowling ?? []).map((bw, bwIdx) => {
+          const maidensVal = Math.max(0, Math.round(Number(bw.maidens) || 0));
+          const wmVal = Math.min(
+            maidensVal,
+            Math.max(0, Math.round(Number(bw.wicketMaidens) || 0))
+          );
+          return {
+            id: bw.id?.trim() || `bowl-${idx}-${bwIdx}-${Date.now()}`,
+            name: bw.name.trim(),
+            overs: (bw.overs ?? "").trim() || "0.0",
+            maidens: maidensVal,
+            wicketMaidens: wmVal,
+            runs: Math.max(0, Math.round(Number(bw.runs) || 0)),
+            wickets: Math.max(0, Math.round(Number(bw.wickets) || 0)),
+            noBalls: Math.max(0, Math.round(Number(bw.noBalls) || 0)),
+            wides: Math.max(0, Math.round(Number(bw.wides) || 0)),
+          };
+        }),
+        cleanBallLog
       );
 
       const baseSanitized: MatchInningsSnapshot = {
@@ -2592,16 +2812,8 @@ export async function saveMatchScorecardSnapshot(
             )
           ),
         batting: cleanBatting,
-        bowling: (inn.bowling ?? []).map((bw, bwIdx) => ({
-          id: bw.id?.trim() || `bowl-${idx}-${bwIdx}-${Date.now()}`,
-          name: bw.name.trim(),
-          overs: (bw.overs ?? "").trim() || "0.0",
-          maidens: Math.max(0, Math.round(Number(bw.maidens) || 0)),
-          runs: Math.max(0, Math.round(Number(bw.runs) || 0)),
-          wickets: Math.max(0, Math.round(Number(bw.wickets) || 0)),
-          noBalls: Math.max(0, Math.round(Number(bw.noBalls) || 0)),
-          wides: Math.max(0, Math.round(Number(bw.wides) || 0)),
-        })),
+        bowling: sanitizedBowling,
+        ...(cleanBallLog.length > 0 ? { ballLog: cleanBallLog } : {}),
       };
 
       const shouldSyncFow =
@@ -2827,6 +3039,8 @@ export async function saveMatchLiveCenter(
     checkpoints?: MatchCheckpoint[];
     activeSubstituteFielders?: string[];
     droppedCatches?: MatchDroppedCatchEvent[];
+    activeCelebration?: MatchCelebrationEvent | null;
+    celebrationHistory?: MatchCelebrationEvent[];
   }
 ): Promise<void> {
   const payload: Record<string, unknown> = {
@@ -2900,6 +3114,16 @@ export async function saveMatchLiveCenter(
   }
   if (Array.isArray(params.droppedCatches)) {
     payload.droppedCatches = params.droppedCatches.slice(0, 60);
+  }
+  if (params.activeCelebration !== undefined) {
+    payload.activeCelebration = params.activeCelebration
+      ? sanitizeCelebrationEvent(params.activeCelebration)
+      : null;
+  }
+  if (Array.isArray(params.celebrationHistory)) {
+    payload.celebrationHistory = params.celebrationHistory
+      .slice(0, 40)
+      .map(sanitizeCelebrationEvent);
   }
   if (params.commentaryFeed) {
     payload.commentaryFeed = params.commentaryFeed
@@ -3004,6 +3228,13 @@ export interface ApplyLiveBallInput {
     powerplays?: boolean;
     partnerships?: boolean;
   };
+  activeCelebration?: MatchCelebrationEvent | null;
+  celebrationHistory?: MatchCelebrationEvent[];
+  celebrationDismissAfterBalls?: 1 | 2;
+  activeDrs?: MatchDrsReviewEvent | null;
+  teamACode?: string;
+  teamBCode?: string;
+  nowMs?: number;
 }
 
 export interface ApplyLiveBallResult {
@@ -3012,6 +3243,276 @@ export interface ApplyLiveBallResult {
   commentaryFeed: MatchCommentaryEntry[];
   liveNote: string;
   ballLabel: string;
+  activeCelebration: MatchCelebrationEvent | null;
+  celebrationHistory: MatchCelebrationEvent[];
+}
+
+const CELEBRATION_PRIORITY: Record<MatchCelebrationKind, number> = {
+  DOUBLE_CENTURY: 1,
+  FIVE_FOR: 2,
+  ONE_FIFTY: 3,
+  CENTURY: 4,
+  THREE_FOR: 5,
+  FIFTY: 6,
+  WICKET: 7,
+  MILESTONE_NOTE: 8,
+};
+
+export function sanitizeCelebrationEvent(
+  ev: MatchCelebrationEvent
+): MatchCelebrationEvent {
+  const dismissAfter = ev.dismissAfterBalls === 1 ? 1 : 2;
+  return {
+    id: ev.id.trim() || `cel-${Date.now()}`,
+    key: ev.key.trim() || ev.id.trim() || `cel-${Date.now()}`,
+    kind: ev.kind,
+    teamSide: ev.teamSide === "B" ? "B" : "A",
+    playerName: ev.playerName.trim() || "Player",
+    statLine: ev.statLine.trim(),
+    ...(ev.over?.trim() ? { over: ev.over.trim() } : {}),
+    ...(ev.subtext?.trim() ? { subtext: ev.subtext.trim() } : {}),
+    triggeredAtMs: Number(ev.triggeredAtMs) || Date.now(),
+    ...(typeof ev.triggeredAtLegalBalls === "number"
+      ? { triggeredAtLegalBalls: Math.max(0, Math.round(ev.triggeredAtLegalBalls)) }
+      : {}),
+    dismissAfterBalls: dismissAfter,
+    ...(typeof ev.expiresAtMs === "number"
+      ? { expiresAtMs: Math.round(ev.expiresAtMs) }
+      : {}),
+  };
+}
+
+export function isCelebrationExpired(
+  event: MatchCelebrationEvent,
+  currentLegalBalls?: number,
+  nowMs?: number
+): boolean {
+  const ballLimit = event.dismissAfterBalls === 1 ? 1 : 2;
+  if (
+    typeof event.triggeredAtLegalBalls === "number" &&
+    typeof currentLegalBalls === "number" &&
+    currentLegalBalls >= event.triggeredAtLegalBalls &&
+    currentLegalBalls - event.triggeredAtLegalBalls >= ballLimit
+  ) {
+    return true;
+  }
+  if (
+    typeof event.expiresAtMs === "number" &&
+    typeof nowMs === "number" &&
+    nowMs >= event.expiresAtMs
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function detectScorecardCelebrations(
+  prevMatch: Pick<
+    CricketMatchDoc,
+    "teamACode" | "teamBCode" | "innings" | "activeCelebration" | "celebrationHistory"
+  >,
+  nextMatch: Pick<CricketMatchDoc, "teamACode" | "teamBCode" | "innings">
+): MatchCelebrationEvent[] {
+  const seenKeys = new Set<string>();
+  for (const item of prevMatch.celebrationHistory ?? []) {
+    if (item.key) seenKeys.add(item.key);
+  }
+  if (prevMatch.activeCelebration?.key) {
+    seenKeys.add(prevMatch.activeCelebration.key);
+  }
+
+  const nowMs = Date.now();
+  const detected: MatchCelebrationEvent[] = [];
+  const teamAUpper = (nextMatch.teamACode || prevMatch.teamACode || "").trim().toUpperCase();
+
+  (nextMatch.innings ?? []).forEach((nextInn, innIdx) => {
+    const prevInn = prevMatch.innings?.[innIdx];
+    const isTeamABatting =
+      nextInn.battingTeamCode.trim().toUpperCase() === teamAUpper;
+    const batSide: "A" | "B" = isTeamABatting ? "A" : "B";
+    const bowlSide: "A" | "B" = isTeamABatting ? "B" : "A";
+
+    for (const nextBat of nextInn.batting ?? []) {
+      const cleanName = (nextBat.name ?? "").trim();
+      if (!cleanName) continue;
+      const normKey = cleanName.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+      const prevBat = prevInn?.batting.find((b) =>
+        isSameCricketer(b.name, cleanName)
+      );
+      const prevRuns = prevBat?.runs ?? 0;
+      const nextRuns = nextBat.runs ?? 0;
+
+      const batMilestones: {
+        threshold: number;
+        kind: MatchCelebrationKind;
+        subtext: string;
+      }[] = [
+        { threshold: 200, kind: "DOUBLE_CENTURY", subtext: "Double Century!" },
+        { threshold: 150, kind: "ONE_FIFTY", subtext: "150 Milestone!" },
+        { threshold: 100, kind: "CENTURY", subtext: "Century!" },
+        { threshold: 50, kind: "FIFTY", subtext: "Half-Century!" },
+      ];
+
+      for (const m of batMilestones) {
+        const key = `bat-${innIdx}-${normKey}-${m.threshold}`;
+        if (prevRuns < m.threshold && nextRuns >= m.threshold && !seenKeys.has(key)) {
+          seenKeys.add(key);
+          detected.push({
+            id: `cel-${key}-${nowMs}-${detected.length}`,
+            key,
+            kind: m.kind,
+            teamSide: batSide,
+            playerName: cleanName,
+            statLine: `${nextRuns}${nextBat.dismissalType === "not_out" || !nextBat.dismissalType ? "*" : ""} (${nextBat.balls})`,
+            over: nextInn.overs,
+            subtext: `${m.subtext} • ${nextBat.fours}×4, ${nextBat.sixes}×6`,
+            triggeredAtMs: nowMs,
+            dismissAfterBalls: 2,
+          });
+          break;
+        }
+      }
+
+      const prevIsOut = Boolean(
+        prevBat &&
+          ((prevBat.dismissalType && prevBat.dismissalType !== "not_out") ||
+            (prevBat.status &&
+              prevBat.status.trim().toLowerCase() !== "not out" &&
+              !prevBat.status.trim().toLowerCase().includes("retired hurt")))
+      );
+      const nextIsOut = Boolean(
+        (nextBat.dismissalType &&
+          nextBat.dismissalType !== "not_out" &&
+          nextBat.dismissalType !== "retired_hurt") ||
+          (!nextBat.dismissalType &&
+            nextBat.status &&
+            nextBat.status.trim().toLowerCase() !== "not out" &&
+            !nextBat.status.trim().toLowerCase().includes("retired hurt"))
+      );
+      const wicketKey = `wicket-${innIdx}-${normKey}`;
+      if (!prevIsOut && nextIsOut && !seenKeys.has(wicketKey)) {
+        seenKeys.add(wicketKey);
+        const dismissalLabel = formatDismissalDisplay(nextBat);
+        detected.push({
+          id: `cel-${wicketKey}-${nowMs}-${detected.length}`,
+          key: wicketKey,
+          kind: "WICKET",
+          teamSide: bowlSide,
+          playerName: cleanName,
+          statLine: `${nextRuns} (${nextBat.balls}) • ${dismissalLabel}`,
+          over: nextInn.overs,
+          subtext: `${nextInn.battingTeamCode} ${nextInn.runs}/${nextInn.wickets} (${nextInn.overs} ov)`,
+          triggeredAtMs: nowMs,
+          dismissAfterBalls: 2,
+        });
+      }
+    }
+
+    for (const nextBowl of nextInn.bowling ?? []) {
+      const cleanName = (nextBowl.name ?? "").trim();
+      if (!cleanName) continue;
+      const normKey = cleanName.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+      const prevBowl = prevInn?.bowling.find((bw) =>
+        isSameCricketer(bw.name, cleanName)
+      );
+      const prevW = prevBowl?.wickets ?? 0;
+      const nextW = nextBowl.wickets ?? 0;
+
+      if (prevW < 5 && nextW >= 5) {
+        const key = `bowl-${innIdx}-${normKey}-5w`;
+        if (!seenKeys.has(key)) {
+          seenKeys.add(key);
+          detected.push({
+            id: `cel-${key}-${nowMs}-${detected.length}`,
+            key,
+            kind: "FIVE_FOR",
+            teamSide: bowlSide,
+            playerName: cleanName,
+            statLine: `${nextBowl.wickets}-${nextBowl.runs} (${nextBowl.overs} ov)`,
+            over: nextInn.overs,
+            subtext: "5-Wicket Haul!",
+            triggeredAtMs: nowMs,
+            dismissAfterBalls: 2,
+          });
+        }
+      } else if (prevW < 3 && nextW >= 3) {
+        const key = `bowl-${innIdx}-${normKey}-3w`;
+        if (!seenKeys.has(key)) {
+          seenKeys.add(key);
+          detected.push({
+            id: `cel-${key}-${nowMs}-${detected.length}`,
+            key,
+            kind: "THREE_FOR",
+            teamSide: bowlSide,
+            playerName: cleanName,
+            statLine: `${nextBowl.wickets}-${nextBowl.runs} (${nextBowl.overs} ov)`,
+            over: nextInn.overs,
+            subtext: "3-Wicket Spell!",
+            triggeredAtMs: nowMs,
+            dismissAfterBalls: 2,
+          });
+        }
+      }
+    }
+  });
+
+  return detected.sort(
+    (a, b) => CELEBRATION_PRIORITY[a.kind] - CELEBRATION_PRIORITY[b.kind]
+  );
+}
+
+export function reconcileCelebrationLifecycle(params: {
+  activeCelebration?: MatchCelebrationEvent | null;
+  celebrationHistory?: MatchCelebrationEvent[];
+  currentLegalBalls?: number;
+  nowMs: number;
+  newEvents?: MatchCelebrationEvent[];
+  activeDrs?: MatchDrsReviewEvent | null;
+}): {
+  activeCelebration: MatchCelebrationEvent | null;
+  celebrationHistory: MatchCelebrationEvent[];
+} {
+  let history = [...(params.celebrationHistory ?? [])];
+  const appendHistory = (ev: MatchCelebrationEvent) => {
+    const clean = sanitizeCelebrationEvent(ev);
+    if (!history.some((h) => h.id === clean.id || h.key === clean.key)) {
+      history = [clean, ...history].slice(0, 40);
+    }
+  };
+
+  let current = params.activeCelebration ?? null;
+  if (
+    current &&
+    isCelebrationExpired(current, params.currentLegalBalls, params.nowMs)
+  ) {
+    appendHistory(current);
+    current = null;
+  }
+
+  const incoming = params.newEvents ?? [];
+  if (incoming.length > 0) {
+    const isDrsInReview =
+      (params.activeDrs?.status ?? params.activeDrs?.outcome) === "IN_REVIEW";
+    if (isDrsInReview) {
+      // Never overwrite or crowd an active IN_REVIEW DRS banner; record in history.
+      for (const ev of incoming) {
+        appendHistory(ev);
+      }
+    } else {
+      if (current) {
+        appendHistory(current);
+      }
+      current = sanitizeCelebrationEvent(incoming[0]);
+      for (const extra of incoming.slice(1)) {
+        appendHistory(extra);
+      }
+    }
+  }
+
+  return {
+    activeCelebration: current ? sanitizeCelebrationEvent(current) : null,
+    celebrationHistory: history,
+  };
 }
 
 function cloneInningsSnapshot(inn: MatchInningsSnapshot): MatchInningsSnapshot {
@@ -3027,6 +3528,7 @@ function cloneInningsSnapshot(inn: MatchInningsSnapshot): MatchInningsSnapshot {
     partnerships: (inn.partnerships ?? []).map((p) => ({ ...p })),
     batting: (inn.batting ?? []).map((b) => ({ ...b })),
     bowling: (inn.bowling ?? []).map((bw) => ({ ...bw })),
+    ...(inn.ballLog ? { ballLog: inn.ballLog.map((bl) => ({ ...bl })) } : {}),
   };
 }
 
@@ -3124,6 +3626,7 @@ export function applyLiveBallToMatchState(
         name: playerName,
         overs: "0.0",
         maidens: 0,
+        wicketMaidens: 0,
         runs: 0,
         wickets: 0,
         noBalls: 0,
@@ -3178,6 +3681,7 @@ export function applyLiveBallToMatchState(
   let recentChip: string = token;
   let commKind: MatchCommentaryKind = hasWicket ? "wicket" : "ball";
   let commText = "";
+  let ballBatRuns = 0;
   let ballWides = 0;
   let ballNoBalls = 0;
   let ballByes = 0;
@@ -3204,6 +3708,7 @@ export function applyLiveBallToMatchState(
       )
     );
     inn.runs += batRunsVal;
+    ballBatRuns = batRunsVal;
     if (strikerRow && batRunsVal > 0) {
       strikerRow.runs += batRunsVal;
       if (batRunsVal === 4) strikerRow.fours += 1;
@@ -3243,6 +3748,7 @@ export function applyLiveBallToMatchState(
     const nbTotal = 1 + nbBatRuns;
     inn.runs += nbTotal;
     extras.noBalls = (extras.noBalls ?? 0) + 1;
+    ballBatRuns = nbBatRuns;
     ballNoBalls = 1;
     if (strikerRow && nbBatRuns > 0) {
       strikerRow.runs += nbBatRuns;
@@ -3386,6 +3892,28 @@ export function applyLiveBallToMatchState(
   extras.total = deriveInningsExtrasTotal(extras);
   inn.extras = extras;
 
+  const ballLogEntry: MatchOverBallLog = {
+    id: entryId,
+    overNumber: Math.floor(prevLegalBalls / 6) + 1,
+    bowlerName: bowlerName || "Bowler",
+    deliveryKind,
+    isLegalBall: countsAsLegalBall,
+    batRuns: ballBatRuns,
+    wides: ballWides,
+    noBalls: ballNoBalls,
+    byes: ballByes,
+    legByes: ballLegByes,
+    ...(ballPenalty > 0 ? { penalty: ballPenalty } : {}),
+    ...(hasWicket && !isRetiredHurt
+      ? {
+          isWicket: true,
+          dismissalType: wicketDetails?.dismissalType ?? "caught",
+        }
+      : {}),
+  };
+  inn.ballLog = [...(inn.ballLog ?? []), ballLogEntry];
+  inn.bowling = recomputeInningsBowlingMaidens(inn.bowling, inn.ballLog);
+
   if (input.autoSyncDerived?.fow !== false && !hasWicket) {
     const existingSet = new Set(
       (inn.fallOfWicketsList ?? []).map((f) => f.player.trim().toLowerCase())
@@ -3485,12 +4013,57 @@ export function applyLiveBallToMatchState(
   const rr = computeInningsRunRate(inn.runs, inn.overs);
   const nextLiveNote = `${inn.battingTeamCode} ${inn.runs}/${inn.wickets} (${inn.overs} ov • CRR ${rr})`;
 
+  const celNowMs = input.nowMs ?? (Date.parse(nowIso) || Date.now());
+  const teamACodeResolved = (input.teamACode || battingTeamCode).trim();
+  const teamBCodeResolved = (input.teamBCode || "").trim();
+
+  const lifecycleBeforeNew = reconcileCelebrationLifecycle({
+    activeCelebration: input.activeCelebration,
+    celebrationHistory: input.celebrationHistory,
+    currentLegalBalls: nextLegalBalls,
+    nowMs: celNowMs,
+    activeDrs: input.activeDrs,
+  });
+
+  const detectedRaw = detectScorecardCelebrations(
+    {
+      teamACode: teamACodeResolved,
+      teamBCode: teamBCodeResolved,
+      innings: input.inningsList,
+      activeCelebration: lifecycleBeforeNew.activeCelebration,
+      celebrationHistory: lifecycleBeforeNew.celebrationHistory,
+    },
+    {
+      teamACode: teamACodeResolved,
+      teamBCode: teamBCodeResolved,
+      innings: list,
+    }
+  ).map((ev) => ({
+    ...ev,
+    over: inn.overs,
+    triggeredAtMs: celNowMs,
+    triggeredAtLegalBalls: nextLegalBalls,
+    dismissAfterBalls: input.celebrationDismissAfterBalls ?? 2,
+    expiresAtMs: celNowMs + 180_000,
+  }));
+
+  const celAfter = reconcileCelebrationLifecycle({
+    activeCelebration: lifecycleBeforeNew.activeCelebration,
+    celebrationHistory: lifecycleBeforeNew.celebrationHistory,
+    currentLegalBalls: nextLegalBalls,
+    nowMs: celNowMs,
+    newEvents: detectedRaw,
+    activeDrs: input.activeDrs,
+  });
+
   return {
     inningsList: list,
     liveStrip: nextLiveStrip,
     commentaryFeed: nextCommentary,
     liveNote: nextLiveNote,
     ballLabel: inn.overs,
+    activeCelebration: celAfter.activeCelebration,
+    celebrationHistory: celAfter.celebrationHistory,
   };
 }
 
@@ -3511,10 +4084,16 @@ export function upsertCheckpointIntoListAndInnings(params: {
     powerplays?: boolean;
     partnerships?: boolean;
   };
+  activeCelebration?: MatchCelebrationEvent | null;
+  celebrationHistory?: MatchCelebrationEvent[];
+  nowMs?: number;
+  activeDrs?: MatchDrsReviewEvent | null;
 }): {
   checkpoints: MatchCheckpoint[];
   inningsList: MatchInningsSnapshot[];
   liveNote: string;
+  activeCelebration: MatchCelebrationEvent | null;
+  celebrationHistory: MatchCelebrationEvent[];
 } {
   const cleanOver = Math.max(0, Number(params.over) || 0);
   const cleanInnIdx = Math.max(0, Math.round(Number(params.inningsIndex) || 0));
@@ -3613,15 +4192,33 @@ export function upsertCheckpointIntoListAndInnings(params: {
       targetInn.partnerships = derivedPart;
     }
   }
+  if (targetInn.ballLog && targetInn.ballLog.length > 0) {
+    targetInn.bowling = recomputeInningsBowlingMaidens(
+      targetInn.bowling,
+      targetInn.ballLog
+    );
+  }
 
   const liveNote = `After ${cleanOver} ov: ${targetInn.battingTeamCode} ${cleanScore}${
     params.note?.trim() ? ` — ${params.note.trim()}` : ""
   }`;
 
+  const cpLegalBalls = oversStringToTotalBalls(targetInn.overs);
+  const cpNowMs = params.nowMs ?? (Date.parse(params.nowIso) || Date.now());
+  const celState = reconcileCelebrationLifecycle({
+    activeCelebration: params.activeCelebration,
+    celebrationHistory: params.celebrationHistory,
+    currentLegalBalls: cpLegalBalls,
+    nowMs: cpNowMs,
+    activeDrs: params.activeDrs,
+  });
+
   return {
     checkpoints: nextCheckpoints,
     inningsList: nextInnings,
     liveNote,
+    activeCelebration: celState.activeCelebration,
+    celebrationHistory: celState.celebrationHistory,
   };
 }
 
@@ -3819,6 +4416,109 @@ export async function clearActiveDrsReview(
     activeDrs: null,
     updatedAt: Date.now(),
   });
+}
+
+export async function triggerMatchCelebration(
+  db: Firestore,
+  matchId: string,
+  params: {
+    kind: MatchCelebrationKind;
+    teamSide: "A" | "B";
+    playerName: string;
+    statLine: string;
+    over?: string;
+    subtext?: string;
+    dismissAfterBalls?: 1 | 2;
+    triggeredAtLegalBalls?: number;
+    ttlFallbackMs?: number;
+  }
+): Promise<{
+  activeCelebration: MatchCelebrationEvent | null;
+  celebrationHistory: MatchCelebrationEvent[];
+  deferredToHistory: boolean;
+}> {
+  const ref = doc(db, "cricket_matches", matchId);
+  const snap = await getDoc(ref);
+  if (!snap.exists()) {
+    throw new Error("Match not found in Firestore.");
+  }
+  const match = snap.data() as CricketMatchDoc;
+  const nowMs = Date.now();
+  const cleanName = params.playerName.trim() || "Player";
+  const normKey = cleanName.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+  const dismissAfterBalls: 1 | 2 = params.dismissAfterBalls === 1 ? 1 : 2;
+  const fallbackMs =
+    params.ttlFallbackMs ??
+    (match.scoringMode === "checkpoints" ? 30_000 : 180_000);
+
+  const event: MatchCelebrationEvent = sanitizeCelebrationEvent({
+    id: `cel-${nowMs}-${Math.random().toString(36).slice(2, 6)}`,
+    key: `manual-${params.kind.toLowerCase()}-${normKey}-${nowMs}`,
+    kind: params.kind,
+    teamSide: params.teamSide,
+    playerName: cleanName,
+    statLine: params.statLine.trim() || "Milestone",
+    ...(params.over?.trim() ? { over: params.over.trim() } : {}),
+    ...(params.subtext?.trim() ? { subtext: params.subtext.trim() } : {}),
+    triggeredAtMs: nowMs,
+    ...(typeof params.triggeredAtLegalBalls === "number"
+      ? { triggeredAtLegalBalls: params.triggeredAtLegalBalls }
+      : {}),
+    dismissAfterBalls,
+    expiresAtMs: nowMs + fallbackMs,
+  });
+
+  const isDrsInReview =
+    (match.activeDrs?.status ?? match.activeDrs?.outcome) === "IN_REVIEW";
+
+  const reconciled = reconcileCelebrationLifecycle({
+    activeCelebration: match.activeCelebration,
+    celebrationHistory: match.celebrationHistory,
+    currentLegalBalls: params.triggeredAtLegalBalls,
+    nowMs,
+    newEvents: [event],
+    activeDrs: match.activeDrs,
+  });
+
+  await updateDoc(ref, {
+    activeCelebration: reconciled.activeCelebration,
+    celebrationHistory: reconciled.celebrationHistory,
+    updatedAt: nowMs,
+  });
+
+  return {
+    ...reconciled,
+    deferredToHistory: isDrsInReview,
+  };
+}
+
+export async function clearMatchCelebration(
+  db: Firestore,
+  matchId: string,
+  archiveExisting = true
+): Promise<{
+  activeCelebration: null;
+  celebrationHistory: MatchCelebrationEvent[];
+}> {
+  const ref = doc(db, "cricket_matches", matchId);
+  const snap = await getDoc(ref);
+  if (!snap.exists()) {
+    return { activeCelebration: null, celebrationHistory: [] };
+  }
+  const match = snap.data() as CricketMatchDoc;
+  let history = [...(match.celebrationHistory ?? [])];
+  if (archiveExisting && match.activeCelebration) {
+    const clean = sanitizeCelebrationEvent(match.activeCelebration);
+    if (!history.some((h) => h.id === clean.id || h.key === clean.key)) {
+      history = [clean, ...history].slice(0, 40);
+    }
+  }
+  await updateDoc(ref, {
+    activeCelebration: null,
+    celebrationHistory: history,
+    updatedAt: Date.now(),
+  });
+  return { activeCelebration: null, celebrationHistory: history };
 }
 
 export async function recordDroppedCatchEvent(

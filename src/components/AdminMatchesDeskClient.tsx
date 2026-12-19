@@ -46,8 +46,10 @@ import {
   BallOutcomeToken,
   buildProjectedScoreLadder,
   clearActiveDrsReview,
+  clearMatchCelebration,
   computeBatterStrikeRate,
   computeBowlerEconomy,
+  computePlayingXIChanges,
   createBatchSeriesFixtures,
   deleteCricketMatch,
   deleteDroppedCatchEvent,
@@ -57,6 +59,7 @@ import {
   derivePowerplaysFromInnings,
   forceRefreshMatchSquadPreset,
   forceReseedSl2026Matches,
+  formatDismissalDisplay,
   formatDismissalLine,
   formatTossSummaryText,
   getFormatProjectionConfig,
@@ -64,6 +67,9 @@ import {
   INDIA_ODI_SQUAD_TEMPLATE,
   INDIA_T20I_SQUAD_TEMPLATE,
   isIndiaCricketMatch,
+  oversStringToTotalBalls,
+  recomputeInningsBowlingMaidens,
+  reconcileCelebrationLifecycle,
   recordDroppedCatchEvent,
   resolveLiveDrsReview,
   resolveTeamXINames,
@@ -76,6 +82,7 @@ import {
   SL_T20I_SQUAD_2026,
   syncOfficialCricketSchedules,
   triggerLiveDrsReview,
+  triggerMatchCelebration,
   upsertCheckpointIntoListAndInnings,
 } from "@/lib/matchesEngine";
 import {
@@ -88,6 +95,8 @@ import {
   LiveScoringMode,
   MatchBatterLine,
   MatchBowlerLine,
+  MatchCelebrationEvent,
+  MatchCelebrationKind,
   MatchCheckpoint,
   MatchCommentaryEntry,
   MatchCommentaryKind,
@@ -110,6 +119,7 @@ import {
 const DISMISSAL_OPTIONS: Array<{ value: DismissalType; label: string }> = [
   { value: "not_out", label: "Not Out" },
   { value: "caught", label: "Caught" },
+  { value: "caught_and_bowled", label: "Caught & Bowled (c & b)" },
   { value: "bowled", label: "Bowled" },
   { value: "lbw", label: "LBW" },
   { value: "stumped", label: "Stumped" },
@@ -516,6 +526,20 @@ export function AdminMatchesDeskClient() {
   const [savingBrandingLogos, setSavingBrandingLogos] = useState(false);
   const [scoringMode, setScoringMode] =
     useState<LiveScoringMode>("ball_by_ball");
+  const [deskSubTab, setDeskSubTab] = useState<
+    "match_xi" | "live_scoring" | "more"
+  >("live_scoring");
+  const [showDrsDrawer, setShowDrsDrawer] = useState(false);
+  const [showCelebrationDrawer, setShowCelebrationDrawer] = useState(false);
+  const [showFieldingDrawer, setShowFieldingDrawer] = useState(false);
+  const [celKind, setCelKind] = useState<MatchCelebrationKind>("FIFTY");
+  const [celTeamSide, setCelTeamSide] = useState<"A" | "B">("A");
+  const [celPlayerName, setCelPlayerName] = useState("");
+  const [celStatLine, setCelStatLine] = useState("");
+  const [celOver, setCelOver] = useState("");
+  const [celSubtext, setCelSubtext] = useState("");
+  const [celDismissAfterBalls, setCelDismissAfterBalls] = useState<1 | 2>(2);
+  const [savingCelebration, setSavingCelebration] = useState(false);
   const [liveInningsIndex, setLiveInningsIndex] = useState(0);
   const [autoSyncBallToDb, setAutoSyncBallToDb] = useState(true);
   const [extraRunsPerBall, setExtraRunsPerBall] = useState<number>(1);
@@ -556,6 +580,8 @@ export function AdminMatchesDeskClient() {
       liveStrip: MatchLiveStrip;
       commentaryFeed: MatchCommentaryEntry[];
       liveNote: string;
+      activeCelebration?: MatchCelebrationEvent | null;
+      celebrationHistory?: MatchCelebrationEvent[];
     }>
   >([]);
 
@@ -642,11 +668,18 @@ export function AdminMatchesDeskClient() {
             powerplays: (inn.powerplays ?? []).map((pp) => ({ ...pp })),
             partnerships: (inn.partnerships ?? []).map((pt) => ({ ...pt })),
             batting: [...(inn.batting ?? [])],
-            bowling: (inn.bowling ?? []).map((bw) => ({
-              ...bw,
-              noBalls: bw.noBalls ?? 0,
-              wides: bw.wides ?? 0,
-            })),
+            bowling: recomputeInningsBowlingMaidens(
+              (inn.bowling ?? []).map((bw) => ({
+                ...bw,
+                wicketMaidens: bw.wicketMaidens ?? 0,
+                noBalls: bw.noBalls ?? 0,
+                wides: bw.wides ?? 0,
+              })),
+              inn.ballLog
+            ),
+            ...(inn.ballLog
+              ? { ballLog: inn.ballLog.map((bl) => ({ ...bl })) }
+              : {}),
           }))
         : []
     );
@@ -710,6 +743,19 @@ export function AdminMatchesDeskClient() {
     setSelectedTeamALogoUrl(m.teamALogoUrl ?? "");
     setSelectedTeamBLogoUrl(m.teamBLogoUrl ?? "");
     setScoringMode(m.scoringMode ?? m.liveStrip?.scoringMode ?? "ball_by_ball");
+    setDeskSubTab(m.status === "UPCOMING" ? "match_xi" : "live_scoring");
+    setShowDrsDrawer(
+      (m.activeDrs?.outcome ?? m.activeDrs?.status) === "IN_REVIEW"
+    );
+    setShowCelebrationDrawer(false);
+    setCelKind("FIFTY");
+    setCelTeamSide("A");
+    setCelPlayerName("");
+    setCelStatLine("");
+    setCelOver("");
+    setCelSubtext("");
+    setCelDismissAfterBalls(2);
+    setShowFieldingDrawer(false);
     setLiveInningsIndex(Math.max(0, (m.innings?.length ?? 1) - 1));
     setAutoSyncFow(true);
     setAutoSyncPowerplays(true);
@@ -905,6 +951,9 @@ export function AdminMatchesDeskClient() {
         partnerships: (inn.partnerships ?? []).map((p) => ({ ...p })),
         batting: (inn.batting ?? []).map((b) => ({ ...b })),
         bowling: (inn.bowling ?? []).map((bw) => ({ ...bw })),
+        ...(inn.ballLog
+          ? { ballLog: inn.ballLog.map((bl) => ({ ...bl })) }
+          : {}),
       })),
       liveStrip: {
         ...liveStrip,
@@ -912,6 +961,8 @@ export function AdminMatchesDeskClient() {
       },
       commentaryFeed: commentaryFeed.map((c) => ({ ...c })),
       liveNote: scoreLiveNote,
+      activeCelebration: selectedMatch.activeCelebration ?? null,
+      celebrationHistory: [...(selectedMatch.celebrationHistory ?? [])],
     };
 
     const nowIso = new Date().toISOString();
@@ -940,6 +991,12 @@ export function AdminMatchesDeskClient() {
         powerplays: autoSyncPowerplays,
         partnerships: autoSyncPartnerships,
       },
+      activeCelebration: selectedMatch.activeCelebration ?? null,
+      celebrationHistory: selectedMatch.celebrationHistory ?? [],
+      celebrationDismissAfterBalls: celDismissAfterBalls,
+      activeDrs: selectedMatch.activeDrs ?? null,
+      teamACode: selectedMatch.teamACode,
+      teamBCode: selectedMatch.teamBCode,
     });
 
     setBallUndoStack((prev) => [...prev.slice(-19), prevSnapshot]);
@@ -962,6 +1019,8 @@ export function AdminMatchesDeskClient() {
           liveNote: result.liveNote,
           innings: result.inningsList,
           activeSubstituteFielders,
+          activeCelebration: result.activeCelebration,
+          celebrationHistory: result.celebrationHistory,
         });
       } catch (err) {
         setNotice({
@@ -980,8 +1039,16 @@ export function AdminMatchesDeskClient() {
   async function handleUndoLastBall() {
     if (ballUndoStack.length === 0) return;
     const prev = ballUndoStack[ballUndoStack.length - 1];
+    const restoredInnings = prev.innings.map((inn) =>
+      inn.ballLog && inn.ballLog.length > 0
+        ? {
+            ...inn,
+            bowling: recomputeInningsBowlingMaidens(inn.bowling, inn.ballLog),
+          }
+        : inn
+    );
     setBallUndoStack((s) => s.slice(0, -1));
-    setScoreInnings(prev.innings);
+    setScoreInnings(restoredInnings);
     setLiveStrip(prev.liveStrip);
     setCommentaryFeed(prev.commentaryFeed);
     setScoreLiveNote(prev.liveNote);
@@ -995,7 +1062,9 @@ export function AdminMatchesDeskClient() {
           liveStrip: prev.liveStrip,
           commentaryFeed: prev.commentaryFeed,
           liveNote: prev.liveNote,
-          innings: prev.innings,
+          innings: restoredInnings,
+          activeCelebration: prev.activeCelebration ?? null,
+          celebrationHistory: prev.celebrationHistory ?? [],
         });
         setNotice({
           kind: "success",
@@ -1273,6 +1342,16 @@ export function AdminMatchesDeskClient() {
       };
       setLiveStrip(nextStrip);
 
+      const celState = reconcileCelebrationLifecycle({
+        activeCelebration: selectedMatch.activeCelebration,
+        celebrationHistory: selectedMatch.celebrationHistory,
+        currentLegalBalls: activeInn
+          ? oversStringToTotalBalls(activeInn.overs)
+          : undefined,
+        nowMs: Date.now(),
+        activeDrs: selectedMatch.activeDrs,
+      });
+
       await saveMatchLiveCenter(db, selectedMatch.id, {
         scoringMode,
         teamALogoUrl: selectedTeamALogoUrl,
@@ -1286,6 +1365,8 @@ export function AdminMatchesDeskClient() {
         liveNote: scoreLiveNote,
         innings: scoreInnings,
         activeSubstituteFielders,
+        activeCelebration: celState.activeCelebration,
+        celebrationHistory: celState.celebrationHistory,
       });
       setNotice({
         kind: "success",
@@ -1345,11 +1426,15 @@ export function AdminMatchesDeskClient() {
         battingTeamCode,
         battingTeamName,
         nowIso: new Date().toISOString(),
+        nowMs: Date.now(),
         autoSyncDerived: {
           fow: autoSyncFow,
           powerplays: autoSyncPowerplays,
           partnerships: autoSyncPartnerships,
         },
+        activeCelebration: selectedMatch.activeCelebration,
+        celebrationHistory: selectedMatch.celebrationHistory,
+        activeDrs: selectedMatch.activeDrs,
       });
 
       const nextLiveNote = cpUpdateLiveNote ? synced.liveNote : scoreLiveNote;
@@ -1381,6 +1466,8 @@ export function AdminMatchesDeskClient() {
         checkpoints: synced.checkpoints,
         innings: synced.inningsList,
         liveStrip: nextStrip,
+        activeCelebration: synced.activeCelebration,
+        celebrationHistory: synced.celebrationHistory,
         ...(cpUpdateLiveNote ? { liveNote: nextLiveNote } : {}),
       });
 
@@ -1424,6 +1511,77 @@ export function AdminMatchesDeskClient() {
       });
     } finally {
       setSavingCheckpoints(false);
+    }
+  }
+
+  async function handleFireCelebration() {
+    if (!db || !selectedMatch) return;
+    const cleanPlayer = celPlayerName.trim();
+    if (!cleanPlayer) {
+      setNotice({
+        kind: "error",
+        text: "Select or enter a player name for the celebration banner.",
+      });
+      return;
+    }
+    setSavingCelebration(true);
+    setNotice(null);
+    try {
+      const activeInn =
+        scoreInnings[Math.max(0, liveInningsIndex)] ??
+        scoreInnings[scoreInnings.length - 1];
+      const currentLegalBalls = activeInn
+        ? oversStringToTotalBalls(activeInn.overs)
+        : undefined;
+      const res = await triggerMatchCelebration(db, selectedMatch.id, {
+        kind: celKind,
+        teamSide: celTeamSide,
+        playerName: cleanPlayer,
+        statLine: celStatLine.trim() || "Milestone",
+        over: celOver.trim() || activeInn?.overs || undefined,
+        subtext: celSubtext.trim() || undefined,
+        dismissAfterBalls: celDismissAfterBalls,
+        triggeredAtLegalBalls: currentLegalBalls,
+      });
+      setNotice({
+        kind: "success",
+        text: res.deferredToHistory
+          ? `DRS is IN REVIEW — queued ${cleanPlayer}'s banner into Recent Moments without overwriting DRS.`
+          : `Celebration banner fired for ${cleanPlayer} (auto-expires after ${celDismissAfterBalls} ball${celDismissAfterBalls === 1 ? "" : "s"}).`,
+      });
+    } catch (err) {
+      setNotice({
+        kind: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : "Failed to trigger celebration banner.",
+      });
+    } finally {
+      setSavingCelebration(false);
+    }
+  }
+
+  async function handleClearCelebration() {
+    if (!db || !selectedMatch) return;
+    setSavingCelebration(true);
+    setNotice(null);
+    try {
+      await clearMatchCelebration(db, selectedMatch.id, true);
+      setNotice({
+        kind: "success",
+        text: "Cleared active celebration banner.",
+      });
+    } catch (err) {
+      setNotice({
+        kind: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : "Failed to clear celebration banner.",
+      });
+    } finally {
+      setSavingCelebration(false);
     }
   }
 
@@ -2219,6 +2377,7 @@ export function AdminMatchesDeskClient() {
       name: "",
       overs: "0.0",
       maidens: 0,
+      wicketMaidens: 0,
       runs: 0,
       wickets: 0,
       noBalls: 0,
@@ -3343,13 +3502,33 @@ export function AdminMatchesDeskClient() {
             </div>
           ) : (
             <form onSubmit={handleSaveScorecard} className="space-y-5">
-              {/* Match Picker & Snapshot Controls */}
-              <div className="rounded-2xl border border-slate-800 bg-slate-900/75 p-5 space-y-4">
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+              {/* Compact Match Status & Mode Header + 3-Step Workspace Bar */}
+              <div className="rounded-2xl border border-slate-800 bg-slate-900/85 p-4 space-y-3">
+                <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
                   <div className="flex-1">
-                    <label className="text-[11px] font-semibold text-slate-400">
-                      Select Match to Update
-                    </label>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="text-[11px] font-semibold text-slate-400">
+                        Selected Match
+                      </label>
+                      {selectedMatch && (
+                        <span
+                          className={`rounded-full border px-2 py-0.5 text-[10px] font-black uppercase ${
+                            scoreStatus === "LIVE"
+                              ? "border-rose-400/60 bg-rose-500/20 text-rose-200"
+                              : scoreStatus === "COMPLETED"
+                                ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                                : "border-amber-500/40 bg-amber-500/15 text-amber-200"
+                          }`}
+                        >
+                          {scoreStatus}
+                        </span>
+                      )}
+                      {scoreToss && (
+                        <span className="truncate text-[11px] text-slate-400">
+                          • {scoreToss}
+                        </span>
+                      )}
+                    </div>
                     <select
                       value={selectedMatch?.id ?? ""}
                       onChange={(e) => {
@@ -3358,7 +3537,7 @@ export function AdminMatchesDeskClient() {
                         );
                         if (found) loadMatchIntoEditors(found);
                       }}
-                      className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs font-bold text-white focus:border-emerald-400 focus:outline-none"
+                      className="mt-1 min-h-[40px] w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs font-bold text-white focus:border-emerald-400 focus:outline-none"
                     >
                       {matches.map((m) => (
                         <option key={m.id} value={m.id}>
@@ -3369,16 +3548,14 @@ export function AdminMatchesDeskClient() {
                     </select>
                   </div>
 
-                  <div className="w-full sm:w-44">
-                    <label className="text-[11px] font-semibold text-slate-400">
-                      Match Status
-                    </label>
+                  <div className="flex flex-wrap items-center gap-2">
                     <select
+                      aria-label="Match Status"
                       value={scoreStatus}
                       onChange={(e) =>
                         setScoreStatus(e.target.value as CricketMatchStatus)
                       }
-                      className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs font-bold text-white focus:border-emerald-400 focus:outline-none"
+                      className="min-h-[38px] rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 text-xs font-bold text-white focus:border-emerald-400 focus:outline-none"
                     >
                       {STATUSES.map((st) => (
                         <option key={st} value={st}>
@@ -3386,22 +3563,118 @@ export function AdminMatchesDeskClient() {
                         </option>
                       ))}
                     </select>
+
+                    <div className="inline-flex rounded-xl border border-slate-800 bg-slate-950 p-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setScoringMode("ball_by_ball");
+                          setLiveStrip((ls) => ({
+                            ...ls,
+                            scoringMode: "ball_by_ball",
+                          }));
+                        }}
+                        className={`cursor-pointer rounded-lg px-2.5 py-1 text-[11px] font-black transition ${
+                          scoringMode === "ball_by_ball"
+                            ? "bg-emerald-500 text-slate-950 shadow"
+                            : "text-slate-400 hover:text-white"
+                        }`}
+                      >
+                        Ball-by-Ball
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setScoringMode("checkpoints");
+                          setLiveStrip((ls) => ({
+                            ...ls,
+                            scoringMode: "checkpoints",
+                          }));
+                        }}
+                        className={`cursor-pointer rounded-lg px-2.5 py-1 text-[11px] font-black transition ${
+                          scoringMode === "checkpoints"
+                            ? "bg-amber-400 text-slate-950 shadow"
+                            : "text-slate-400 hover:text-white"
+                        }`}
+                      >
+                        Checkpoints
+                      </button>
+                    </div>
+
+                    {selectedMatch && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={savingLiveCenter}
+                          onClick={() => void handleSaveLiveCenter()}
+                          className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-xl bg-sky-500 px-3.5 py-1.5 text-xs font-black text-slate-950 hover:bg-sky-400 disabled:opacity-50"
+                        >
+                          <Save className="h-3.5 w-3.5" />
+                          {savingLiveCenter ? "Saving..." : "Save Live"}
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={savingScorecard}
+                          className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-1.5 text-xs font-black text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+                        >
+                          <Save className="h-3.5 w-3.5" />
+                          {savingScorecard ? "Saving..." : "Save Snapshot"}
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
 
-                {/* Selected Match Toss & Branding Logos */}
-                {selectedMatch && (
+                {/* 3-Step Sub-Tabs */}
+                <div className="flex flex-wrap items-center gap-2 border-t border-slate-800 pt-3">
+                  {(
+                    [
+                      {
+                        id: "match_xi" as const,
+                        label: "1. Match & XI",
+                      },
+                      {
+                        id: "live_scoring" as const,
+                        label: "2. Live Scoring",
+                      },
+                      {
+                        id: "more" as const,
+                        label: `3. More (Scorecard & Meta • ${scoreInnings.length} Inn)`,
+                      },
+                    ] as const
+                  ).map((step) => {
+                    const active = deskSubTab === step.id;
+                    return (
+                      <button
+                        key={step.id}
+                        type="button"
+                        onClick={() => setDeskSubTab(step.id)}
+                        className={`min-h-[36px] cursor-pointer rounded-xl border px-3.5 py-1.5 text-xs font-extrabold transition ${
+                          active
+                            ? "border-amber-400 bg-amber-500/20 text-amber-200"
+                            : "border-slate-800 bg-slate-950 text-slate-400 hover:border-slate-700 hover:text-white"
+                        }`}
+                      >
+                        {step.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* STEP 1: MATCH & XI (Logos, Toss, Result/POTM, Squad & XI Diff) */}
+              {deskSubTab === "match_xi" && selectedMatch && (
+                <div className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/75 p-4 sm:p-5">
                   <div className="space-y-3 rounded-xl border border-amber-500/25 bg-slate-950/65 p-3.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <div className="text-xs font-black text-amber-200">
-                          Selected Match Branding &amp; Team Logos
+                          Team Branding &amp; Logos
                         </div>
                         <p className="text-[11px] text-slate-400">
                           Upload, drag-and-drop, or paste logo URLs for{" "}
                           {selectedMatch.teamACode} and{" "}
-                          {selectedMatch.teamBCode} (renders across Home, Matches,
-                          Series &amp; Match Detail).
+                          {selectedMatch.teamBCode}.
                         </p>
                       </div>
                       <button
@@ -3431,40 +3704,38 @@ export function AdminMatchesDeskClient() {
                       />
                     </div>
                   </div>
-                )}
 
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div>
-                    <label className="text-[11px] font-semibold text-slate-400">
-                      Live Snapshot Note (shown on match card &amp; header)
-                    </label>
-                    <input
-                      type="text"
-                      value={scoreLiveNote}
-                      onChange={(e) => setScoreLiveNote(e.target.value)}
-                      placeholder="e.g. After 20 overs — 1st Innings"
-                      className="mt-1 w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white focus:border-emerald-400 focus:outline-none"
-                    />
-                    <div className="mt-1.5 flex flex-wrap gap-1">
-                      {LIVE_NOTE_PRESETS.map((preset) => (
-                        <button
-                          key={preset}
-                          type="button"
-                          onClick={() => setScoreLiveNote(preset)}
-                          className="rounded border border-slate-800 bg-slate-950 px-2 py-0.5 text-[10px] text-slate-400 hover:border-slate-600 hover:text-white"
-                        >
-                          {preset}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="space-y-3">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div>
                       <label className="text-[11px] font-semibold text-slate-400">
-                        Toss Controls (Winner &amp; Decision)
+                        Live Snapshot Note (shown on match card &amp; header)
                       </label>
-                      {selectedMatch && (
+                      <input
+                        type="text"
+                        value={scoreLiveNote}
+                        onChange={(e) => setScoreLiveNote(e.target.value)}
+                        placeholder="e.g. After 20 overs — 1st Innings"
+                        className="mt-1 w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white focus:border-emerald-400 focus:outline-none"
+                      />
+                      <div className="mt-1.5 flex flex-wrap gap-1">
+                        {LIVE_NOTE_PRESETS.map((preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() => setScoreLiveNote(preset)}
+                            className="rounded border border-slate-800 bg-slate-950 px-2 py-0.5 text-[10px] text-slate-400 hover:border-slate-600 hover:text-white"
+                          >
+                            {preset}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="space-y-3">
+                      <div>
+                        <label className="text-[11px] font-semibold text-slate-400">
+                          Toss Controls (Winner &amp; Decision)
+                        </label>
                         <div className="mt-1 space-y-2 rounded-xl border border-slate-800 bg-slate-950/80 p-2.5">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span className="text-[10px] font-bold uppercase text-slate-400">
@@ -3535,257 +3806,157 @@ export function AdminMatchesDeskClient() {
                             className="w-full rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-white focus:border-emerald-400 focus:outline-none"
                           />
                         </div>
-                      )}
+                      </div>
+
+                      <div>
+                        <label className="text-[11px] font-semibold text-slate-400">
+                          Result Summary (when COMPLETED)
+                        </label>
+                        <input
+                          type="text"
+                          value={scoreResult}
+                          onChange={(e) => setScoreResult(e.target.value)}
+                          placeholder="e.g. India won by 24 runs"
+                          className="mt-1 w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white focus:border-emerald-400 focus:outline-none"
+                        />
+                      </div>
                     </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div>
-                      <label className="text-[11px] font-semibold text-slate-400">
-                        Result Summary (when COMPLETED)
+                      <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-amber-300">
+                        <Award className="h-3.5 w-3.5" />
+                        Player of the Match (POTM)
                       </label>
                       <input
                         type="text"
-                        value={scoreResult}
-                        onChange={(e) => setScoreResult(e.target.value)}
-                        placeholder="e.g. India won by 24 runs"
+                        value={scorePotm}
+                        onChange={(e) => setScorePotm(e.target.value)}
+                        placeholder="e.g. Virat Kohli (102 off 89)"
+                        className="mt-1 w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white focus:border-amber-400 focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[11px] font-semibold text-slate-400">
+                        Key Overs / Highlights
+                      </label>
+                      <input
+                        type="text"
+                        value={scoreBallByBall}
+                        onChange={(e) => setScoreBallByBall(e.target.value)}
+                        placeholder="e.g. PP1: 58/1 • Kohli 50 off 44 • Bumrah 3/31"
                         className="mt-1 w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white focus:border-emerald-400 focus:outline-none"
                       />
                     </div>
                   </div>
-                </div>
 
-                {/* Selected Match Toss & Branding Logos */}
-                {selectedMatch && (
-                  <div className="space-y-3 rounded-xl border border-amber-500/25 bg-slate-950/65 p-3.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <div className="text-xs font-black text-amber-200">
-                          Selected Match Branding &amp; Team Logos
+                  {/* Playing XI Status & Series Diff Arrows Summary */}
+                  {(() => {
+                    const diff = computePlayingXIChanges(
+                      selectedMatch,
+                      previousMatchInSeries
+                    );
+                    return (
+                      <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/75 p-3.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="text-xs font-black text-sky-200">
+                            Playing XI &amp; Series Changes
+                            {previousMatchInSeries
+                              ? ` (vs ${previousMatchInSeries.matchTitle})`
+                              : ""}
+                          </div>
+                          <div className="flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setTab("squads")}
+                              className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] font-bold text-slate-200 hover:border-sky-400"
+                            >
+                              Edit Squads ({teamASquad.length}/
+                              {teamBSquad.length})
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setTab("playing_xi")}
+                              className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-bold text-emerald-200 hover:bg-emerald-500/25"
+                            >
+                              Edit Playing XI ({playingXIA.length}/11 •{" "}
+                              {playingXIB.length}/11)
+                            </button>
+                          </div>
                         </div>
-                        <p className="text-[11px] text-slate-400">
-                          Upload, drag-and-drop, or paste logo URLs for{" "}
-                          {selectedMatch.teamACode} and{" "}
-                          {selectedMatch.teamBCode} (renders across Home, Matches,
-                          Series &amp; Match Detail).
-                        </p>
+                        <div className="grid grid-cols-1 gap-2 text-[11px] sm:grid-cols-2">
+                          <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-2.5">
+                            <div className="font-bold text-sky-300">
+                              {selectedMatch.teamACode}: {playingXIA.length} / 11
+                            </div>
+                            {previousMatchInSeries && (
+                              <div className="mt-1 space-y-0.5 text-slate-300">
+                                {diff.inA.length > 0 && (
+                                  <div className="text-emerald-300">
+                                    ▲ IN: {diff.inA.join(", ")}
+                                  </div>
+                                )}
+                                {diff.outA.length > 0 && (
+                                  <div className="text-rose-300">
+                                    ▼ OUT: {diff.outA.join(", ")}
+                                  </div>
+                                )}
+                                {diff.inA.length === 0 && diff.outA.length === 0 && (
+                                  <div className="text-slate-500">
+                                    Unchanged XI from {previousMatchInSeries.matchTitle}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                          <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-2.5">
+                            <div className="font-bold text-amber-300">
+                              {selectedMatch.teamBCode}: {playingXIB.length} / 11
+                            </div>
+                            {previousMatchInSeries && (
+                              <div className="mt-1 space-y-0.5 text-slate-300">
+                                {diff.inB.length > 0 && (
+                                  <div className="text-emerald-300">
+                                    ▲ IN: {diff.inB.join(", ")}
+                                  </div>
+                                )}
+                                {diff.outB.length > 0 && (
+                                  <div className="text-rose-300">
+                                    ▼ OUT: {diff.outB.join(", ")}
+                                  </div>
+                                )}
+                                {diff.inB.length === 0 && diff.outB.length === 0 && (
+                                  <div className="text-slate-500">
+                                    Unchanged XI from {previousMatchInSeries.matchTitle}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        </div>
                       </div>
-                      <button
-                        type="button"
-                        disabled={savingBrandingLogos}
-                        onClick={() => void handleSaveBrandingLogos()}
-                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-amber-400/50 bg-amber-500/20 px-3 py-1.5 text-xs font-black text-amber-200 hover:bg-amber-500/30 disabled:opacity-50"
-                      >
-                        <Save className="h-3.5 w-3.5" />
-                        {savingBrandingLogos ? "Saving Logos..." : "Save Team Logos"}
-                      </button>
-                    </div>
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                      <DropzoneImageInput
-                        label={`Team A Logo (${selectedMatch.teamACode})`}
-                        value={selectedTeamALogoUrl}
-                        onChange={setSelectedTeamALogoUrl}
-                        fit="contain"
-                        placeholder="Drop Team A logo or paste URL..."
-                      />
-                      <DropzoneImageInput
-                        label={`Team B Logo (${selectedMatch.teamBCode})`}
-                        value={selectedTeamBLogoUrl}
-                        onChange={setSelectedTeamBLogoUrl}
-                        fit="contain"
-                        placeholder="Drop Team B logo or paste URL..."
-                      />
-                    </div>
-                  </div>
-                )}
-
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div>
-                    <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-amber-300">
-                      <Award className="h-3.5 w-3.5" />
-                      Player of the Match (POTM)
-                    </label>
-                    <input
-                      type="text"
-                      value={scorePotm}
-                      onChange={(e) => setScorePotm(e.target.value)}
-                      placeholder="e.g. Virat Kohli (102 off 89)"
-                      className="mt-1 w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white focus:border-amber-400 focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[11px] font-semibold text-slate-400">
-                      Key Overs / Ball-by-Ball Highlights
-                    </label>
-                    <input
-                      type="text"
-                      value={scoreBallByBall}
-                      onChange={(e) => setScoreBallByBall(e.target.value)}
-                      placeholder="e.g. PP1: 58/1 • Kohli 50 off 44 • Bumrah 3/31"
-                      className="mt-1 w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white focus:border-emerald-400 focus:outline-none"
-                    />
-                  </div>
+                    );
+                  })()}
                 </div>
+              )}
 
-                {selectedMatch && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-3">
-                    <div className="flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        onClick={() => handleAddInnings("A")}
-                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-sky-400/40 bg-sky-500/15 px-3 py-1.5 text-xs font-bold text-sky-200 hover:bg-sky-500/25"
-                      >
-                        <Plus className="h-3.5 w-3.5" />
-                        Add {selectedMatch.teamACode} Innings
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleAddInnings("B")}
-                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-amber-400/40 bg-amber-500/15 px-3 py-1.5 text-xs font-bold text-amber-200 hover:bg-amber-500/25"
-                      >
-                        <Plus className="h-3.5 w-3.5" />
-                        Add {selectedMatch.teamBCode} Innings
-                      </button>
-                    </div>
-
-                    <button
-                      type="submit"
-                      disabled={savingScorecard}
-                      className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-black text-slate-950 shadow-lg hover:bg-emerald-400 disabled:opacity-50"
-                    >
-                      <Save className="h-4 w-4" />
-                      {savingScorecard
-                        ? "Saving Snapshot..."
-                        : "Save Scorecard Snapshot"}
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              {/* Dual-Mode Live Scoring Desk + DRS, Officials & Commentary */}
-              {selectedMatch && (
+              {/* STEP 2: LIVE SCORING (Active Mode + Expandable Drawers) */}
+              {deskSubTab === "live_scoring" && selectedMatch && (
                 <div className="space-y-4 rounded-2xl border border-sky-500/30 bg-slate-900/75 p-4 sm:p-5">
-                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
                     <div>
                       <h3 className="text-sm font-black text-sky-200">
-                        Live Scoring Desk, DRS, Officials &amp; Commentary
+                        {scoringMode === "ball_by_ball"
+                          ? "Ball-by-Ball Live Console"
+                          : "Over Checkpoints Console (10 / 15 / 20 / 30 Ov)"}
                       </h3>
                       <p className="text-[11px] text-slate-400">
-                        Switch seamlessly between live Ball-by-Ball scoring and Over
-                        Checkpoints (10 / 15 / 20 / 30 Ov) snapshots.
+                        {scoringMode === "ball_by_ball"
+                          ? "Record balls, compound extras, and wickets live. Use the drawers below for DRS or Catch Drops."
+                          : "Log milestone overs non-destructively while preserving full batter/bowler rows."}
                       </p>
                     </div>
-
-                    <div className="flex flex-wrap items-center gap-2">
-                      <div className="inline-flex rounded-xl border border-slate-800 bg-slate-950 p-1">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setScoringMode("ball_by_ball");
-                            setLiveStrip((ls) => ({
-                              ...ls,
-                              scoringMode: "ball_by_ball",
-                            }));
-                          }}
-                          className={`cursor-pointer rounded-lg px-3 py-1.5 text-[11px] font-black transition ${
-                            scoringMode === "ball_by_ball"
-                              ? "bg-emerald-500 text-slate-950 shadow"
-                              : "text-slate-400 hover:text-white"
-                          }`}
-                        >
-                          Ball-by-Ball Live
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setScoringMode("checkpoints");
-                            setLiveStrip((ls) => ({
-                              ...ls,
-                              scoringMode: "checkpoints",
-                            }));
-                          }}
-                          className={`cursor-pointer rounded-lg px-3 py-1.5 text-[11px] font-black transition ${
-                            scoringMode === "checkpoints"
-                              ? "bg-amber-400 text-slate-950 shadow"
-                              : "text-slate-400 hover:text-white"
-                          }`}
-                        >
-                          Over Checkpoints (10/15/20/30 Ov)
-                        </button>
-                      </div>
-
-                      <button
-                        type="button"
-                        disabled={savingLiveCenter}
-                        onClick={() => void handleSaveLiveCenter()}
-                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-sky-500 px-4 py-1.5 text-xs font-black text-slate-950 hover:bg-sky-400 disabled:opacity-50"
-                      >
-                        <Save className="h-3.5 w-3.5" />
-                        {savingLiveCenter
-                          ? "Saving Live Center..."
-                          : "Save Live Strip, Toss & DRS"}
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Auto-Sync Scorecard Tables Bar (FOW / Powerplays / Partnerships) */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/75 px-3 py-2 text-[11px]">
-                    <div className="flex flex-wrap items-center gap-3">
-                      <span className="font-black uppercase tracking-wider text-slate-400">
-                        Auto-Sync Derived Tables:
-                      </span>
-                      <label className="inline-flex cursor-pointer items-center gap-1.5 font-semibold text-amber-200">
-                        <input
-                          type="checkbox"
-                          checked={autoSyncFow}
-                          onChange={(e) => setAutoSyncFow(e.target.checked)}
-                          className="h-3.5 w-3.5 accent-emerald-500"
-                        />
-                        FOW ({autoSyncFow ? "Auto" : "Manual"})
-                      </label>
-                      <label className="inline-flex cursor-pointer items-center gap-1.5 font-semibold text-emerald-200">
-                        <input
-                          type="checkbox"
-                          checked={autoSyncPowerplays}
-                          onChange={(e) =>
-                            setAutoSyncPowerplays(e.target.checked)
-                          }
-                          className="h-3.5 w-3.5 accent-emerald-500"
-                        />
-                        Powerplays ({autoSyncPowerplays ? "Auto" : "Manual"})
-                      </label>
-                      <label className="inline-flex cursor-pointer items-center gap-1.5 font-semibold text-purple-200">
-                        <input
-                          type="checkbox"
-                          checked={autoSyncPartnerships}
-                          onChange={(e) =>
-                            setAutoSyncPartnerships(e.target.checked)
-                          }
-                          className="h-3.5 w-3.5 accent-emerald-500"
-                        />
-                        Partnerships ({autoSyncPartnerships ? "Auto" : "Manual"})
-                      </label>
-                    </div>
-                    {scoreInnings.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAutoSyncFow(true);
-                          setAutoSyncPowerplays(true);
-                          setAutoSyncPartnerships(true);
-                          setScoreInnings((prev) =>
-                            prev.map((inn) =>
-                              applyDerivedSectionsLocal(inn, {
-                                fow: true,
-                                powerplays: true,
-                                partnerships: true,
-                              })
-                            )
-                          );
-                        }}
-                        className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-bold text-emerald-200 hover:bg-emerald-500/25"
-                      >
-                        <RefreshCw className="h-3 w-3" />
-                        Sync All Now
-                      </button>
-                    )}
                   </div>
 
                   {scoringMode === "ball_by_ball" ? (
@@ -3914,7 +4085,15 @@ export function AdminMatchesDeskClient() {
                                 {bowlerLine && (
                                   <span className="rounded-lg border border-sky-500/35 bg-slate-950/80 px-2.5 py-1 font-bold text-sky-200">
                                     {bowlerLine.name}: {bowlerLine.wickets}-
-                                    {bowlerLine.runs} ({bowlerLine.overs} ov • Eco{" "}
+                                    {bowlerLine.runs} ({bowlerLine.overs} ov
+                                    {bowlerLine.maidens > 0
+                                      ? ` • ${bowlerLine.maidens}M${
+                                          (bowlerLine.wicketMaidens ?? 0) > 0
+                                            ? ` (${bowlerLine.wicketMaidens}WM)`
+                                            : ""
+                                        }`
+                                      : ""}{" "}
+                                    • Eco{" "}
                                     {computeBowlerEconomy(
                                       bowlerLine.runs,
                                       bowlerLine.overs
@@ -4436,6 +4615,7 @@ export function AdminMatchesDeskClient() {
                                     )}
 
                                     {(wicketType === "caught" ||
+                                      wicketType === "caught_and_bowled" ||
                                       wicketType === "stumped" ||
                                       wicketType === "bowled" ||
                                       wicketType === "lbw" ||
@@ -4611,82 +4791,6 @@ export function AdminMatchesDeskClient() {
                                   ))}
                                 </div>
                               )}
-                            </div>
-
-                            {/* Active Substitutes on Field Strip */}
-                            <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/75 p-3">
-                              <div className="flex flex-wrap items-center justify-between gap-2">
-                                <span className="text-[10px] font-black uppercase tracking-wider text-amber-300">
-                                  Active Substitutes on Field (
-                                  {activeSubstituteFielders.length})
-                                </span>
-                                <span className="text-[10px] text-slate-400">
-                                  Tap bench players or add a sub so they stay 1-click away
-                                </span>
-                              </div>
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                {subPoolNames.map((name) => {
-                                  const isOn = activeSubstituteFielders.some(
-                                    (n) => n.toLowerCase() === name.toLowerCase()
-                                  );
-                                  return (
-                                    <button
-                                      key={`sub-pill-${name}`}
-                                      type="button"
-                                      onClick={() =>
-                                        toggleActiveSubstituteFielder(name)
-                                      }
-                                      className={`cursor-pointer rounded-full border px-2.5 py-0.5 text-[11px] font-bold transition ${
-                                        isOn
-                                          ? "border-amber-400 bg-amber-500/25 text-amber-200"
-                                          : "border-slate-700 bg-slate-900 text-slate-400 hover:border-slate-500 hover:text-white"
-                                      }`}
-                                    >
-                                      {name} {isOn ? "✓ (sub)" : "+ sub"}
-                                    </button>
-                                  );
-                                })}
-                                {activeSubstituteFielders
-                                  .filter(
-                                    (n) =>
-                                      !subPoolNames.some(
-                                        (sp) =>
-                                          sp.toLowerCase() === n.toLowerCase()
-                                      )
-                                  )
-                                  .map((customName) => (
-                                    <button
-                                      key={`sub-custom-${customName}`}
-                                      type="button"
-                                      onClick={() =>
-                                        toggleActiveSubstituteFielder(
-                                          customName
-                                        )
-                                      }
-                                      className="cursor-pointer rounded-full border border-amber-400 bg-amber-500/25 px-2.5 py-0.5 text-[11px] font-bold text-amber-200"
-                                    >
-                                      {customName} ✓ (sub)
-                                    </button>
-                                  ))}
-                              </div>
-                              <div className="flex flex-wrap gap-2">
-                                <input
-                                  type="text"
-                                  placeholder="Add unlisted substitute fielder..."
-                                  value={subCustomInput}
-                                  onChange={(e) =>
-                                    setSubCustomInput(e.target.value)
-                                  }
-                                  className="min-w-[180px] flex-1 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1 text-xs text-white"
-                                />
-                                <button
-                                  type="button"
-                                  onClick={addCustomSubstituteFielder}
-                                  className="rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 py-1 text-[11px] font-bold text-amber-200 hover:bg-amber-500/25"
-                                >
-                                  + Add Sub On Field
-                                </button>
-                              </div>
                             </div>
                           </div>
                         );
@@ -4878,136 +4982,77 @@ export function AdminMatchesDeskClient() {
                     </div>
                   )}
 
-                  {/* DRS Reviews + Match Officials */}
-                  <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
-                    <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/75 p-3 lg:col-span-4">
-                      <div className="text-[11px] font-black uppercase tracking-wider text-amber-300">
-                        DRS Reviews Left
-                      </div>
-                      <div className="grid grid-cols-3 gap-2 text-xs">
-                        <div>
-                          <label className="text-[10px] text-slate-400">
-                            {selectedMatch.teamACode} Left
-                          </label>
-                          <input
-                            type="number"
-                            min={0}
-                            max={5}
-                            value={drsReviews.teamA}
-                            onChange={(e) =>
-                              setDrsReviews((d) => ({
-                                ...d,
-                                teamA: Number(e.target.value) || 0,
-                              }))
-                            }
-                            className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-center font-bold text-white"
-                          />
-                        </div>
-                        <div>
-                          <label className="text-[10px] text-slate-400">
-                            {selectedMatch.teamBCode} Left
-                          </label>
-                          <input
-                            type="number"
-                            min={0}
-                            max={5}
-                            value={drsReviews.teamB}
-                            onChange={(e) =>
-                              setDrsReviews((d) => ({
-                                ...d,
-                                teamB: Number(e.target.value) || 0,
-                              }))
-                            }
-                            className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-center font-bold text-white"
-                          />
-                        </div>
-                        <div>
-                          <label className="text-[10px] text-slate-400">
-                            Per Team
-                          </label>
-                          <input
-                            type="number"
-                            min={1}
-                            max={5}
-                            value={drsReviews.totalPerTeam ?? 2}
-                            onChange={(e) =>
-                              setDrsReviews((d) => ({
-                                ...d,
-                                totalPerTeam: Number(e.target.value) || 2,
-                              }))
-                            }
-                            className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-center text-slate-300"
-                          />
-                        </div>
-                      </div>
-                    </div>
+                  {/* Expandable Drawers Bar: Wicket / DRS / Subs & Catch Dropped */}
+                  <div className="flex flex-wrap items-center gap-2 border-t border-slate-800 pt-3">
+                    {scoringMode === "ball_by_ball" && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setWicketBowler(liveStrip.bowlerName ?? "");
+                          setShowWicketForm((v) => !v);
+                        }}
+                        className={`cursor-pointer rounded-xl border px-3 py-1.5 text-xs font-extrabold transition ${
+                          showWicketForm
+                            ? "border-rose-400 bg-rose-500/25 text-rose-100"
+                            : "border-slate-700 bg-slate-950 text-slate-300 hover:border-rose-400"
+                        }`}
+                      >
+                        {showWicketForm ? "Hide Wicket Drawer" : "Wicket Drawer"}
+                      </button>
+                    )}
 
-                    <div className="grid grid-cols-1 gap-2 rounded-xl border border-slate-800 bg-slate-950/75 p-3 sm:grid-cols-3 lg:col-span-8">
-                      <input
-                        type="text"
-                        placeholder="On-field Umpires..."
-                        value={matchOfficials.umpires ?? ""}
-                        onChange={(e) =>
-                          setMatchOfficials((o) => ({
-                            ...o,
-                            umpires: e.target.value,
-                          }))
-                        }
-                        className="rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
-                      />
-                      <input
-                        type="text"
-                        placeholder="TV Umpire..."
-                        value={matchOfficials.tvUmpire ?? ""}
-                        onChange={(e) =>
-                          setMatchOfficials((o) => ({
-                            ...o,
-                            tvUmpire: e.target.value,
-                          }))
-                        }
-                        className="rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
-                      />
-                      <input
-                        type="text"
-                        placeholder="Match Referee..."
-                        value={matchOfficials.referee ?? ""}
-                        onChange={(e) =>
-                          setMatchOfficials((o) => ({
-                            ...o,
-                            referee: e.target.value,
-                          }))
-                        }
-                        className="rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
-                      />
-                      <input
-                        type="text"
-                        placeholder="Pitch Report..."
-                        value={matchOfficials.pitchReport ?? ""}
-                        onChange={(e) =>
-                          setMatchOfficials((o) => ({
-                            ...o,
-                            pitchReport: e.target.value,
-                          }))
-                        }
-                        className="rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-white sm:col-span-2"
-                      />
-                      <input
-                        type="text"
-                        placeholder="Weather..."
-                        value={matchOfficials.weather ?? ""}
-                        onChange={(e) =>
-                          setMatchOfficials((o) => ({
-                            ...o,
-                            weather: e.target.value,
-                          }))
-                        }
-                        className="rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
-                      />
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowDrsDrawer((v) => !v)}
+                      className={`cursor-pointer rounded-xl border px-3 py-1.5 text-xs font-extrabold transition ${
+                        showDrsDrawer ||
+                        (selectedMatch.activeDrs?.outcome ??
+                          selectedMatch.activeDrs?.status) === "IN_REVIEW"
+                          ? "border-amber-400 bg-amber-500/20 text-amber-200"
+                          : "border-slate-700 bg-slate-950 text-slate-300 hover:border-amber-400"
+                      }`}
+                    >
+                      {showDrsDrawer
+                        ? "Hide Live DRS Console"
+                        : "Live DRS Console (15s)"}
+                      {(selectedMatch.activeDrs?.outcome ??
+                        selectedMatch.activeDrs?.status) === "IN_REVIEW"
+                        ? " • IN REVIEW"
+                        : ""}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setShowCelebrationDrawer((v) => !v)}
+                      className={`cursor-pointer rounded-xl border px-3 py-1.5 text-xs font-extrabold transition ${
+                        showCelebrationDrawer || selectedMatch.activeCelebration
+                          ? "border-purple-400 bg-purple-500/20 text-purple-200"
+                          : "border-slate-700 bg-slate-950 text-slate-300 hover:border-purple-400"
+                      }`}
+                    >
+                      {showCelebrationDrawer
+                        ? "Hide Trigger Celebration"
+                        : "Trigger Celebration"}
+                      {selectedMatch.activeCelebration ? " • ACTIVE" : ""}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setShowFieldingDrawer((v) => !v)}
+                      className={`cursor-pointer rounded-xl border px-3 py-1.5 text-xs font-extrabold transition ${
+                        showFieldingDrawer
+                          ? "border-sky-400 bg-sky-500/20 text-sky-200"
+                          : "border-slate-700 bg-slate-950 text-slate-300 hover:border-sky-400"
+                      }`}
+                    >
+                      {showFieldingDrawer
+                        ? "Hide Subs & Catch Drop"
+                        : `Subs & Catch Drop (${activeSubstituteFielders.length} • ${droppedCatches.length})`}
+                    </button>
                   </div>
 
-                  {/* Live DRS Broadcast Console (+ 15s Countdown Timer) */}
-                  {(() => {
+                  {/* Drawer 1: Live DRS Broadcast Console (+ 15s Countdown Timer) */}
+                  {showDrsDrawer && (() => {
                     const activeDrs = selectedMatch.activeDrs;
                     const activeState =
                       activeDrs?.outcome ?? activeDrs?.status ?? "IDLE";
@@ -5271,8 +5316,228 @@ export function AdminMatchesDeskClient() {
                     );
                   })()}
 
-                  {/* Log Catch Dropped Card */}
-                  {(() => {
+                  {/* Drawer 1.5: Trigger Celebration (Milestone & Wicket Banner) */}
+                  {showCelebrationDrawer && (() => {
+                    const activeInn =
+                      scoreInnings[Math.max(0, liveInningsIndex)] ??
+                      scoreInnings[scoreInnings.length - 1];
+                    const squadForSide =
+                      celTeamSide === "A" ? teamASquad : teamBSquad;
+                    const activeCel = selectedMatch.activeCelebration;
+                    const kindChips: Array<{
+                      value: MatchCelebrationKind;
+                      label: string;
+                    }> = [
+                      { value: "FIFTY", label: "50" },
+                      { value: "CENTURY", label: "100" },
+                      { value: "ONE_FIFTY", label: "150" },
+                      { value: "DOUBLE_CENTURY", label: "200" },
+                      { value: "WICKET", label: "W" },
+                      { value: "THREE_FOR", label: "3W" },
+                      { value: "FIVE_FOR", label: "5W" },
+                      { value: "MILESTONE_NOTE", label: "Custom" },
+                    ];
+                    return (
+                      <div className="space-y-3 rounded-xl border border-purple-500/40 bg-purple-950/15 p-3.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <span className="text-[11px] font-black uppercase tracking-wider text-purple-200">
+                              Trigger Celebration Banner (Auto-Expires in 1–2 Balls)
+                            </span>
+                            <p className="text-[10px] text-slate-400">
+                              Distinct from DRS. Expires cleanly after{" "}
+                              {celDismissAfterBalls} legal ball
+                              {celDismissAfterBalls === 1 ? "" : "s"} (or timeout in
+                              checkpoints mode).
+                            </p>
+                          </div>
+                          {activeCel && (
+                            <span className="rounded-full border border-purple-400/50 bg-purple-500/20 px-2.5 py-0.5 text-[10px] font-bold text-purple-100">
+                              Live: {activeCel.kind} • {activeCel.playerName} (
+                              {activeCel.dismissAfterBalls ?? 2}b TTL)
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {kindChips.map((chip) => (
+                            <button
+                              key={chip.value}
+                              type="button"
+                              onClick={() => setCelKind(chip.value)}
+                              className={`cursor-pointer rounded-lg border px-2.5 py-1 text-[11px] font-black transition ${
+                                celKind === chip.value
+                                  ? "border-purple-400 bg-purple-500 text-white"
+                                  : "border-slate-700 bg-slate-950 text-slate-300 hover:border-purple-400"
+                              }`}
+                            >
+                              {chip.label}
+                            </button>
+                          ))}
+                        </div>
+
+                        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-6">
+                          <div>
+                            <label className="text-[10px] font-semibold text-slate-400">
+                              Team
+                            </label>
+                            <div className="mt-1 grid grid-cols-2 gap-1 rounded-lg border border-slate-800 bg-slate-950 p-1 text-xs">
+                              <button
+                                type="button"
+                                onClick={() => setCelTeamSide("A")}
+                                className={`cursor-pointer rounded py-1 font-bold ${
+                                  celTeamSide === "A"
+                                    ? "bg-emerald-500 text-slate-950"
+                                    : "text-slate-300"
+                                }`}
+                              >
+                                {selectedMatch.teamACode}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setCelTeamSide("B")}
+                                className={`cursor-pointer rounded py-1 font-bold ${
+                                  celTeamSide === "B"
+                                    ? "bg-sky-500 text-slate-950"
+                                    : "text-slate-300"
+                                }`}
+                              >
+                                {selectedMatch.teamBCode}
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="lg:col-span-2">
+                            <label className="text-[10px] font-semibold text-slate-400">
+                              Player
+                            </label>
+                            <div className="mt-1 flex gap-1.5">
+                              <select
+                                aria-label="Pick celebration player"
+                                value={
+                                  squadForSide.some(
+                                    (p) => p.name === celPlayerName
+                                  )
+                                    ? celPlayerName
+                                    : ""
+                                }
+                                onChange={(e) => {
+                                  if (e.target.value) {
+                                    setCelPlayerName(e.target.value);
+                                  }
+                                }}
+                                className="w-1/2 rounded-lg border border-slate-800 bg-slate-950 px-2 py-1.5 text-xs text-white"
+                              >
+                                <option value="">-- Squad --</option>
+                                {squadForSide.map((p) => (
+                                  <option key={p.id} value={p.name}>
+                                    {p.name}
+                                  </option>
+                                ))}
+                              </select>
+                              <input
+                                type="text"
+                                placeholder="Or type player name"
+                                value={celPlayerName}
+                                onChange={(e) => setCelPlayerName(e.target.value)}
+                                className="w-1/2 rounded-lg border border-slate-800 bg-slate-950 px-2 py-1.5 text-xs text-white"
+                              />
+                            </div>
+                          </div>
+
+                          <div>
+                            <label className="text-[10px] font-semibold text-slate-400">
+                              Stat Line
+                            </label>
+                            <input
+                              type="text"
+                              placeholder="e.g. 52* (31) or 3-24"
+                              value={celStatLine}
+                              onChange={(e) => setCelStatLine(e.target.value)}
+                              className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="text-[10px] font-semibold text-slate-400">
+                              Over
+                            </label>
+                            <input
+                              type="text"
+                              placeholder={activeInn?.overs || "12.4"}
+                              value={celOver}
+                              onChange={(e) => setCelOver(e.target.value)}
+                              className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="text-[10px] font-semibold text-slate-400">
+                              Auto-Expire TTL
+                            </label>
+                            <div className="mt-1 grid grid-cols-2 gap-1 rounded-lg border border-slate-800 bg-slate-950 p-1 text-xs">
+                              <button
+                                type="button"
+                                onClick={() => setCelDismissAfterBalls(1)}
+                                className={`cursor-pointer rounded py-1 font-bold ${
+                                  celDismissAfterBalls === 1
+                                    ? "bg-purple-500 text-white"
+                                    : "text-slate-300"
+                                }`}
+                              >
+                                1 ball
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setCelDismissAfterBalls(2)}
+                                className={`cursor-pointer rounded py-1 font-bold ${
+                                  celDismissAfterBalls === 2
+                                    ? "bg-purple-500 text-white"
+                                    : "text-slate-300"
+                                }`}
+                              >
+                                2 balls
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <input
+                            type="text"
+                            placeholder="Optional subtext (e.g. 6x4, 2x6 • Strike Rate 167.7)"
+                            value={celSubtext}
+                            onChange={(e) => setCelSubtext(e.target.value)}
+                            className="min-w-[220px] flex-1 rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                          />
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={savingCelebration}
+                              onClick={() => void handleFireCelebration()}
+                              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-purple-500 px-3.5 py-1.5 text-xs font-black text-white hover:bg-purple-400 disabled:opacity-50"
+                            >
+                              {savingCelebration ? "Firing..." : "Fire Banner"}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={
+                                savingCelebration ||
+                                !selectedMatch.activeCelebration
+                              }
+                              onClick={() => void handleClearCelebration()}
+                              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs font-bold text-slate-300 hover:border-slate-500 disabled:opacity-40"
+                            >
+                              Clear Banner
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
+
+                  {/* Drawer 2: Active Substitutes & Log Catch Dropped Card */}
+                  {showFieldingDrawer && (() => {
                     const safeIdx = Math.min(
                       Math.max(0, liveInningsIndex),
                       Math.max(0, scoreInnings.length - 1)
@@ -5285,12 +5550,83 @@ export function AdminMatchesDeskClient() {
                       fieldingOptions,
                       substituteOptions,
                     } = getRosterOptionsForInnings(activeInnCode);
+                    const subPoolNames = substituteOptions.map((p) => p.name);
                     const dropSubPool = new Set([
-                      ...substituteOptions.map((s) => s.name.toLowerCase()),
+                      ...subPoolNames.map((s) => s.toLowerCase()),
                       ...activeSubstituteFielders.map((s) => s.toLowerCase()),
                     ]);
                     return (
                       <div className="space-y-3 rounded-xl border border-rose-500/30 bg-rose-950/10 p-3.5">
+                        {/* Active Substitutes on Field Strip */}
+                        <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/75 p-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-[10px] font-black uppercase tracking-wider text-amber-300">
+                              Active Substitutes on Field (
+                              {activeSubstituteFielders.length})
+                            </span>
+                            <span className="text-[10px] text-slate-400">
+                              Tap bench players or add a sub so they stay 1-click away
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {subPoolNames.map((name) => {
+                              const isOn = activeSubstituteFielders.some(
+                                (n) => n.toLowerCase() === name.toLowerCase()
+                              );
+                              return (
+                                <button
+                                  key={`sub-pill-${name}`}
+                                  type="button"
+                                  onClick={() =>
+                                    toggleActiveSubstituteFielder(name)
+                                  }
+                                  className={`cursor-pointer rounded-full border px-2.5 py-0.5 text-[11px] font-bold transition ${
+                                    isOn
+                                      ? "border-amber-400 bg-amber-500/25 text-amber-200"
+                                      : "border-slate-700 bg-slate-900 text-slate-400 hover:border-slate-500 hover:text-white"
+                                  }`}
+                                >
+                                  {name} {isOn ? "✓ (sub)" : "+ sub"}
+                                </button>
+                              );
+                            })}
+                            {activeSubstituteFielders
+                              .filter(
+                                (n) =>
+                                  !subPoolNames.some(
+                                    (sp) => sp.toLowerCase() === n.toLowerCase()
+                                  )
+                              )
+                              .map((customName) => (
+                                <button
+                                  key={`sub-custom-${customName}`}
+                                  type="button"
+                                  onClick={() =>
+                                    toggleActiveSubstituteFielder(customName)
+                                  }
+                                  className="cursor-pointer rounded-full border border-amber-400 bg-amber-500/25 px-2.5 py-0.5 text-[11px] font-bold text-amber-200"
+                                >
+                                  {customName} ✓ (sub)
+                                </button>
+                              ))}
+                          </div>
+                          <div className="flex flex-wrap gap-2">
+                            <input
+                              type="text"
+                              placeholder="Add unlisted substitute fielder..."
+                              value={subCustomInput}
+                              onChange={(e) => setSubCustomInput(e.target.value)}
+                              className="min-w-[180px] flex-1 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1 text-xs text-white"
+                            />
+                            <button
+                              type="button"
+                              onClick={addCustomSubstituteFielder}
+                              className="rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 py-1 text-[11px] font-bold text-amber-200 hover:bg-amber-500/25"
+                            >
+                              + Add Sub On Field
+                            </button>
+                          </div>
+                        </div>
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div>
                             <div className="text-xs font-black uppercase tracking-wider text-rose-300">
@@ -5500,90 +5836,322 @@ export function AdminMatchesDeskClient() {
                       </div>
                     );
                   })()}
-
-                  {/* Commentary Composer + Feed */}
-                  <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/75 p-3">
-                    <div className="text-[11px] font-black uppercase tracking-wider text-emerald-300">
-                      Live Commentary Feed ({commentaryFeed.length})
-                    </div>
-                    <div className="flex flex-wrap gap-2">
-                      <input
-                        type="text"
-                        placeholder="Over (14.3)"
-                        value={commOverInput}
-                        onChange={(e) => setCommOverInput(e.target.value)}
-                        className="w-20 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs font-mono text-white"
-                      />
-                      <select
-                        value={commKindInput}
-                        onChange={(e) =>
-                          setCommKindInput(
-                            e.target.value as MatchCommentaryKind
-                          )
-                        }
-                        className="rounded-lg border border-slate-800 bg-slate-900 px-2 py-1.5 text-xs text-amber-200"
-                      >
-                        <option value="ball">Ball</option>
-                        <option value="over">Over Summary</option>
-                        <option value="wicket">Wicket</option>
-                        <option value="milestone">Milestone</option>
-                        <option value="drs">DRS</option>
-                        <option value="note">Note</option>
-                      </select>
-                      <input
-                        type="text"
-                        placeholder="Write commentary line..."
-                        value={commTextInput}
-                        onChange={(e) => setCommTextInput(e.target.value)}
-                        className="min-w-[200px] flex-1 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
-                      />
-                      <button
-                        type="button"
-                        onClick={handleAddCommentaryEntry}
-                        className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-bold text-emerald-200 hover:bg-emerald-500/25"
-                      >
-                        <Plus className="h-3.5 w-3.5" />
-                        Add Line
-                      </button>
-                    </div>
-
-                    {commentaryFeed.length > 0 && (
-                      <div className="max-h-44 space-y-1.5 overflow-y-auto pt-1">
-                        {commentaryFeed.map((c, ci) => (
-                          <div
-                            key={c.id}
-                            className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-900/75 px-2.5 py-1.5 text-xs"
-                          >
-                            <div className="min-w-0">
-                              <span className="mr-2 font-mono font-black text-amber-300">
-                                {c.over}
-                              </span>
-                              <span className="mr-2 rounded bg-slate-800 px-1.5 py-0.5 text-[9px] font-bold uppercase text-slate-300">
-                                {c.kind}
-                              </span>
-                              <span className="text-slate-200">{c.text}</span>
-                            </div>
-                            <button
-                              type="button"
-                              aria-label="Remove commentary entry"
-                              onClick={() =>
-                                setCommentaryFeed((prev) =>
-                                  prev.filter((_, idx) => idx !== ci)
-                                )
-                              }
-                              className="shrink-0 text-slate-500 hover:text-rose-300"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
                 </div>
               )}
 
-              {/* Innings Editors */}
+              {/* STEP 3: MORE (SCORECARD & META) */}
+              {deskSubTab === "more" && (
+                <div className="space-y-5">
+                  {selectedMatch && (
+                    <div className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/75 p-4 sm:p-5">
+                      {/* Auto-Sync Scorecard Tables Bar (FOW / Powerplays / Partnerships) */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/75 px-3 py-2 text-[11px]">
+                        <div className="flex flex-wrap items-center gap-3">
+                          <span className="font-black uppercase tracking-wider text-slate-400">
+                            Auto-Sync Derived Tables:
+                          </span>
+                          <label className="inline-flex cursor-pointer items-center gap-1.5 font-semibold text-amber-200">
+                            <input
+                              type="checkbox"
+                              checked={autoSyncFow}
+                              onChange={(e) => setAutoSyncFow(e.target.checked)}
+                              className="h-3.5 w-3.5 accent-emerald-500"
+                            />
+                            FOW ({autoSyncFow ? "Auto" : "Manual"})
+                          </label>
+                          <label className="inline-flex cursor-pointer items-center gap-1.5 font-semibold text-emerald-200">
+                            <input
+                              type="checkbox"
+                              checked={autoSyncPowerplays}
+                              onChange={(e) =>
+                                setAutoSyncPowerplays(e.target.checked)
+                              }
+                              className="h-3.5 w-3.5 accent-emerald-500"
+                            />
+                            Powerplays ({autoSyncPowerplays ? "Auto" : "Manual"})
+                          </label>
+                          <label className="inline-flex cursor-pointer items-center gap-1.5 font-semibold text-purple-200">
+                            <input
+                              type="checkbox"
+                              checked={autoSyncPartnerships}
+                              onChange={(e) =>
+                                setAutoSyncPartnerships(e.target.checked)
+                              }
+                              className="h-3.5 w-3.5 accent-emerald-500"
+                            />
+                            Partnerships (
+                            {autoSyncPartnerships ? "Auto" : "Manual"})
+                          </label>
+                        </div>
+                        {scoreInnings.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAutoSyncFow(true);
+                              setAutoSyncPowerplays(true);
+                              setAutoSyncPartnerships(true);
+                              setScoreInnings((prev) =>
+                                prev.map((inn) =>
+                                  applyDerivedSectionsLocal(inn, {
+                                    fow: true,
+                                    powerplays: true,
+                                    partnerships: true,
+                                  })
+                                )
+                              );
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-bold text-emerald-200 hover:bg-emerald-500/25"
+                          >
+                            <RefreshCw className="h-3 w-3" />
+                            Sync All Now
+                          </button>
+                        )}
+                      </div>
+
+                      {/* DRS Reviews + Match Officials */}
+                      <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
+                        <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/75 p-3 lg:col-span-4">
+                          <div className="text-[11px] font-black uppercase tracking-wider text-amber-300">
+                            DRS Reviews Left
+                          </div>
+                          <div className="grid grid-cols-3 gap-2 text-xs">
+                            <div>
+                              <label className="text-[10px] text-slate-400">
+                                {selectedMatch.teamACode} Left
+                              </label>
+                              <input
+                                type="number"
+                                min={0}
+                                max={5}
+                                value={drsReviews.teamA}
+                                onChange={(e) =>
+                                  setDrsReviews((d) => ({
+                                    ...d,
+                                    teamA: Number(e.target.value) || 0,
+                                  }))
+                                }
+                                className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-center font-bold text-white"
+                              />
+                            </div>
+                            <div>
+                              <label className="text-[10px] text-slate-400">
+                                {selectedMatch.teamBCode} Left
+                              </label>
+                              <input
+                                type="number"
+                                min={0}
+                                max={5}
+                                value={drsReviews.teamB}
+                                onChange={(e) =>
+                                  setDrsReviews((d) => ({
+                                    ...d,
+                                    teamB: Number(e.target.value) || 0,
+                                  }))
+                                }
+                                className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-center font-bold text-white"
+                              />
+                            </div>
+                            <div>
+                              <label className="text-[10px] text-slate-400">
+                                Per Team
+                              </label>
+                              <input
+                                type="number"
+                                min={1}
+                                max={5}
+                                value={drsReviews.totalPerTeam ?? 2}
+                                onChange={(e) =>
+                                  setDrsReviews((d) => ({
+                                    ...d,
+                                    totalPerTeam: Number(e.target.value) || 2,
+                                  }))
+                                }
+                                className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-center text-slate-300"
+                              />
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 gap-2 rounded-xl border border-slate-800 bg-slate-950/75 p-3 sm:grid-cols-3 lg:col-span-8">
+                          <input
+                            type="text"
+                            placeholder="On-field Umpires..."
+                            value={matchOfficials.umpires ?? ""}
+                            onChange={(e) =>
+                              setMatchOfficials((o) => ({
+                                ...o,
+                                umpires: e.target.value,
+                              }))
+                            }
+                            className="rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                          />
+                          <input
+                            type="text"
+                            placeholder="TV Umpire..."
+                            value={matchOfficials.tvUmpire ?? ""}
+                            onChange={(e) =>
+                              setMatchOfficials((o) => ({
+                                ...o,
+                                tvUmpire: e.target.value,
+                              }))
+                            }
+                            className="rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                          />
+                          <input
+                            type="text"
+                            placeholder="Match Referee..."
+                            value={matchOfficials.referee ?? ""}
+                            onChange={(e) =>
+                              setMatchOfficials((o) => ({
+                                ...o,
+                                referee: e.target.value,
+                              }))
+                            }
+                            className="rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                          />
+                          <input
+                            type="text"
+                            placeholder="Pitch Report..."
+                            value={matchOfficials.pitchReport ?? ""}
+                            onChange={(e) =>
+                              setMatchOfficials((o) => ({
+                                ...o,
+                                pitchReport: e.target.value,
+                              }))
+                            }
+                            className="rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-white sm:col-span-2"
+                          />
+                          <input
+                            type="text"
+                            placeholder="Weather..."
+                            value={matchOfficials.weather ?? ""}
+                            onChange={(e) =>
+                              setMatchOfficials((o) => ({
+                                ...o,
+                                weather: e.target.value,
+                              }))
+                            }
+                            className="rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                          />
+                        </div>
+                      </div>
+
+                      {/* Commentary Composer + Feed */}
+                      <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/75 p-3">
+                        <div className="text-[11px] font-black uppercase tracking-wider text-emerald-300">
+                          Live Commentary Feed ({commentaryFeed.length})
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          <input
+                            type="text"
+                            placeholder="Over (14.3)"
+                            value={commOverInput}
+                            onChange={(e) => setCommOverInput(e.target.value)}
+                            className="w-20 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs font-mono text-white"
+                          />
+                          <select
+                            value={commKindInput}
+                            onChange={(e) =>
+                              setCommKindInput(
+                                e.target.value as MatchCommentaryKind
+                              )
+                            }
+                            className="rounded-lg border border-slate-800 bg-slate-900 px-2 py-1.5 text-xs text-amber-200"
+                          >
+                            <option value="ball">Ball</option>
+                            <option value="over">Over Summary</option>
+                            <option value="wicket">Wicket</option>
+                            <option value="milestone">Milestone</option>
+                            <option value="drs">DRS</option>
+                            <option value="note">Note</option>
+                          </select>
+                          <input
+                            type="text"
+                            placeholder="Write commentary line..."
+                            value={commTextInput}
+                            onChange={(e) => setCommTextInput(e.target.value)}
+                            className="min-w-[200px] flex-1 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                          />
+                          <button
+                            type="button"
+                            onClick={handleAddCommentaryEntry}
+                            className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-bold text-emerald-200 hover:bg-emerald-500/25"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                            Add Line
+                          </button>
+                        </div>
+
+                        {commentaryFeed.length > 0 && (
+                          <div className="max-h-44 space-y-1.5 overflow-y-auto pt-1">
+                            {commentaryFeed.map((c, ci) => (
+                              <div
+                                key={c.id}
+                                className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-900/75 px-2.5 py-1.5 text-xs"
+                              >
+                                <div className="min-w-0">
+                                  <span className="mr-2 font-mono font-black text-amber-300">
+                                    {c.over}
+                                  </span>
+                                  <span className="mr-2 rounded bg-slate-800 px-1.5 py-0.5 text-[9px] font-bold uppercase text-slate-300">
+                                    {c.kind}
+                                  </span>
+                                  <span className="text-slate-200">{c.text}</span>
+                                </div>
+                                <button
+                                  type="button"
+                                  aria-label="Remove commentary entry"
+                                  onClick={() =>
+                                    setCommentaryFeed((prev) =>
+                                      prev.filter((_, idx) => idx !== ci)
+                                    )
+                                  }
+                                  className="shrink-0 text-slate-500 hover:text-rose-300"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Add Innings + Save Snapshot */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-3">
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={() => handleAddInnings("A")}
+                            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-sky-400/40 bg-sky-500/15 px-3 py-1.5 text-xs font-bold text-sky-200 hover:bg-sky-500/25"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                            Add {selectedMatch.teamACode} Innings
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleAddInnings("B")}
+                            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-amber-400/40 bg-amber-500/15 px-3 py-1.5 text-xs font-bold text-amber-200 hover:bg-amber-500/25"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                            Add {selectedMatch.teamBCode} Innings
+                          </button>
+                        </div>
+
+                        <button
+                          type="submit"
+                          disabled={savingScorecard}
+                          className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-black text-slate-950 shadow-lg hover:bg-emerald-400 disabled:opacity-50"
+                        >
+                          <Save className="h-4 w-4" />
+                          {savingScorecard
+                            ? "Saving Snapshot..."
+                            : "Save Scorecard Snapshot"}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Innings Editors */}
               {scoreInnings.map((inn, innIdx) => {
                 const {
                   battingOptions,
@@ -5768,236 +6336,6 @@ export function AdminMatchesDeskClient() {
                     );
                   })()}
 
-                  {/* Log Catch Dropped Card */}
-                  {(() => {
-                    const safeIdx = Math.min(
-                      Math.max(0, liveInningsIndex),
-                      Math.max(0, scoreInnings.length - 1)
-                    );
-                    const activeInn = scoreInnings[safeIdx];
-                    const activeInnCode =
-                      activeInn?.battingTeamCode || selectedMatch.teamACode;
-                    const {
-                      battingOptions,
-                      fieldingOptions,
-                      substituteOptions,
-                    } = getRosterOptionsForInnings(activeInnCode);
-                    const dropSubPool = new Set([
-                      ...substituteOptions.map((s) => s.name.toLowerCase()),
-                      ...activeSubstituteFielders.map((s) => s.toLowerCase()),
-                    ]);
-                    return (
-                      <div className="space-y-3 rounded-xl border border-rose-500/30 bg-rose-950/10 p-3.5">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div>
-                            <div className="text-xs font-black uppercase tracking-wider text-rose-300">
-                              Log Catch Dropped ({droppedCatches.length})
-                            </div>
-                            <p className="text-[11px] text-slate-400">
-                              Record dropped chances (including substitute
-                              fielders) and push live commentary automatically.
-                            </p>
-                          </div>
-                          <button
-                            type="button"
-                            disabled={savingDropCatch}
-                            onClick={() => void handleLogDroppedCatch()}
-                            className="inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-xl bg-rose-500 px-3.5 py-1.5 text-xs font-black text-white hover:bg-rose-400 disabled:opacity-50"
-                          >
-                            <Plus className="h-3.5 w-3.5" />
-                            {savingDropCatch
-                              ? "Logging Drop..."
-                              : "Log Catch Dropped"}
-                          </button>
-                        </div>
-
-                        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
-                          <div className="space-y-1">
-                            <div className="flex items-center justify-between">
-                              <label className="text-[10px] font-semibold text-slate-400">
-                                Fielder *
-                              </label>
-                              <label className="inline-flex cursor-pointer items-center gap-1 text-[10px] font-bold text-amber-300">
-                                <input
-                                  type="checkbox"
-                                  checked={dropFielderIsSub}
-                                  onChange={(e) =>
-                                    setDropFielderIsSub(e.target.checked)
-                                  }
-                                  className="h-3 w-3 accent-amber-400"
-                                />
-                                Sub (sub)
-                              </label>
-                            </div>
-                            <select
-                              value={dropFielderName}
-                              onChange={(e) => {
-                                const val = e.target.value;
-                                setDropFielderName(val);
-                                setDropFielderIsSub(
-                                  dropSubPool.has(val.toLowerCase())
-                                );
-                              }}
-                              className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2 py-1.5 text-xs text-white"
-                            >
-                              <option value="">-- Select Fielder --</option>
-                              <optgroup label="Playing XI">
-                                {fieldingOptions.map((fp) => (
-                                  <option key={`dc-xi-${fp.id}`} value={fp.name}>
-                                    {fp.name}
-                                  </option>
-                                ))}
-                              </optgroup>
-                              {activeSubstituteFielders.length > 0 && (
-                                <optgroup label="Active Substitutes on Field">
-                                  {activeSubstituteFielders.map((n) => (
-                                    <option key={`dc-act-${n}`} value={n}>
-                                      {n} (sub)
-                                    </option>
-                                  ))}
-                                </optgroup>
-                              )}
-                              {substituteOptions.length > 0 && (
-                                <optgroup label="Substitute / Squad Pool">
-                                  {substituteOptions.map((sp) => (
-                                    <option
-                                      key={`dc-sub-${sp.id}`}
-                                      value={sp.name}
-                                    >
-                                      {sp.name} (sub)
-                                    </option>
-                                  ))}
-                                </optgroup>
-                              )}
-                            </select>
-                            <input
-                              type="text"
-                              placeholder="Or type fielder name..."
-                              value={dropFielderName}
-                              onChange={(e) =>
-                                setDropFielderName(e.target.value)
-                              }
-                              className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2 py-1 text-[11px] text-white"
-                            />
-                          </div>
-
-                          <div>
-                            <label className="text-[10px] font-semibold text-slate-400">
-                              Batter
-                            </label>
-                            <select
-                              value={
-                                dropBatterName || liveStrip.strikerName || ""
-                              }
-                              onChange={(e) =>
-                                setDropBatterName(e.target.value)
-                              }
-                              className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950 px-2 py-1.5 text-xs text-white"
-                            >
-                              <option value="">-- Striker --</option>
-                              {battingOptions.map((bp) => (
-                                <option key={`dc-b-${bp.id}`} value={bp.name}>
-                                  {bp.name}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-
-                          <div>
-                            <label className="text-[10px] font-semibold text-slate-400">
-                              Bowler
-                            </label>
-                            <select
-                              value={
-                                dropBowlerName || liveStrip.bowlerName || ""
-                              }
-                              onChange={(e) =>
-                                setDropBowlerName(e.target.value)
-                              }
-                              className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950 px-2 py-1.5 text-xs text-white"
-                            >
-                              <option value="">-- Bowler --</option>
-                              {fieldingOptions.map((fp) => (
-                                <option key={`dc-bw-${fp.id}`} value={fp.name}>
-                                  {fp.name}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-
-                          <div>
-                            <label className="text-[10px] font-semibold text-slate-400">
-                              Over
-                            </label>
-                            <input
-                              type="text"
-                              placeholder={
-                                activeInn?.overs || commOverInput || "14.3"
-                              }
-                              value={dropOver}
-                              onChange={(e) => setDropOver(e.target.value)}
-                              className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950 px-2 py-1.5 font-mono text-xs text-white"
-                            />
-                          </div>
-
-                          <div>
-                            <label className="text-[10px] font-semibold text-slate-400">
-                              Runs on Chance
-                            </label>
-                            <input
-                              type="number"
-                              min={0}
-                              max={6}
-                              value={dropRunsOnChance}
-                              onChange={(e) =>
-                                setDropRunsOnChance(Number(e.target.value) || 0)
-                              }
-                              className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950 px-2 py-1.5 text-center text-xs font-bold text-white"
-                            />
-                          </div>
-                        </div>
-
-                        {droppedCatches.length > 0 && (
-                          <div className="space-y-1.5 pt-1">
-                            {droppedCatches.map((dc) => (
-                              <div
-                                key={dc.id}
-                                className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/80 px-2.5 py-1.5 text-xs"
-                              >
-                                <div className="min-w-0">
-                                  <span className="mr-2 font-mono font-black text-rose-300">
-                                    {dc.over} ov
-                                  </span>
-                                  <span className="font-bold text-white">
-                                    {dc.fielderName}
-                                    {dc.isSubstitute ? " (sub)" : ""}
-                                  </span>{" "}
-                                  <span className="text-slate-400">
-                                    dropped {dc.batterName || "batter"}
-                                    {dc.bowlerName ? ` off ${dc.bowlerName}` : ""}
-                                    {dc.runsOnChance
-                                      ? ` (${dc.runsOnChance} run${dc.runsOnChance === 1 ? "" : "s"})`
-                                      : ""}
-                                  </span>
-                                </div>
-                                <button
-                                  type="button"
-                                  aria-label="Remove dropped catch"
-                                  onClick={() =>
-                                    void handleDeleteDroppedCatch(dc.id)
-                                  }
-                                  className="shrink-0 text-slate-500 hover:text-rose-300"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </button>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })()}
-
                   {/* Batting Rows */}
                   <div>
                     <div className="mb-2 flex items-center justify-between">
@@ -6022,15 +6360,14 @@ export function AdminMatchesDeskClient() {
                           b.status.trim().toLowerCase() !== "not out"
                             ? "caught"
                             : "not_out");
-                        const previewText =
-                          (b.dismissalText ?? "").trim() ||
-                          formatDismissalLine({
-                            dismissalType: b.dismissalType,
-                            dismissedByFielder: b.dismissedByFielder,
-                            dismissedByBowler: b.dismissedByBowler,
-                            dismissalText: b.dismissalText,
-                            status: b.status,
-                          });
+                        const previewText = formatDismissalDisplay({
+                          dismissalType: b.dismissalType,
+                          dismissedByFielder: b.dismissedByFielder,
+                          fielderIsSubstitute: b.fielderIsSubstitute,
+                          dismissedByBowler: b.dismissedByBowler,
+                          dismissalText: b.dismissalText,
+                          status: b.status,
+                        });
                         const hasBatterInOptions = battingOptions.some(
                           (p) => p.name === b.name
                         );
@@ -6283,6 +6620,7 @@ export function AdminMatchesDeskClient() {
                               )}
 
                               {(dType === "caught" ||
+                                dType === "caught_and_bowled" ||
                                 dType === "stumped" ||
                                 dType === "bowled" ||
                                 dType === "lbw" ||
@@ -6468,10 +6806,37 @@ export function AdminMatchesDeskClient() {
 
                   {/* Bowling Rows */}
                   <div>
-                    <div className="mb-2 flex items-center justify-between">
-                      <span className="text-xs font-bold text-sky-300">
-                        Bowling Snapshot ({inn.bowling.length})
-                      </span>
+                    <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-bold text-sky-300">
+                          Bowling Snapshot ({inn.bowling.length})
+                        </span>
+                        {inn.ballLog && inn.ballLog.length > 0 ? (
+                          <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+                            M/WM auto from ball log ({inn.ballLog.length} balls)
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setScoreInnings((prev) =>
+                                  prev.map((item, i) =>
+                                    i === innIdx
+                                      ? { ...item, ballLog: [] }
+                                      : item
+                                  )
+                                )
+                              }
+                              className="cursor-pointer underline decoration-emerald-400/60 hover:text-white"
+                              title="Clear ball log to enable manual M / WM override"
+                            >
+                              Override manually
+                            </button>
+                          </span>
+                        ) : (
+                          <span className="text-[10px] text-slate-400">
+                            Cols: O • M • WM • R • W • NB • WD • ECO
+                          </span>
+                        )}
+                      </div>
                       <button
                         type="button"
                         onClick={() => addBowlerRow(innIdx)}
@@ -6484,6 +6849,9 @@ export function AdminMatchesDeskClient() {
 
                     <div className="space-y-2">
                       {inn.bowling.map((bw, bowlIdx) => {
+                        const hasBallLog = Boolean(
+                          inn.ballLog && inn.ballLog.length > 0
+                        );
                         const hasBowlerOpt = fieldingOptions.some(
                           (p) => p.name === bw.name
                         );
@@ -6530,13 +6898,42 @@ export function AdminMatchesDeskClient() {
                             min={0}
                             aria-label="Maidens"
                             placeholder="M"
+                            title={
+                              hasBallLog
+                                ? "Auto-derived from live ball log"
+                                : "Maidens"
+                            }
+                            disabled={hasBallLog}
                             value={bw.maidens}
                             onChange={(e) =>
                               updateBowlerRow(innIdx, bowlIdx, {
                                 maidens: Number(e.target.value) || 0,
                               })
                             }
-                            className="rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-center text-xs text-white sm:col-span-1"
+                            className="rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-center text-xs text-white disabled:opacity-60 sm:col-span-1"
+                          />
+                          <input
+                            type="number"
+                            min={0}
+                            max={bw.maidens}
+                            aria-label="Wicket Maidens"
+                            placeholder="WM"
+                            title={
+                              hasBallLog
+                                ? "Auto-derived from live ball log"
+                                : "Wicket Maidens (manual override)"
+                            }
+                            disabled={hasBallLog}
+                            value={bw.wicketMaidens ?? 0}
+                            onChange={(e) =>
+                              updateBowlerRow(innIdx, bowlIdx, {
+                                wicketMaidens: Math.min(
+                                  bw.maidens,
+                                  Math.max(0, Number(e.target.value) || 0)
+                                ),
+                              })
+                            }
+                            className="rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-center text-xs text-amber-200 disabled:opacity-60 sm:col-span-1"
                           />
                           <input
                             type="number"
@@ -6590,7 +6987,7 @@ export function AdminMatchesDeskClient() {
                             }
                             className="rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-center text-xs text-white sm:col-span-1"
                           />
-                          <span className="text-center font-mono text-[11px] text-slate-400 sm:col-span-2">
+                          <span className="text-center font-mono text-[11px] text-slate-400 sm:col-span-1">
                             {computeBowlerEconomy(bw.runs, bw.overs)}
                           </span>
                           <button
@@ -7103,6 +7500,8 @@ export function AdminMatchesDeskClient() {
                 </div>
                 );
               })}
+                </div>
+              )}
             </form>
           )}
         </div>

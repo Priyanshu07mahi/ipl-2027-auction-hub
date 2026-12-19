@@ -7,6 +7,7 @@ export type CricketGender = "MEN" | "WOMEN";
 export type DismissalType =
   | "not_out"
   | "caught"
+  | "caught_and_bowled"
   | "bowled"
   | "lbw"
   | "stumped"
@@ -35,10 +36,27 @@ export interface MatchBowlerLine {
   name: string;
   overs: string;
   maidens: number;
+  wicketMaidens?: number;
   runs: number;
   wickets: number;
   noBalls?: number;
   wides?: number;
+}
+
+export interface MatchOverBallLog {
+  id: string;
+  overNumber: number;
+  bowlerName: string;
+  deliveryKind: LiveDeliveryKind;
+  isLegalBall: boolean;
+  batRuns: number;
+  wides: number;
+  noBalls: number;
+  byes: number;
+  legByes: number;
+  penalty?: number;
+  isWicket?: boolean;
+  dismissalType?: DismissalType;
 }
 
 export interface MatchExtras {
@@ -97,6 +115,7 @@ export interface MatchInningsSnapshot {
   partnerships?: MatchPartnershipEntry[];
   batting: MatchBatterLine[];
   bowling: MatchBowlerLine[];
+  ballLog?: MatchOverBallLog[];
 }
 
 export interface MatchSquadMember {
@@ -230,6 +249,31 @@ export interface MatchDrsReviewEvent {
   note?: string;
 }
 
+export type MatchCelebrationKind =
+  | "FIFTY"
+  | "CENTURY"
+  | "ONE_FIFTY"
+  | "DOUBLE_CENTURY"
+  | "WICKET"
+  | "THREE_FOR"
+  | "FIVE_FOR"
+  | "MILESTONE_NOTE";
+
+export interface MatchCelebrationEvent {
+  id: string;
+  key: string;
+  kind: MatchCelebrationKind;
+  teamSide: "A" | "B";
+  playerName: string;
+  statLine: string;
+  over?: string;
+  subtext?: string;
+  triggeredAtMs: number;
+  triggeredAtLegalBalls?: number;
+  dismissAfterBalls?: number;
+  expiresAtMs?: number;
+}
+
 export interface MatchOfficialsInfo {
   umpires?: string;
   tvUmpire?: string;
@@ -285,6 +329,8 @@ export interface CricketMatchDoc {
   drsReviews?: MatchDrsReviews;
   activeDrs?: MatchDrsReviewEvent | null;
   drsHistory?: MatchDrsReviewEvent[];
+  activeCelebration?: MatchCelebrationEvent | null;
+  celebrationHistory?: MatchCelebrationEvent[];
   activeSubstituteFielders?: string[];
   droppedCatches?: MatchDroppedCatchEvent[];
   matchOfficials?: MatchOfficialsInfo;
