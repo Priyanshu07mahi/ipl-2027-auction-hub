@@ -32,6 +32,7 @@ import {
 import { db, isFirebaseConfigured } from "@/lib/firebase";
 import {
   buildMatchComparisonGraphs,
+  buildMatchPlayerAvatarLookup,
   buildProjectedScoreLadder,
   computeBatterStrikeRate,
   computeBowlerEconomy,
@@ -48,6 +49,7 @@ import {
   getFormatProjectionConfig,
   getMatchSeriesSlug,
   getMaxInningsOvers,
+  getPlayerInitials,
   isIndiaCricketMatch,
   isSameCricketer,
   mergeCommentaryFeed,
@@ -976,6 +978,52 @@ function MatchGraphsSection({ match }: { match: CricketMatchDoc }) {
   );
 }
 
+function MatchPlayerAvatar({
+  name,
+  avatarUrl,
+  tone = "sky",
+  sizeClass = "h-7 w-7 text-[10px]",
+}: {
+  name?: string;
+  avatarUrl?: string;
+  tone?: "emerald" | "sky" | "amber" | "rose" | "slate";
+  sizeClass?: string;
+}) {
+  const [errSrc, setErrSrc] = useState<string | null>(null);
+  const trimmed = avatarUrl?.trim();
+  const initials = getPlayerInitials(name);
+  const toneClass =
+    tone === "emerald"
+      ? "border-emerald-400/50 bg-emerald-500/20 text-emerald-100"
+      : tone === "amber"
+        ? "border-amber-400/50 bg-amber-500/20 text-amber-100"
+        : tone === "rose"
+          ? "border-rose-400/50 bg-rose-500/20 text-rose-100"
+          : tone === "slate"
+            ? "border-slate-600 bg-slate-800 text-slate-200"
+            : "border-sky-400/50 bg-sky-500/20 text-sky-100";
+
+  if (trimmed && errSrc !== trimmed) {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={trimmed}
+        alt={name || "Player"}
+        onError={() => setErrSrc(trimmed)}
+        className={`${sizeClass} shrink-0 rounded-full border border-slate-600/80 bg-slate-900 object-cover object-top`}
+      />
+    );
+  }
+  return (
+    <span
+      className={`inline-flex ${sizeClass} shrink-0 items-center justify-center rounded-full border font-black ${toneClass}`}
+      aria-hidden="true"
+    >
+      {initials}
+    </span>
+  );
+}
+
 function MatchTeamLogo({
   code,
   logoUrl,
@@ -1885,6 +1933,8 @@ export function MatchDetailClient() {
     }
   }
 
+  const playerAvatars = buildMatchPlayerAvatarLookup(match);
+
   const leadershipRoleByName = new Map<
     string,
     { isCaptain?: boolean; isWicketkeeper?: boolean }
@@ -2539,67 +2589,91 @@ export function MatchDetailClient() {
                   ) : (
                     <div className="mt-3 space-y-3">
                       <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                        <div className="rounded-xl border border-emerald-500/30 bg-emerald-950/20 p-3">
-                          <div className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-300">
-                            Striker *
-                          </div>
-                          <div className="mt-0.5 flex items-baseline justify-between gap-2">
-                            <span className="truncate text-sm font-black text-white">
-                              {strip?.strikerName || "—"}
-                            </span>
-                            {strikerStats && (
-                              <span className="shrink-0 font-mono text-xs font-extrabold text-emerald-200">
-                                {strikerStats.runs}({strikerStats.balls})
+                        <div className="flex items-center gap-2.5 rounded-xl border border-emerald-500/30 bg-emerald-950/20 p-3">
+                          <MatchPlayerAvatar
+                            name={strip?.strikerName}
+                            avatarUrl={playerAvatars.resolve(strip?.strikerName)}
+                            tone="emerald"
+                            sizeClass="h-9 w-9 text-[11px]"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-300">
+                              Striker *
+                            </div>
+                            <div className="mt-0.5 flex items-baseline justify-between gap-2">
+                              <span className="truncate text-sm font-black text-white">
+                                {strip?.strikerName || "—"}
                               </span>
-                            )}
-                          </div>
-                        </div>
-                        <div className="rounded-xl border border-slate-800 bg-slate-950/75 p-3">
-                          <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
-                            Non-Striker
-                          </div>
-                          <div className="mt-0.5 flex items-baseline justify-between gap-2">
-                            <span className="truncate text-sm font-bold text-slate-200">
-                              {strip?.nonStrikerName || "—"}
-                            </span>
-                            {nonStrikerStats && (
-                              <span className="shrink-0 font-mono text-xs font-bold text-slate-300">
-                                {nonStrikerStats.runs}({nonStrikerStats.balls})
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                        <div className="rounded-xl border border-sky-500/30 bg-sky-950/20 p-3">
-                          <div className="text-[10px] font-extrabold uppercase tracking-wider text-sky-300">
-                            Bowling
-                          </div>
-                          <div className="mt-0.5 flex items-baseline justify-between gap-2">
-                            <span className="truncate text-sm font-black text-white">
-                              {strip?.bowlerName || "—"}
-                            </span>
-                            {bowlerStats && (
-                              <div className="flex shrink-0 items-center gap-1.5 font-mono text-xs font-extrabold text-sky-200">
-                                <span>
-                                  {bowlerStats.wickets}-{bowlerStats.runs} (
-                                  {bowlerStats.overs})
+                              {strikerStats && (
+                                <span className="shrink-0 font-mono text-xs font-extrabold text-emerald-200">
+                                  {strikerStats.runs}({strikerStats.balls})
                                 </span>
-                                {bowlerStats.maidens > 0 && (
-                                  <span className="text-[11px] font-bold text-slate-300">
-                                    {bowlerStats.maidens}M
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2.5 rounded-xl border border-slate-800 bg-slate-950/75 p-3">
+                          <MatchPlayerAvatar
+                            name={strip?.nonStrikerName}
+                            avatarUrl={playerAvatars.resolve(strip?.nonStrikerName)}
+                            tone="slate"
+                            sizeClass="h-9 w-9 text-[11px]"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                              Non-Striker
+                            </div>
+                            <div className="mt-0.5 flex items-baseline justify-between gap-2">
+                              <span className="truncate text-sm font-bold text-slate-200">
+                                {strip?.nonStrikerName || "—"}
+                              </span>
+                              {nonStrikerStats && (
+                                <span className="shrink-0 font-mono text-xs font-bold text-slate-300">
+                                  {nonStrikerStats.runs}({nonStrikerStats.balls})
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2.5 rounded-xl border border-sky-500/30 bg-sky-950/20 p-3">
+                          <MatchPlayerAvatar
+                            name={strip?.bowlerName}
+                            avatarUrl={playerAvatars.resolve(strip?.bowlerName)}
+                            tone="sky"
+                            sizeClass="h-9 w-9 text-[11px]"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="text-[10px] font-extrabold uppercase tracking-wider text-sky-300">
+                              Bowling
+                            </div>
+                            <div className="mt-0.5 flex items-baseline justify-between gap-2">
+                              <span className="truncate text-sm font-black text-white">
+                                {strip?.bowlerName || "—"}
+                              </span>
+                              {bowlerStats && (
+                                <div className="flex shrink-0 items-center gap-1.5 font-mono text-xs font-extrabold text-sky-200">
+                                  <span>
+                                    {bowlerStats.wickets}-{bowlerStats.runs} (
+                                    {bowlerStats.overs})
                                   </span>
-                                )}
-                                {(bowlerStats.wicketMaidens ?? 0) > 0 && (
-                                  <span
-                                    title={`${bowlerStats.wicketMaidens} wicket maiden${bowlerStats.wicketMaidens === 1 ? "" : "s"}`}
-                                    className="inline-flex items-center rounded bg-amber-500/20 px-1 py-0.5 text-[9px] font-black uppercase text-amber-300 ring-1 ring-amber-400/35"
-                                  >
-                                    {(bowlerStats.wicketMaidens ?? 0) > 1
-                                      ? `${bowlerStats.wicketMaidens}WM`
-                                      : "WM"}
-                                  </span>
-                                )}
-                              </div>
-                            )}
+                                  {bowlerStats.maidens > 0 && (
+                                    <span className="text-[11px] font-bold text-slate-300">
+                                      {bowlerStats.maidens}M
+                                    </span>
+                                  )}
+                                  {(bowlerStats.wicketMaidens ?? 0) > 0 && (
+                                    <span
+                                      title={`${bowlerStats.wicketMaidens} wicket maiden${bowlerStats.wicketMaidens === 1 ? "" : "s"}`}
+                                      className="inline-flex items-center rounded bg-amber-500/20 px-1 py-0.5 text-[9px] font-black uppercase text-amber-300 ring-1 ring-amber-400/35"
+                                    >
+                                      {(bowlerStats.wicketMaidens ?? 0) > 1
+                                        ? `${bowlerStats.wicketMaidens}WM`
+                                        : "WM"}
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+                            </div>
                           </div>
                         </div>
                       </div>
@@ -2952,6 +3026,13 @@ export function MatchDetailClient() {
                               : item.kind === "drs"
                                 ? "border-sky-500/45 bg-sky-500/20 text-sky-200"
                                 : "border-slate-700 bg-slate-900 text-slate-300";
+                        const isHighlightEvent =
+                          item.kind === "wicket" ||
+                          item.kind === "drs" ||
+                          item.kind === "milestone";
+                        const mentionedPlayer = isHighlightEvent
+                          ? playerAvatars.findMentioned(item.text)
+                          : null;
                         return (
                           <div
                             key={`${item.id}-${item.over}`}
@@ -2973,6 +3054,25 @@ export function MatchDetailClient() {
                             </div>
                             <div className="min-w-0 flex-1 space-y-1">
                               <div className="flex flex-wrap items-center gap-1.5">
+                                {mentionedPlayer && (
+                                  <span
+                                    className={`inline-flex items-center gap-1 rounded-full border py-0.5 pl-0.5 pr-2 text-[9px] font-extrabold ${kindBadge}`}
+                                  >
+                                    <MatchPlayerAvatar
+                                      name={mentionedPlayer.name}
+                                      avatarUrl={mentionedPlayer.avatarUrl}
+                                      tone={
+                                        item.kind === "wicket"
+                                          ? "rose"
+                                          : item.kind === "milestone"
+                                            ? "amber"
+                                            : "sky"
+                                      }
+                                      sizeClass="h-4 w-4 text-[7px]"
+                                    />
+                                    <span>{mentionedPlayer.name}</span>
+                                  </span>
+                                )}
                                 <span
                                   className={`rounded-full px-2 py-0 text-[9px] font-extrabold ${
                                     item.isExternal
@@ -3345,16 +3445,29 @@ export function MatchDetailClient() {
                                           className="hover:bg-slate-800/35"
                                         >
                                           <td className="px-2 py-2.5">
-                                            <div className="whitespace-nowrap font-bold text-sky-300">
-                                              {b.name}
-                                              {tagParts ? (
-                                                <span className="ml-1 text-[11px] font-semibold text-amber-300">
-                                                  ({tagParts})
-                                                </span>
-                                              ) : null}
-                                            </div>
-                                            <div className="mt-0.5 text-[11px] text-slate-400">
-                                              {dismissalDisplay}
+                                            <div className="flex items-center gap-2">
+                                              <MatchPlayerAvatar
+                                                name={b.name}
+                                                avatarUrl={playerAvatars.resolve(
+                                                  b.name,
+                                                  b.playerId
+                                                )}
+                                                tone="sky"
+                                                sizeClass="h-6 w-6 text-[9px]"
+                                              />
+                                              <div className="min-w-0">
+                                                <div className="whitespace-nowrap font-bold text-sky-300">
+                                                  {b.name}
+                                                  {tagParts ? (
+                                                    <span className="ml-1 text-[11px] font-semibold text-amber-300">
+                                                      ({tagParts})
+                                                    </span>
+                                                  ) : null}
+                                                </div>
+                                                <div className="mt-0.5 text-[11px] text-slate-400">
+                                                  {dismissalDisplay}
+                                                </div>
+                                              </div>
                                             </div>
                                           </td>
                                           <td className="px-2 py-2.5 text-right font-black tabular-nums text-white">
@@ -3474,7 +3587,18 @@ export function MatchDetailClient() {
                                         className="hover:bg-slate-800/35"
                                       >
                                         <td className="whitespace-nowrap px-2 py-2.5 font-bold text-sky-300">
-                                          {bw.name}
+                                          <div className="flex items-center gap-2">
+                                            <MatchPlayerAvatar
+                                              name={bw.name}
+                                              avatarUrl={playerAvatars.resolve(
+                                                bw.name,
+                                                bw.id
+                                              )}
+                                              tone="amber"
+                                              sizeClass="h-6 w-6 text-[9px]"
+                                            />
+                                            <span>{bw.name}</span>
+                                          </div>
                                         </td>
                                         <td className="px-2 py-2.5 text-right tabular-nums text-slate-300">
                                           {bw.overs}
@@ -3676,12 +3800,22 @@ export function MatchDetailClient() {
                                         key={`${pt.batter1Name}-${pt.batter2Name}-${idx}`}
                                         className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 px-3 py-2.5 text-xs"
                                       >
-                                        <div className="min-w-0 text-left">
-                                          <div className="truncate font-bold text-sky-300">
-                                            {pt.batter1Name}
-                                          </div>
-                                          <div className="font-mono text-[11px] text-slate-300">
-                                            {pt.batter1Runs}({pt.batter1Balls})
+                                        <div className="flex min-w-0 items-center gap-1.5 text-left sm:gap-2">
+                                          <MatchPlayerAvatar
+                                            name={pt.batter1Name}
+                                            avatarUrl={playerAvatars.resolve(
+                                              pt.batter1Name
+                                            )}
+                                            tone="emerald"
+                                            sizeClass="h-6 w-6 text-[9px] sm:h-7 sm:w-7"
+                                          />
+                                          <div className="min-w-0">
+                                            <div className="truncate font-bold text-sky-300">
+                                              {pt.batter1Name}
+                                            </div>
+                                            <div className="font-mono text-[11px] text-slate-300">
+                                              {pt.batter1Runs}({pt.batter1Balls})
+                                            </div>
                                           </div>
                                         </div>
 
@@ -3712,13 +3846,23 @@ export function MatchDetailClient() {
                                           </div>
                                         </div>
 
-                                        <div className="min-w-0 text-right">
-                                          <div className="truncate font-bold text-sky-300">
-                                            {pt.batter2Name}
+                                        <div className="flex min-w-0 items-center justify-end gap-1.5 text-right sm:gap-2">
+                                          <div className="min-w-0">
+                                            <div className="truncate font-bold text-sky-300">
+                                              {pt.batter2Name}
+                                            </div>
+                                            <div className="font-mono text-[11px] text-slate-300">
+                                              {pt.batter2Runs}({pt.batter2Balls})
+                                            </div>
                                           </div>
-                                          <div className="font-mono text-[11px] text-slate-300">
-                                            {pt.batter2Runs}({pt.batter2Balls})
-                                          </div>
+                                          <MatchPlayerAvatar
+                                            name={pt.batter2Name}
+                                            avatarUrl={playerAvatars.resolve(
+                                              pt.batter2Name
+                                            )}
+                                            tone="sky"
+                                            sizeClass="h-6 w-6 text-[9px] sm:h-7 sm:w-7"
+                                          />
                                         </div>
                                       </div>
                                     );

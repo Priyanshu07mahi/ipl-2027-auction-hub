@@ -5,7 +5,9 @@ import { Radio, Sparkles, Wallet, X } from "lucide-react";
 import { collection, onSnapshot, orderBy, query } from "firebase/firestore";
 import { db, isFirebaseConfigured } from "@/lib/firebase";
 import {
+  buildMatchPlayerAvatarLookup,
   computeSecondInningsChaseMetrics,
+  getPlayerInitials,
   mergeCommentaryFeed,
   OFFICIAL_SEEDED_CRICKET_MATCHES,
   resolveEffectiveMatchStatus,
@@ -35,6 +37,45 @@ function kindPillClasses(kind: MergedCommentaryItem["kind"]): string {
   }
 }
 
+function WalletPlayerBadge({
+  name,
+  avatarUrl,
+  kind,
+}: {
+  name: string;
+  avatarUrl?: string;
+  kind: MergedCommentaryItem["kind"];
+}) {
+  const [errSrc, setErrSrc] = useState<string | null>(null);
+  const trimmed = avatarUrl?.trim();
+  const badgeClass =
+    kind === "wicket"
+      ? "border-rose-500/45 bg-rose-500/20 text-rose-200"
+      : kind === "milestone"
+        ? "border-amber-500/45 bg-amber-500/20 text-amber-200"
+        : "border-sky-500/45 bg-sky-500/20 text-sky-200";
+  return (
+    <span
+      className={`inline-flex items-center gap-1 rounded-full border py-0.5 pl-0.5 pr-2 text-[9px] font-extrabold ${badgeClass}`}
+    >
+      {trimmed && errSrc !== trimmed ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={trimmed}
+          alt={name}
+          onError={() => setErrSrc(trimmed)}
+          className="h-4 w-4 shrink-0 rounded-full object-cover object-top"
+        />
+      ) : (
+        <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-slate-800 text-[7px] font-black text-slate-200">
+          {getPlayerInitials(name)}
+        </span>
+      )}
+      <span className="max-w-[110px] truncate">{name}</span>
+    </span>
+  );
+}
+
 export function LiveCommentaryWalletPanel({
   match,
   matches,
@@ -51,6 +92,11 @@ export function LiveCommentaryWalletPanel({
   onClose?: () => void;
 }) {
   const [filter, setFilter] = useState<CommentaryWalletFilter>("all");
+
+  const playerAvatars = useMemo(
+    () => buildMatchPlayerAvatarLookup(match),
+    [match]
+  );
 
   const visibleInnings = useMemo(() => {
     if (!match) return [];
@@ -271,8 +317,15 @@ export function LiveCommentaryWalletPanel({
               : `No ${filter === "all" ? "" : `${filter} `}commentary entries recorded yet.`}
           </div>
         ) : (
-          filteredItems.map((item) =>
-            item.kind === "over_summary" ? (
+          filteredItems.map((item) => {
+            const isHighlight =
+              item.kind === "wicket" ||
+              item.kind === "drs" ||
+              item.kind === "milestone";
+            const mentionedPlayer = isHighlight
+              ? playerAvatars.findMentioned(item.text)
+              : null;
+            return item.kind === "over_summary" ? (
               <div
                 key={`${item.id}-${item.over}`}
                 className="rounded-xl border border-amber-500/45 bg-gradient-to-r from-amber-950/45 via-slate-900/95 to-indigo-950/40 px-3 py-2.5 text-xs shadow-sm"
@@ -321,6 +374,13 @@ export function LiveCommentaryWalletPanel({
                     >
                       {item.kind}
                     </span>
+                    {mentionedPlayer && (
+                      <WalletPlayerBadge
+                        name={mentionedPlayer.name}
+                        avatarUrl={mentionedPlayer.avatarUrl}
+                        kind={item.kind}
+                      />
+                    )}
                     <span className="rounded border border-slate-800 bg-slate-900 px-1.5 py-0.5 text-[9px] font-bold text-slate-400">
                       Inn {item.inningsIndex + 1}
                     </span>
@@ -338,8 +398,8 @@ export function LiveCommentaryWalletPanel({
                 </div>
                 <p className="leading-relaxed text-slate-200">{item.text}</p>
               </div>
-            )
-          )
+            );
+          })
         )}
       </div>
     </div>

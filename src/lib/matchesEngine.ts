@@ -51,6 +51,94 @@ import {
   ThirdUmpireVerdict,
 } from "@/types/matches";
 
+export function getPlayerInitials(name?: string): string {
+  const parts = (name ?? "")
+    .replace(/\([^)]*\)/g, " ")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (parts.length === 0) return "?";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+export interface MatchPlayerAvatarLookup {
+  resolve: (name?: string, id?: string) => string | undefined;
+  findMentioned: (text?: string) => { name: string; avatarUrl?: string } | null;
+  entries: Array<{ id?: string; name: string; avatarUrl: string }>;
+}
+
+/** Build a name/ID-normalized avatar resolver from a match's squad & announcement pools. */
+export function buildMatchPlayerAvatarLookup(
+  match?: Pick<
+    CricketMatchDoc,
+    "teamASquad" | "teamASquadPool" | "teamBSquad" | "teamBSquadPool"
+  > | null
+): MatchPlayerAvatarLookup {
+  const byId = new Map<string, string>();
+  const byLowerName = new Map<string, string>();
+  const entries: Array<{ id?: string; name: string; avatarUrl: string }> = [];
+
+  if (!match) {
+    return {
+      resolve: () => undefined,
+      findMentioned: () => null,
+      entries,
+    };
+  }
+
+  const pools = [
+    ...(match.teamASquadPool ?? []),
+    ...(match.teamASquad ?? []),
+    ...(match.teamBSquadPool ?? []),
+    ...(match.teamBSquad ?? []),
+  ];
+
+  for (const member of pools) {
+    const url = member.avatarUrl?.trim();
+    const name = member.name?.trim();
+    if (!url || !name) continue;
+    if (member.id && !byId.has(member.id)) {
+      byId.set(member.id, url);
+    }
+    const lower = name.toLowerCase();
+    if (!byLowerName.has(lower)) {
+      byLowerName.set(lower, url);
+      entries.push({ id: member.id, name, avatarUrl: url });
+    }
+  }
+
+  const resolve = (name?: string, id?: string): string | undefined => {
+    if (id && byId.has(id)) return byId.get(id);
+    const clean = (name ?? "").trim();
+    if (!clean) return undefined;
+    const exact = byLowerName.get(clean.toLowerCase());
+    if (exact) return exact;
+    const matched = entries.find((e) => isSameCricketer(e.name, clean));
+    return matched?.avatarUrl;
+  };
+
+  // Sort longest names first so full names match before shorter prefixes
+  const sortedForMatch = [...entries].sort(
+    (a, b) => b.name.length - a.name.length
+  );
+
+  const findMentioned = (
+    text?: string
+  ): { name: string; avatarUrl?: string } | null => {
+    const lower = (text ?? "").toLowerCase();
+    if (!lower) return null;
+    for (const entry of sortedForMatch) {
+      if (entry.name.length >= 3 && lower.includes(entry.name.toLowerCase())) {
+        return { name: entry.name, avatarUrl: entry.avatarUrl };
+      }
+    }
+    return null;
+  };
+
+  return { resolve, findMentioned, entries };
+}
+
 export function formatFielderDismissalLabel(
   fielderName: string,
   isSubstitute?: boolean
