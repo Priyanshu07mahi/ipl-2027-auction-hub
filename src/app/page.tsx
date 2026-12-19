@@ -23,9 +23,14 @@ import {
 } from "firebase/firestore";
 import { db, isFirebaseConfigured } from "@/lib/firebase";
 import {
+  buildMatchPlayerAvatarLookup,
   getMatchSeriesSlug,
+  getPlayerInitials,
   isCompletedMatchWithinHomeWindow,
   isIndiaCricketMatch,
+  isMatchWinnerBannerVisible,
+  isSeriesFinaleMatch,
+  isSeriesWinnerBannerVisible,
   OFFICIAL_SEEDED_CRICKET_MATCHES,
   resolveEffectiveMatchStatus,
 } from "@/lib/matchesEngine";
@@ -413,6 +418,208 @@ export default function HomePage() {
 
       {/* 2. Shared Active Trade Spotlight Banner */}
       <TradeSpotlightBanner banner={tradeBanner} nowMs={nowMs} />
+
+      {/* 2B. Time-Limited Match Winner (12h) & Series Winner (24h) Banners */}
+      {(() => {
+        const seriesWinnerMatches = effectiveMatches.filter((m) =>
+          isSeriesWinnerBannerVisible(m, nowMs, effectiveMatches)
+        );
+        const seriesWinnerIds = new Set(seriesWinnerMatches.map((m) => m.id));
+        const matchWinnerMatches = effectiveMatches.filter(
+          (m) =>
+            !seriesWinnerIds.has(m.id) &&
+            isMatchWinnerBannerVisible(m, nowMs)
+        );
+
+        if (
+          seriesWinnerMatches.length === 0 &&
+          matchWinnerMatches.length === 0
+        ) {
+          return null;
+        }
+
+        const renderAwardPill = (
+          label: string,
+          name: string,
+          teamCode: string | undefined,
+          avatarUrl: string | undefined,
+          contrib: string | undefined,
+          tone: "amber" | "indigo"
+        ) => (
+          <div
+            className={`flex items-center gap-2.5 rounded-xl border p-2.5 text-xs ${
+              tone === "amber"
+                ? "border-amber-500/35 bg-amber-950/25"
+                : "border-indigo-400/40 bg-indigo-950/30"
+            }`}
+          >
+            {avatarUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={avatarUrl}
+                alt={name}
+                className={`h-10 w-10 shrink-0 rounded-full border bg-slate-900 object-cover object-top ${
+                  tone === "amber" ? "border-amber-400/60" : "border-indigo-400/60"
+                }`}
+              />
+            ) : (
+              <span
+                className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border text-[11px] font-black ${
+                  tone === "amber"
+                    ? "border-amber-400/50 bg-amber-500/20 text-amber-100"
+                    : "border-indigo-400/50 bg-indigo-500/20 text-indigo-100"
+                }`}
+              >
+                {getPlayerInitials(name)}
+              </span>
+            )}
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span
+                  className={`text-[9px] font-black uppercase tracking-wider ${
+                    tone === "amber" ? "text-amber-300" : "text-indigo-200"
+                  }`}
+                >
+                  {label}
+                </span>
+                {teamCode && (
+                  <span className="rounded bg-slate-900 px-1 py-0 font-mono text-[9px] font-bold text-slate-300">
+                    {teamCode}
+                  </span>
+                )}
+              </div>
+              <div className="truncate font-black text-white">{name}</div>
+              {contrib && (
+                <div className="truncate text-[11px] text-slate-200/90">
+                  {contrib}
+                </div>
+              )}
+            </div>
+          </div>
+        );
+
+        return (
+          <div className="mb-6 space-y-3">
+            {seriesWinnerMatches.map((m) => {
+              const avatars = buildMatchPlayerAvatarLookup(m);
+              const motmName =
+                m.manOfTheMatch?.name?.trim() ||
+                m.playerOfTheMatch?.trim() ||
+                "";
+              const potsName =
+                m.manOfTheSeries?.name?.trim() ||
+                m.playerOfTheSeries?.trim() ||
+                "";
+              const isFinale = isSeriesFinaleMatch(m, effectiveMatches);
+              return (
+                <Link
+                  key={`series-win-${m.id}`}
+                  href={`/matches/${m.id}`}
+                  className="block rounded-2xl border border-indigo-400/50 bg-gradient-to-r from-indigo-950/65 via-slate-900/95 to-emerald-950/45 p-4 shadow-[0_0_24px_rgba(99,102,241,0.18)] transition hover:border-indigo-300"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="inline-flex items-center gap-1 rounded bg-indigo-400 px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-slate-950">
+                        <Trophy className="h-3 w-3" />
+                        Series Winner
+                      </span>
+                      <span className="text-xs font-bold text-indigo-200">
+                        {m.seriesName} • {m.matchTitle}
+                      </span>
+                    </div>
+                    <span className="font-mono text-[10px] font-bold text-emerald-300">
+                      {m.teamACode} vs {m.teamBCode}
+                    </span>
+                  </div>
+                  {(m.resultSummary || m.liveStrip?.completedMatchSummary) && (
+                    <p className="mt-1.5 text-sm font-black text-white sm:text-base">
+                      {m.resultSummary || m.liveStrip?.completedMatchSummary}
+                    </p>
+                  )}
+                  {(motmName || (isFinale && potsName)) && (
+                    <div
+                      className={`mt-3 grid grid-cols-1 gap-2.5 ${
+                        motmName && isFinale && potsName
+                          ? "sm:grid-cols-2"
+                          : ""
+                      }`}
+                    >
+                      {motmName &&
+                        renderAwardPill(
+                          "Man of the Match",
+                          motmName,
+                          m.manOfTheMatch?.teamCode,
+                          m.manOfTheMatch?.avatarUrl ||
+                            avatars.resolve(motmName),
+                          m.manOfTheMatch?.matchContribution,
+                          "amber"
+                        )}
+                      {isFinale &&
+                        potsName &&
+                        renderAwardPill(
+                          "Man of the Series",
+                          potsName,
+                          m.manOfTheSeries?.teamCode,
+                          m.manOfTheSeries?.avatarUrl ||
+                            avatars.resolve(potsName),
+                          m.manOfTheSeries?.seriesContribution,
+                          "indigo"
+                        )}
+                    </div>
+                  )}
+                </Link>
+              );
+            })}
+
+            {matchWinnerMatches.map((m) => {
+              const avatars = buildMatchPlayerAvatarLookup(m);
+              const motmName =
+                m.manOfTheMatch?.name?.trim() ||
+                m.playerOfTheMatch?.trim() ||
+                "";
+              return (
+                <Link
+                  key={`match-win-${m.id}`}
+                  href={`/matches/${m.id}`}
+                  className="block rounded-2xl border border-emerald-400/50 bg-gradient-to-r from-emerald-950/60 via-slate-900/95 to-amber-950/30 p-4 shadow-[0_0_20px_rgba(16,185,129,0.14)] transition hover:border-emerald-300"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="inline-flex items-center gap-1 rounded bg-emerald-400 px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-slate-950">
+                        <Trophy className="h-3 w-3" />
+                        Match Winner
+                      </span>
+                      <span className="text-xs font-bold text-emerald-200">
+                        {m.seriesName} • {m.matchTitle}
+                      </span>
+                    </div>
+                    <span className="font-mono text-[10px] font-bold text-slate-300">
+                      {m.teamACode} vs {m.teamBCode}
+                    </span>
+                  </div>
+                  {(m.resultSummary || m.liveStrip?.completedMatchSummary) && (
+                    <p className="mt-1.5 text-sm font-black text-white sm:text-base">
+                      {m.resultSummary || m.liveStrip?.completedMatchSummary}
+                    </p>
+                  )}
+                  {motmName && (
+                    <div className="mt-2.5 max-w-md">
+                      {renderAwardPill(
+                        "Man of the Match",
+                        motmName,
+                        m.manOfTheMatch?.teamCode,
+                        m.manOfTheMatch?.avatarUrl || avatars.resolve(motmName),
+                        m.manOfTheMatch?.matchContribution,
+                        "amber"
+                      )}
+                    </div>
+                  )}
+                </Link>
+              );
+            })}
+          </div>
+        );
+      })()}
 
       {/* Quick Portal Shortcuts */}
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800/80 bg-slate-900/65 px-4 py-3 backdrop-blur-sm">

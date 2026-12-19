@@ -7183,200 +7183,390 @@ export function AdminMatchesDeskClient() {
                                 showPots ? "lg:grid-cols-2" : ""
                               }`}
                             >
-                              {/* Man of the Match */}
-                              <div className="space-y-2.5 rounded-xl border border-amber-500/35 bg-amber-950/15 p-3.5">
-                                <div className="flex items-center justify-between gap-2">
-                                  <div className="flex items-center gap-2.5">
-                                    {motmResolvedAvatar ? (
-                                      // eslint-disable-next-line @next/next/no-img-element
-                                      <img
-                                        src={motmResolvedAvatar}
-                                        alt={scorePotm || "MoM"}
-                                        className="h-9 w-9 shrink-0 rounded-full border border-amber-400/60 bg-slate-900 object-cover object-top"
-                                      />
-                                    ) : (
-                                      <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-amber-400/50 bg-amber-500/20 text-[11px] font-black text-amber-100">
-                                        {getPlayerInitials(scorePotm)}
-                                      </span>
-                                    )}
-                                    <div>
-                                      <label className="inline-flex items-center gap-1 text-[11px] font-black uppercase tracking-wider text-amber-300">
-                                        <Award className="h-3.5 w-3.5" />
-                                        Man of the Match (MoM)
-                                      </label>
-                                      <p className="text-[10px] text-slate-400">
-                                        Shown on all matches (match contribution)
-                                      </p>
-                                    </div>
-                                  </div>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      if (!scorePotm.trim()) return;
-                                      const mc =
-                                        prefillMatchContributionFromScorecard(
-                                          evalMatch,
-                                          scorePotm
-                                        );
-                                      if (mc) setScoreMotmMatchContrib(mc);
-                                    }}
-                                    className="rounded-lg border border-amber-400/40 bg-amber-500/15 px-2 py-1 text-[10px] font-bold text-amber-200 hover:bg-amber-500/25"
-                                  >
-                                    Prefill Match Stats
-                                  </button>
-                                </div>
-
-                                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                                  <input
-                                    type="text"
-                                    value={scorePotm}
-                                    onChange={(e) => setScorePotm(e.target.value)}
-                                    placeholder="Player name"
-                                    className="rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs text-white sm:col-span-2"
-                                  />
-                                  <select
-                                    value={scoreMotmTeam}
-                                    onChange={(e) =>
-                                      setScoreMotmTeam(e.target.value)
-                                    }
-                                    className="rounded-lg border border-slate-800 bg-slate-950 px-2 py-1.5 text-xs text-white"
-                                  >
-                                    <option value="">Team</option>
-                                    <option value={selectedMatch.teamACode}>
-                                      {selectedMatch.teamACode}
-                                    </option>
-                                    <option value={selectedMatch.teamBCode}>
-                                      {selectedMatch.teamBCode}
-                                    </option>
-                                  </select>
-                                </div>
-                                <input
-                                  type="text"
-                                  value={scoreMotmAvatar}
-                                  onChange={(e) =>
-                                    setScoreMotmAvatar(e.target.value)
+                              {(() => {
+                                const teamAOptions = Array.from(
+                                  new Map(
+                                    [
+                                      ...(selectedMatch.teamASquadPool ?? []),
+                                      ...(selectedMatch.teamASquad ?? []),
+                                      ...teamASquad,
+                                    ]
+                                      .filter((p) => p.name?.trim())
+                                      .map((p) => [
+                                        p.name.trim().toLowerCase(),
+                                        p.name.trim(),
+                                      ])
+                                  ).values()
+                                ).sort((a, b) => a.localeCompare(b));
+                                const teamBOptions = Array.from(
+                                  new Map(
+                                    [
+                                      ...(selectedMatch.teamBSquadPool ?? []),
+                                      ...(selectedMatch.teamBSquad ?? []),
+                                      ...teamBSquad,
+                                    ]
+                                      .filter((p) => p.name?.trim())
+                                      .map((p) => [
+                                        p.name.trim().toLowerCase(),
+                                        p.name.trim(),
+                                      ])
+                                  ).values()
+                                ).sort((a, b) => a.localeCompare(b));
+                                const findTeamForPlayer = (name: string) => {
+                                  const lower = name.trim().toLowerCase();
+                                  if (!lower) return "";
+                                  if (
+                                    teamAOptions.some(
+                                      (n) => n.toLowerCase() === lower
+                                    )
+                                  ) {
+                                    return selectedMatch.teamACode;
                                   }
-                                  placeholder="Optional photo URL override (auto-uses squad photo)"
-                                  className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-[11px] text-slate-200"
-                                />
-                                <input
-                                  type="text"
-                                  value={scoreMotmMatchContrib}
-                                  onChange={(e) =>
-                                    setScoreMotmMatchContrib(e.target.value)
+                                  if (
+                                    teamBOptions.some(
+                                      (n) => n.toLowerCase() === lower
+                                    )
+                                  ) {
+                                    return selectedMatch.teamBCode;
                                   }
-                                  placeholder="Match Contribution (e.g. 172* (157) • 22x4, 3x6)"
-                                  className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
-                                />
-                              </div>
+                                  return "";
+                                };
+                                const motmInList =
+                                  !scorePotm.trim() ||
+                                  teamAOptions.some(
+                                    (n) =>
+                                      n.toLowerCase() ===
+                                      scorePotm.trim().toLowerCase()
+                                  ) ||
+                                  teamBOptions.some(
+                                    (n) =>
+                                      n.toLowerCase() ===
+                                      scorePotm.trim().toLowerCase()
+                                  );
+                                const potsInList =
+                                  !scorePotsName.trim() ||
+                                  teamAOptions.some(
+                                    (n) =>
+                                      n.toLowerCase() ===
+                                      scorePotsName.trim().toLowerCase()
+                                  ) ||
+                                  teamBOptions.some(
+                                    (n) =>
+                                      n.toLowerCase() ===
+                                      scorePotsName.trim().toLowerCase()
+                                  );
 
-                              {/* Man of the Series (Series Finale / Override only) */}
-                              {showPots && (
-                                <div className="space-y-2.5 rounded-xl border border-indigo-400/40 bg-indigo-950/20 p-3.5">
-                                  <div className="flex items-center justify-between gap-2">
-                                    <div className="flex items-center gap-2.5">
-                                      {potsResolvedAvatar ? (
-                                        // eslint-disable-next-line @next/next/no-img-element
-                                        <img
-                                          src={potsResolvedAvatar}
-                                          alt={scorePotsName || "MoS"}
-                                          className="h-9 w-9 shrink-0 rounded-full border border-indigo-400/60 bg-slate-900 object-cover object-top"
-                                        />
-                                      ) : (
-                                        <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-indigo-400/50 bg-indigo-500/20 text-[11px] font-black text-indigo-100">
-                                          {getPlayerInitials(scorePotsName)}
-                                        </span>
-                                      )}
-                                      <div>
-                                        <label className="inline-flex items-center gap-1 text-[11px] font-black uppercase tracking-wider text-indigo-200">
-                                          <Trophy className="h-3.5 w-3.5 text-amber-300" />
-                                          Man of the Series (MoS)
-                                        </label>
-                                        <p className="text-[10px] text-slate-400">
-                                          Series finale award (full-series contribution)
-                                        </p>
-                                      </div>
-                                    </div>
-                                    <div className="flex items-center gap-1.5">
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          if (!scorePotsName.trim()) return;
-                                          const sc =
-                                            prefillSeriesContributionFromMatches(
-                                              sameSeriesMatches,
-                                              scorePotsName
-                                            );
-                                          if (sc) setScorePotsSeriesContrib(sc);
-                                        }}
-                                        className="rounded-lg border border-indigo-400/40 bg-indigo-500/15 px-2 py-1 text-[10px] font-bold text-indigo-100 hover:bg-indigo-500/25"
-                                      >
-                                        Prefill Series Stats
-                                      </button>
-                                      {scorePotsName && (
+                                return (
+                                  <>
+                                    {/* Man of the Match */}
+                                    <div className="space-y-2.5 rounded-xl border border-amber-500/35 bg-amber-950/15 p-3.5">
+                                      <div className="flex items-center justify-between gap-2">
+                                        <div className="flex items-center gap-2.5">
+                                          {motmResolvedAvatar ? (
+                                            // eslint-disable-next-line @next/next/no-img-element
+                                            <img
+                                              src={motmResolvedAvatar}
+                                              alt={scorePotm || "MoM"}
+                                              className="h-10 w-10 shrink-0 rounded-full border border-amber-400/60 bg-slate-900 object-cover object-top"
+                                            />
+                                          ) : (
+                                            <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-amber-400/50 bg-amber-500/20 text-[11px] font-black text-amber-100">
+                                              {getPlayerInitials(scorePotm)}
+                                            </span>
+                                          )}
+                                          <div>
+                                            <label className="inline-flex items-center gap-1 text-[11px] font-black uppercase tracking-wider text-amber-300">
+                                              <Award className="h-3.5 w-3.5" />
+                                              Man of the Match (MoM)
+                                            </label>
+                                            <p className="text-[10px] text-slate-400">
+                                              Squad picker • auto photo &amp; team
+                                            </p>
+                                          </div>
+                                        </div>
                                         <button
                                           type="button"
                                           onClick={() => {
-                                            setScorePotsName("");
-                                            setScorePotsTeam("");
-                                            setScorePotsAvatar("");
-                                            setScorePotsMatchContrib("");
-                                            setScorePotsSeriesContrib("");
+                                            if (!scorePotm.trim()) return;
+                                            const mc =
+                                              prefillMatchContributionFromScorecard(
+                                                evalMatch,
+                                                scorePotm
+                                              );
+                                            if (mc) setScoreMotmMatchContrib(mc);
                                           }}
-                                          className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] font-bold text-slate-300 hover:text-rose-300"
+                                          className="rounded-lg border border-amber-400/40 bg-amber-500/15 px-2 py-1 text-[10px] font-bold text-amber-200 hover:bg-amber-500/25"
                                         >
-                                          Clear
+                                          Prefill Match Stats
                                         </button>
-                                      )}
-                                    </div>
-                                  </div>
+                                      </div>
 
-                                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                                    <input
-                                      type="text"
-                                      value={scorePotsName}
-                                      onChange={(e) =>
-                                        setScorePotsName(e.target.value)
-                                      }
-                                      placeholder="Player name"
-                                      className="rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs text-white sm:col-span-2"
-                                    />
-                                    <select
-                                      value={scorePotsTeam}
-                                      onChange={(e) =>
-                                        setScorePotsTeam(e.target.value)
-                                      }
-                                      className="rounded-lg border border-slate-800 bg-slate-950 px-2 py-1.5 text-xs text-white"
-                                    >
-                                      <option value="">Team</option>
-                                      <option value={selectedMatch.teamACode}>
-                                        {selectedMatch.teamACode}
-                                      </option>
-                                      <option value={selectedMatch.teamBCode}>
-                                        {selectedMatch.teamBCode}
-                                      </option>
-                                    </select>
-                                  </div>
-                                  <input
-                                    type="text"
-                                    value={scorePotsAvatar}
-                                    onChange={(e) =>
-                                      setScorePotsAvatar(e.target.value)
-                                    }
-                                    placeholder="Optional photo URL override (auto-uses squad photo)"
-                                    className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-[11px] text-slate-200"
-                                  />
-                                  <input
-                                    type="text"
-                                    value={scorePotsSeriesContrib}
-                                    onChange={(e) =>
-                                      setScorePotsSeriesContrib(e.target.value)
-                                    }
-                                    placeholder="Full-Series Contribution (e.g. 320 runs in 3 matches • HS 179)"
-                                    className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
-                                  />
-                                </div>
-                              )}
+                                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                                        <select
+                                          aria-label="Select Man of the Match player"
+                                          value={scorePotm}
+                                          onChange={(e) => {
+                                            const picked = e.target.value;
+                                            setScorePotm(picked);
+                                            const team =
+                                              findTeamForPlayer(picked);
+                                            if (team) setScoreMotmTeam(team);
+                                            setScoreMotmAvatar("");
+                                          }}
+                                          className="rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs text-white sm:col-span-2"
+                                        >
+                                          <option value="">
+                                            -- Select Player --
+                                          </option>
+                                          {!motmInList && (
+                                            <option value={scorePotm}>
+                                              {scorePotm} (Custom)
+                                            </option>
+                                          )}
+                                          {teamAOptions.length > 0 && (
+                                            <optgroup
+                                              label={`${selectedMatch.teamACode} (${teamAOptions.length})`}
+                                            >
+                                              {teamAOptions.map((n) => (
+                                                <option
+                                                  key={`mom-a-${n}`}
+                                                  value={n}
+                                                >
+                                                  {n}
+                                                </option>
+                                              ))}
+                                            </optgroup>
+                                          )}
+                                          {teamBOptions.length > 0 && (
+                                            <optgroup
+                                              label={`${selectedMatch.teamBCode} (${teamBOptions.length})`}
+                                            >
+                                              {teamBOptions.map((n) => (
+                                                <option
+                                                  key={`mom-b-${n}`}
+                                                  value={n}
+                                                >
+                                                  {n}
+                                                </option>
+                                              ))}
+                                            </optgroup>
+                                          )}
+                                        </select>
+                                        <select
+                                          aria-label="Man of the Match team"
+                                          value={scoreMotmTeam}
+                                          onChange={(e) =>
+                                            setScoreMotmTeam(e.target.value)
+                                          }
+                                          className="rounded-lg border border-slate-800 bg-slate-950 px-2 py-1.5 text-xs text-white"
+                                        >
+                                          <option value="">Team</option>
+                                          <option value={selectedMatch.teamACode}>
+                                            {selectedMatch.teamACode}
+                                          </option>
+                                          <option value={selectedMatch.teamBCode}>
+                                            {selectedMatch.teamBCode}
+                                          </option>
+                                        </select>
+                                      </div>
+
+                                      <input
+                                        type="text"
+                                        value={scoreMotmMatchContrib}
+                                        onChange={(e) =>
+                                          setScoreMotmMatchContrib(
+                                            e.target.value
+                                          )
+                                        }
+                                        placeholder="Match Contribution (e.g. 172* (157) • 22x4, 3x6)"
+                                        className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                                      />
+
+                                      <details className="text-[11px] text-slate-400">
+                                        <summary className="cursor-pointer select-none font-semibold hover:text-amber-200">
+                                          Override Photo URL (optional)
+                                        </summary>
+                                        <input
+                                          type="text"
+                                          value={scoreMotmAvatar}
+                                          onChange={(e) =>
+                                            setScoreMotmAvatar(e.target.value)
+                                          }
+                                          placeholder="Leave blank to use squad photo automatically"
+                                          className="mt-1.5 w-full rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-[11px] text-slate-200"
+                                        />
+                                      </details>
+                                    </div>
+
+                                    {/* Man of the Series (Series Finale / Override only) */}
+                                    {showPots && (
+                                      <div className="space-y-2.5 rounded-xl border border-indigo-400/40 bg-indigo-950/20 p-3.5">
+                                        <div className="flex items-center justify-between gap-2">
+                                          <div className="flex items-center gap-2.5">
+                                            {potsResolvedAvatar ? (
+                                              // eslint-disable-next-line @next/next/no-img-element
+                                              <img
+                                                src={potsResolvedAvatar}
+                                                alt={scorePotsName || "MoS"}
+                                                className="h-10 w-10 shrink-0 rounded-full border border-indigo-400/60 bg-slate-900 object-cover object-top"
+                                              />
+                                            ) : (
+                                              <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-indigo-400/50 bg-indigo-500/20 text-[11px] font-black text-indigo-100">
+                                                {getPlayerInitials(
+                                                  scorePotsName
+                                                )}
+                                              </span>
+                                            )}
+                                            <div>
+                                              <label className="inline-flex items-center gap-1 text-[11px] font-black uppercase tracking-wider text-indigo-200">
+                                                <Trophy className="h-3.5 w-3.5 text-amber-300" />
+                                                Man of the Series (MoS)
+                                              </label>
+                                              <p className="text-[10px] text-slate-400">
+                                                Squad picker • auto photo &amp; team
+                                              </p>
+                                            </div>
+                                          </div>
+                                          <div className="flex items-center gap-1.5">
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                if (!scorePotsName.trim())
+                                                  return;
+                                                const sc =
+                                                  prefillSeriesContributionFromMatches(
+                                                    sameSeriesMatches,
+                                                    scorePotsName
+                                                  );
+                                                if (sc)
+                                                  setScorePotsSeriesContrib(sc);
+                                              }}
+                                              className="rounded-lg border border-indigo-400/40 bg-indigo-500/15 px-2 py-1 text-[10px] font-bold text-indigo-100 hover:bg-indigo-500/25"
+                                            >
+                                              Prefill Series Stats
+                                            </button>
+                                            {scorePotsName && (
+                                              <button
+                                                type="button"
+                                                onClick={() => {
+                                                  setScorePotsName("");
+                                                  setScorePotsTeam("");
+                                                  setScorePotsAvatar("");
+                                                  setScorePotsMatchContrib("");
+                                                  setScorePotsSeriesContrib("");
+                                                }}
+                                                className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] font-bold text-slate-300 hover:text-rose-300"
+                                              >
+                                                Clear
+                                              </button>
+                                            )}
+                                          </div>
+                                        </div>
+
+                                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                                          <select
+                                            aria-label="Select Man of the Series player"
+                                            value={scorePotsName}
+                                            onChange={(e) => {
+                                              const picked = e.target.value;
+                                              setScorePotsName(picked);
+                                              const team =
+                                                findTeamForPlayer(picked);
+                                              if (team) setScorePotsTeam(team);
+                                              setScorePotsAvatar("");
+                                            }}
+                                            className="rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs text-white sm:col-span-2"
+                                          >
+                                            <option value="">
+                                              -- Select Player --
+                                            </option>
+                                            {!potsInList && (
+                                              <option value={scorePotsName}>
+                                                {scorePotsName} (Custom)
+                                              </option>
+                                            )}
+                                            {teamAOptions.length > 0 && (
+                                              <optgroup
+                                                label={`${selectedMatch.teamACode} (${teamAOptions.length})`}
+                                              >
+                                                {teamAOptions.map((n) => (
+                                                  <option
+                                                    key={`mos-a-${n}`}
+                                                    value={n}
+                                                  >
+                                                    {n}
+                                                  </option>
+                                                ))}
+                                              </optgroup>
+                                            )}
+                                            {teamBOptions.length > 0 && (
+                                              <optgroup
+                                                label={`${selectedMatch.teamBCode} (${teamBOptions.length})`}
+                                              >
+                                                {teamBOptions.map((n) => (
+                                                  <option
+                                                    key={`mos-b-${n}`}
+                                                    value={n}
+                                                  >
+                                                    {n}
+                                                  </option>
+                                                ))}
+                                              </optgroup>
+                                            )}
+                                          </select>
+                                          <select
+                                            aria-label="Man of the Series team"
+                                            value={scorePotsTeam}
+                                            onChange={(e) =>
+                                              setScorePotsTeam(e.target.value)
+                                            }
+                                            className="rounded-lg border border-slate-800 bg-slate-950 px-2 py-1.5 text-xs text-white"
+                                          >
+                                            <option value="">Team</option>
+                                            <option
+                                              value={selectedMatch.teamACode}
+                                            >
+                                              {selectedMatch.teamACode}
+                                            </option>
+                                            <option
+                                              value={selectedMatch.teamBCode}
+                                            >
+                                              {selectedMatch.teamBCode}
+                                            </option>
+                                          </select>
+                                        </div>
+
+                                        <input
+                                          type="text"
+                                          value={scorePotsSeriesContrib}
+                                          onChange={(e) =>
+                                            setScorePotsSeriesContrib(
+                                              e.target.value
+                                            )
+                                          }
+                                          placeholder="Full-Series Contribution (e.g. 320 runs in 3 matches • HS 179)"
+                                          className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                                        />
+
+                                        <details className="text-[11px] text-slate-400">
+                                          <summary className="cursor-pointer select-none font-semibold hover:text-indigo-200">
+                                            Override Photo URL (optional)
+                                          </summary>
+                                          <input
+                                            type="text"
+                                            value={scorePotsAvatar}
+                                            onChange={(e) =>
+                                              setScorePotsAvatar(e.target.value)
+                                            }
+                                            placeholder="Leave blank to use squad photo automatically"
+                                            className="mt-1.5 w-full rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-[11px] text-slate-200"
+                                          />
+                                        </details>
+                                      </div>
+                                    )}
+                                  </>
+                                );
+                              })()}
                             </div>
 
                             <div>
