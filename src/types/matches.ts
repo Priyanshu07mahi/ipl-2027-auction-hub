@@ -361,6 +361,14 @@ export interface MatchOfficialsInfo {
   weather?: string;
 }
 
+export interface MatchAwardDetails {
+  name: string;
+  teamCode?: string;
+  avatarUrl?: string;
+  matchContribution?: string;
+  seriesContribution?: string;
+}
+
 export interface CricketMatchDoc {
   id: string;
   seriesName: string;
@@ -385,6 +393,12 @@ export interface CricketMatchDoc {
   resultSummary?: string;
   tossSummary?: string;
   playerOfTheMatch?: string;
+  manOfTheMatch?: MatchAwardDetails | null;
+  playerOfTheSeries?: string;
+  manOfTheSeries?: MatchAwardDetails | null;
+  matchNumber?: number;
+  seriesLength?: number;
+  isSeriesFinale?: boolean;
   ballByBallNotes?: string;
   completedAt?: number;
   innings: MatchInningsSnapshot[];

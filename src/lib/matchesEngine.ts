@@ -18,6 +18,7 @@ import {
   DismissalType,
   LiveDeliveryKind,
   LiveScoringMode,
+  MatchAwardDetails,
   MatchBatterLine,
   MatchBowlerLine,
   MatchCelebrationEvent,
@@ -50,6 +51,312 @@ import {
   ThirdUmpireReviewReason,
   ThirdUmpireVerdict,
 } from "@/types/matches";
+
+export interface NextSeriesDefaults {
+  seriesName: string;
+  format: CricketFormat;
+  gender: CricketGender;
+  teamACode: string;
+  teamAName: string;
+  teamBCode: string;
+  teamBName: string;
+  seriesLength: number;
+  matchNumber: number;
+  isIndiaMatch: boolean;
+  clearedAwards: {
+    playerOfTheMatch: "";
+    manOfTheMatch: null;
+    playerOfTheSeries: "";
+    manOfTheSeries: null;
+  };
+}
+
+function getSameSeriesFormatMatches(
+  match: CricketMatchDoc,
+  allMatches?: CricketMatchDoc[]
+): CricketMatchDoc[] {
+  if (!allMatches || allMatches.length === 0) return [match];
+  const slug = getMatchSeriesSlug(match);
+  const fmt = (match.format ?? "").trim().toUpperCase();
+  return allMatches
+    .filter(
+      (m) =>
+        getMatchSeriesSlug(m) === slug &&
+        (m.format ?? "").trim().toUpperCase() === fmt
+    )
+    .sort((a, b) => (a.startTimeMs || 0) - (b.startTimeMs || 0));
+}
+
+function parseMatchOrdinalFromTitle(title?: string): number | null {
+  const raw = (title ?? "").trim();
+  if (!raw) return null;
+  const m = raw.match(/\b(\d+)(?:st|nd|rd|th)\b/i);
+  if (m) {
+    const n = Number.parseInt(m[1], 10);
+    if (Number.isFinite(n) && n >= 1) return n;
+  }
+  return null;
+}
+
+/** Detect whether a match is the finale of its series (e.g. 3rd of 3, 5th of 5, or explicit finale flag). */
+export function isSeriesFinaleMatch(
+  match?: CricketMatchDoc | null,
+  seriesMatches?: CricketMatchDoc[]
+): boolean {
+  if (!match) return false;
+  if (match.isSeriesFinale === true) return true;
+  if (match.isSeriesFinale === false) return false;
+
+  const explicitLength =
+    typeof match.seriesLength === "number" && match.seriesLength > 0
+      ? Math.round(match.seriesLength)
+      : 0;
+  const explicitNum =
+    typeof match.matchNumber === "number" && match.matchNumber > 0
+      ? Math.round(match.matchNumber)
+      : parseMatchOrdinalFromTitle(match.matchTitle) ?? 0;
+
+  if (explicitLength > 0 && explicitNum > 0) {
+    return explicitNum >= explicitLength;
+  }
+
+  const lowerTitle = (match.matchTitle ?? "").toLowerCase();
+  if (/\bfinal\b/.test(lowerTitle) && !/\bsemi/.test(lowerTitle)) {
+    return true;
+  }
+
+  const group = getSameSeriesFormatMatches(match, seriesMatches);
+  if (group.length >= 2) {
+    const lastInGroup = group[group.length - 1];
+    if (lastInGroup.id === match.id) return true;
+  }
+
+  return false;
+}
+
+export function prefillMatchContributionFromScorecard(
+  match: CricketMatchDoc | null | undefined,
+  playerName: string
+): string {
+  const clean = playerName.trim();
+  if (!match || !clean) return "";
+
+  const parts: string[] = [];
+  for (const inn of match.innings ?? []) {
+    const bat = (inn.batting ?? []).find(
+      (b) => b.name.trim() && isSameCricketer(b.name, clean)
+    );
+    if (bat && (bat.runs > 0 || bat.balls > 0)) {
+      const notOut =
+        bat.dismissalType === "not_out" ||
+        (bat.dismissalText ?? bat.status ?? "").toLowerCase().includes("not out");
+      const sr =
+        bat.balls > 0 ? ` SR ${((bat.runs / bat.balls) * 100).toFixed(1)}` : "";
+      const boundaries =
+        bat.fours > 0 || bat.sixes > 0
+          ? `, ${bat.fours}x4 ${bat.sixes}x6`
+          : "";
+      parts.push(
+        `${bat.runs}${notOut ? "*" : ""}(${bat.balls}${boundaries})${sr}`
+      );
+    }
+
+    const bowl = (inn.bowling ?? []).find(
+      (bw) => bw.name.trim() && isSameCricketer(bw.name, clean)
+    );
+    if (bowl && (bowl.wickets > 0 || oversStringToTotalBalls(bowl.overs) > 0)) {
+      const econ = computeBowlerEconomy(bowl.runs, bowl.overs);
+      parts.push(
+        `${bowl.wickets}/${bowl.runs} (${bowl.overs} ov, Econ ${econ})`
+      );
+    }
+  }
+  return parts.join(" • ");
+}
+
+export function prefillSeriesContributionFromMatches(
+  seriesMatches: CricketMatchDoc[],
+  playerName: string
+): string {
+  const clean = playerName.trim();
+  if (!clean || seriesMatches.length === 0) return "";
+
+  let matchesWithBat = 0;
+  let outs = 0;
+  let totalRuns = 0;
+  let totalBalls = 0;
+  let fifties = 0;
+  let hundreds = 0;
+
+  let totalWickets = 0;
+  let totalRunsConceded = 0;
+  let totalBowledBalls = 0;
+  let seenMatches = 0;
+
+  for (const m of seriesMatches) {
+    let participated = false;
+    for (const inn of m.innings ?? []) {
+      const bat = (inn.batting ?? []).find(
+        (b) => b.name.trim() && isSameCricketer(b.name, clean)
+      );
+      if (bat) {
+        participated = true;
+        matchesWithBat += 1;
+        totalRuns += Math.max(0, Math.round(Number(bat.runs) || 0));
+        totalBalls += Math.max(0, Math.round(Number(bat.balls) || 0));
+        if (bat.runs >= 100) hundreds += 1;
+        else if (bat.runs >= 50) fifties += 1;
+        const notOut =
+          bat.dismissalType === "not_out" ||
+          (bat.dismissalText ?? bat.status ?? "").toLowerCase().includes("not out");
+        if (!notOut) outs += 1;
+      }
+
+      const bowl = (inn.bowling ?? []).find(
+        (bw) => bw.name.trim() && isSameCricketer(bw.name, clean)
+      );
+      if (bowl) {
+        participated = true;
+        totalWickets += Math.max(0, Math.round(Number(bowl.wickets) || 0));
+        totalRunsConceded += Math.max(0, Math.round(Number(bowl.runs) || 0));
+        totalBowledBalls += oversStringToTotalBalls(bowl.overs);
+      }
+    }
+    if (participated) seenMatches += 1;
+  }
+
+  const parts: string[] = [];
+  if (matchesWithBat > 0 && (totalRuns > 0 || totalBalls > 0)) {
+    const avg =
+      outs > 0
+        ? (totalRuns / outs).toFixed(1)
+        : totalRuns > 0
+          ? `${totalRuns}*`
+          : "0.0";
+    const sr =
+      totalBalls > 0 ? `, SR ${((totalRuns / totalBalls) * 100).toFixed(1)}` : "";
+    const milestones: string[] = [];
+    if (hundreds > 0) milestones.push(`${hundreds}x100`);
+    if (fifties > 0) milestones.push(`${fifties}x50`);
+    const msText = milestones.length > 0 ? `, ${milestones.join(" ")}` : "";
+    parts.push(`${totalRuns} runs (Avg ${avg}${sr}${msText})`);
+  }
+
+  if (totalWickets > 0 || totalBowledBalls > 0) {
+    const econ =
+      totalBowledBalls > 0
+        ? `, Econ ${((totalRunsConceded * 6) / totalBowledBalls).toFixed(2)}`
+        : "";
+    parts.push(`${totalWickets} wkt${totalWickets === 1 ? "" : "s"}${econ}`);
+  }
+
+  if (parts.length === 0) return "";
+  const matchTag = seenMatches > 0 ? `${seenMatches} mat • ` : "";
+  return `${matchTag}${parts.join(" • ")}`;
+}
+
+function incrementSeriesLabel(rawName: string): string {
+  const clean = (rawName ?? "").trim();
+  if (!clean) return "Next Series 2027";
+  const yearMatch = clean.match(/\b(20\d{2})\b/);
+  if (yearMatch) {
+    const nextYear = Number.parseInt(yearMatch[1], 10) + 1;
+    return clean.replace(yearMatch[1], String(nextYear));
+  }
+  const partMatch = clean.match(/\bPart\s+(\d+)\b/i);
+  if (partMatch) {
+    const nextPart = Number.parseInt(partMatch[1], 10) + 1;
+    return clean.replace(partMatch[0], `Part ${nextPart}`);
+  }
+  return `${clean} — Next Edition`;
+}
+
+export function computeNextSeriesState(
+  match: CricketMatchDoc | null | undefined,
+  allMatches?: CricketMatchDoc[]
+): {
+  isFinale: boolean;
+  isSeriesCompleted: boolean;
+  promptNextSeries: boolean;
+  seriesLength: number;
+  matchNumber: number;
+  nextSeriesDefaults: NextSeriesDefaults | null;
+} {
+  if (!match) {
+    return {
+      isFinale: false,
+      isSeriesCompleted: false,
+      promptNextSeries: false,
+      seriesLength: 0,
+      matchNumber: 0,
+      nextSeriesDefaults: null,
+    };
+  }
+
+  const group = getSameSeriesFormatMatches(match, allMatches);
+  const seriesLength =
+    typeof match.seriesLength === "number" && match.seriesLength > 0
+      ? Math.round(match.seriesLength)
+      : group.length >= 2
+        ? group.length
+        : 3;
+  const matchNumber =
+    typeof match.matchNumber === "number" && match.matchNumber > 0
+      ? Math.round(match.matchNumber)
+      : parseMatchOrdinalFromTitle(match.matchTitle) ??
+        Math.max(1, group.findIndex((m) => m.id === match.id) + 1);
+
+  const isFinale = isSeriesFinaleMatch(match, allMatches);
+  const statusUpper = String(match.status ?? "").toUpperCase();
+  const isSeriesCompleted = isFinale && statusUpper === "COMPLETED";
+
+  const nextSeriesDefaults: NextSeriesDefaults = {
+    seriesName: incrementSeriesLabel(match.seriesName),
+    format: match.format,
+    gender: match.gender ?? "MEN",
+    teamACode: match.teamBCode,
+    teamAName: match.teamBName,
+    teamBCode: match.teamACode,
+    teamBName: match.teamAName,
+    seriesLength,
+    matchNumber: 1,
+    isIndiaMatch: Boolean(match.isIndiaMatch),
+    clearedAwards: {
+      playerOfTheMatch: "",
+      manOfTheMatch: null,
+      playerOfTheSeries: "",
+      manOfTheSeries: null,
+    },
+  };
+
+  return {
+    isFinale,
+    isSeriesCompleted,
+    promptNextSeries: isSeriesCompleted,
+    seriesLength,
+    matchNumber,
+    nextSeriesDefaults,
+  };
+}
+
+function sanitizeAwardDetails(
+  award?: MatchAwardDetails | null
+): MatchAwardDetails | null {
+  if (!award || !award.name?.trim()) return null;
+  return {
+    name: award.name.trim(),
+    ...(award.teamCode?.trim()
+      ? { teamCode: award.teamCode.trim().toUpperCase() }
+      : {}),
+    ...(award.avatarUrl?.trim() ? { avatarUrl: award.avatarUrl.trim() } : {}),
+    ...(award.matchContribution?.trim()
+      ? { matchContribution: award.matchContribution.trim() }
+      : {}),
+    ...(award.seriesContribution?.trim()
+      ? { seriesContribution: award.seriesContribution.trim() }
+      : {}),
+  };
+}
 
 export function getPlayerInitials(name?: string): string {
   const parts = (name ?? "")
@@ -3539,6 +3846,12 @@ export async function saveMatchScorecardSnapshot(
     resultSummary: string;
     tossSummary: string;
     playerOfTheMatch: string;
+    manOfTheMatch?: MatchAwardDetails | null;
+    playerOfTheSeries?: string;
+    manOfTheSeries?: MatchAwardDetails | null;
+    matchNumber?: number;
+    seriesLength?: number;
+    isSeriesFinale?: boolean;
     ballByBallNotes: string;
     innings: MatchInningsSnapshot[];
     teamALogoUrl?: string;
@@ -3765,12 +4078,30 @@ export async function saveMatchScorecardSnapshot(
     const clean = params.teamBLogoUrl.trim();
     logoUpdates.teamBLogoUrl = clean ? clean : deleteField();
   }
+  const cleanMotm = sanitizeAwardDetails(params.manOfTheMatch);
+  const cleanPots = sanitizeAwardDetails(params.manOfTheSeries);
+  const motmLegacyName = cleanMotm?.name || params.playerOfTheMatch.trim();
+  const potsLegacyName =
+    cleanPots?.name || (params.playerOfTheSeries ?? "").trim();
+
   await updateDoc(doc(db, "cricket_matches", matchId), {
     status: params.status,
     liveNote: params.liveNote.trim(),
     resultSummary: params.resultSummary.trim(),
     tossSummary: params.tossSummary.trim(),
-    playerOfTheMatch: params.playerOfTheMatch.trim(),
+    playerOfTheMatch: motmLegacyName,
+    manOfTheMatch: cleanMotm ? cleanMotm : deleteField(),
+    playerOfTheSeries: potsLegacyName ? potsLegacyName : deleteField(),
+    manOfTheSeries: cleanPots ? cleanPots : deleteField(),
+    ...(typeof params.matchNumber === "number" && params.matchNumber > 0
+      ? { matchNumber: Math.round(params.matchNumber) }
+      : {}),
+    ...(typeof params.seriesLength === "number" && params.seriesLength > 0
+      ? { seriesLength: Math.round(params.seriesLength) }
+      : {}),
+    ...(typeof params.isSeriesFinale === "boolean"
+      ? { isSeriesFinale: params.isSeriesFinale }
+      : {}),
     ballByBallNotes: params.ballByBallNotes.trim(),
     ...(params.scoringMode ? { scoringMode: params.scoringMode } : {}),
     ...logoUpdates,

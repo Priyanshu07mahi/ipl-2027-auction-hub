@@ -6,6 +6,7 @@ import { collection, onSnapshot, orderBy, query } from "firebase/firestore";
 import { db, isFirebaseConfigured } from "@/lib/firebase";
 import {
   buildMatchPlayerAvatarLookup,
+  computeNextSeriesState,
   computeSecondInningsChaseMetrics,
   getPlayerInitials,
   mergeCommentaryFeed,
@@ -136,6 +137,11 @@ export function LiveCommentaryWalletPanel({
       feed,
     };
   }, [mergedFeed]);
+
+  const seriesCompleteInfo = useMemo(
+    () => computeNextSeriesState(match, matches),
+    [match, matches]
+  );
 
   const filteredItems = useMemo(() => {
     if (filter === "over_summary") {
@@ -402,6 +408,20 @@ export function LiveCommentaryWalletPanel({
           })
         )}
       </div>
+
+      {seriesCompleteInfo.isSeriesCompleted && (
+        <div className="flex items-center justify-between gap-2 border-t border-emerald-500/30 bg-emerald-950/35 px-4 py-2.5 text-[11px]">
+          <span className="font-extrabold text-emerald-200">
+            Series Complete — Ready for Next Series
+          </span>
+          <a
+            href="/admin/matches"
+            className="shrink-0 rounded-lg border border-emerald-400/45 bg-emerald-500/15 px-2.5 py-1 text-[10px] font-black uppercase text-emerald-100 hover:bg-emerald-500/25"
+          >
+            Admin Desk →
+          </a>
+        </div>
+      )}
     </div>
   );
 }

@@ -45,6 +45,7 @@ import {
   applyLiveBallToMatchState,
   BallOutcomeToken,
   buildMatchComparisonGraphs,
+  buildMatchPlayerAvatarLookup,
   buildProjectedScoreLadder,
   clearActiveDrsReview,
   clearMatchCelebration,
@@ -52,6 +53,7 @@ import {
   clearThirdUmpireReview,
   computeBatterStrikeRate,
   computeBowlerEconomy,
+  computeNextSeriesState,
   computePlayingXIChanges,
   createBatchSeriesFixtures,
   deleteCricketMatch,
@@ -69,11 +71,15 @@ import {
   getMatchSeriesSlug,
   getMaxInningsOvers,
   getMaxOversPerBowler,
+  getPlayerInitials,
   hasBowlerReachedOverCap,
   INDIA_ODI_SQUAD_TEMPLATE,
   INDIA_T20I_SQUAD_TEMPLATE,
   isIndiaCricketMatch,
+  isSeriesFinaleMatch,
   oversStringToTotalBalls,
+  prefillMatchContributionFromScorecard,
+  prefillSeriesContributionFromMatches,
   recomputeInningsBowlingMaidens,
   reconcileCelebrationLifecycle,
   recordDroppedCatchEvent,
@@ -442,6 +448,22 @@ export function AdminMatchesDeskClient() {
   const [scoreToss, setScoreToss] = useState("");
   const [scoreResult, setScoreResult] = useState("");
   const [scorePotm, setScorePotm] = useState("");
+  const [scoreMotmTeam, setScoreMotmTeam] = useState("");
+  const [scoreMotmAvatar, setScoreMotmAvatar] = useState("");
+  const [scoreMotmMatchContrib, setScoreMotmMatchContrib] = useState("");
+  const [scoreMotmSeriesContrib, setScoreMotmSeriesContrib] = useState("");
+  const [scorePotsName, setScorePotsName] = useState("");
+  const [scorePotsTeam, setScorePotsTeam] = useState("");
+  const [scorePotsAvatar, setScorePotsAvatar] = useState("");
+  const [scorePotsMatchContrib, setScorePotsMatchContrib] = useState("");
+  const [scorePotsSeriesContrib, setScorePotsSeriesContrib] = useState("");
+  const [scoreMatchNumber, setScoreMatchNumber] = useState<string>("");
+  const [scoreSeriesLength, setScoreSeriesLength] = useState<string>("");
+  const [scoreForceFinale, setScoreForceFinale] = useState(false);
+  const [dismissedNextSeriesIds, setDismissedNextSeriesIds] = useState<
+    Record<string, boolean>
+  >({});
+  const [creatingNextSeries, setCreatingNextSeries] = useState(false);
   const [scoreBallByBall, setScoreBallByBall] = useState("");
   const [scoreInnings, setScoreInnings] = useState<MatchInningsSnapshot[]>([]);
   const [savingScorecard, setSavingScorecard] = useState(false);
@@ -695,7 +717,27 @@ export function AdminMatchesDeskClient() {
     setScoreLiveNote(m.liveNote ?? "");
     setScoreToss(m.tossSummary ?? "");
     setScoreResult(m.resultSummary ?? "");
-    setScorePotm(m.playerOfTheMatch ?? "");
+    setScorePotm(m.manOfTheMatch?.name ?? m.playerOfTheMatch ?? "");
+    setScoreMotmTeam(m.manOfTheMatch?.teamCode ?? "");
+    setScoreMotmAvatar(m.manOfTheMatch?.avatarUrl ?? "");
+    setScoreMotmMatchContrib(m.manOfTheMatch?.matchContribution ?? "");
+    setScoreMotmSeriesContrib(m.manOfTheMatch?.seriesContribution ?? "");
+    setScorePotsName(m.manOfTheSeries?.name ?? m.playerOfTheSeries ?? "");
+    setScorePotsTeam(m.manOfTheSeries?.teamCode ?? "");
+    setScorePotsAvatar(m.manOfTheSeries?.avatarUrl ?? "");
+    setScorePotsMatchContrib(m.manOfTheSeries?.matchContribution ?? "");
+    setScorePotsSeriesContrib(m.manOfTheSeries?.seriesContribution ?? "");
+    setScoreMatchNumber(
+      typeof m.matchNumber === "number" && m.matchNumber > 0
+        ? String(m.matchNumber)
+        : ""
+    );
+    setScoreSeriesLength(
+      typeof m.seriesLength === "number" && m.seriesLength > 0
+        ? String(m.seriesLength)
+        : ""
+    );
+    setScoreForceFinale(Boolean(m.isSeriesFinale));
     setScoreBallByBall(m.ballByBallNotes ?? "");
     setScoreInnings(
       Array.isArray(m.innings)
@@ -2821,12 +2863,44 @@ export function AdminMatchesDeskClient() {
     setSavingScorecard(true);
     setNotice(null);
     try {
+      const parsedMatchNum = Number.parseInt(scoreMatchNumber, 10);
+      const parsedSeriesLen = Number.parseInt(scoreSeriesLength, 10);
+      const motmPayload = scorePotm.trim()
+        ? {
+            name: scorePotm.trim(),
+            teamCode: scoreMotmTeam.trim() || undefined,
+            avatarUrl: scoreMotmAvatar.trim() || undefined,
+            matchContribution: scoreMotmMatchContrib.trim() || undefined,
+            seriesContribution: scoreMotmSeriesContrib.trim() || undefined,
+          }
+        : null;
+      const potsPayload = scorePotsName.trim()
+        ? {
+            name: scorePotsName.trim(),
+            teamCode: scorePotsTeam.trim() || undefined,
+            avatarUrl: scorePotsAvatar.trim() || undefined,
+            matchContribution: scorePotsMatchContrib.trim() || undefined,
+            seriesContribution: scorePotsSeriesContrib.trim() || undefined,
+          }
+        : null;
+
       await saveMatchScorecardSnapshot(db, selectedMatch.id, {
         status: scoreStatus,
         liveNote: scoreLiveNote,
         resultSummary: scoreResult,
         tossSummary: scoreToss,
         playerOfTheMatch: scorePotm,
+        manOfTheMatch: motmPayload,
+        playerOfTheSeries: scorePotsName,
+        manOfTheSeries: potsPayload,
+        ...(Number.isFinite(parsedMatchNum) && parsedMatchNum > 0
+          ? { matchNumber: parsedMatchNum }
+          : {}),
+        ...(Number.isFinite(parsedSeriesLen) && parsedSeriesLen > 0
+          ? { seriesLength: parsedSeriesLen }
+          : {}),
+        isSeriesFinale:
+          scoreForceFinale || isSeriesFinaleMatch(selectedMatch, matches),
         ballByBallNotes: scoreBallByBall,
         innings: scoreInnings,
         teamALogoUrl: selectedTeamALogoUrl,
@@ -4228,33 +4302,450 @@ export function AdminMatchesDeskClient() {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    <div>
-                      <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-amber-300">
-                        <Award className="h-3.5 w-3.5" />
-                        Player of the Match (POTM)
-                      </label>
-                      <input
-                        type="text"
-                        value={scorePotm}
-                        onChange={(e) => setScorePotm(e.target.value)}
-                        placeholder="e.g. Virat Kohli (102 off 89)"
-                        className="mt-1 w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white focus:border-amber-400 focus:outline-none"
-                      />
-                    </div>
-                    <div>
-                      <label className="text-[11px] font-semibold text-slate-400">
-                        Key Overs / Highlights
-                      </label>
-                      <input
-                        type="text"
-                        value={scoreBallByBall}
-                        onChange={(e) => setScoreBallByBall(e.target.value)}
-                        placeholder="e.g. PP1: 58/1 • Kohli 50 off 44 • Bumrah 3/31"
-                        className="mt-1 w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white focus:border-emerald-400 focus:outline-none"
-                      />
-                    </div>
-                  </div>
+                  {/* Series Finale Awards (POTM + POTS) + Automated Next Series Prompt */}
+                  {(() => {
+                    const liveAvatarLookup =
+                      buildMatchPlayerAvatarLookup(selectedMatch);
+                    const sameSeriesMatches = matches.filter(
+                      (m) =>
+                        getMatchSeriesSlug(m) ===
+                          getMatchSeriesSlug(selectedMatch) &&
+                        (m.format ?? "").toUpperCase() ===
+                          (selectedMatch.format ?? "").toUpperCase()
+                    );
+                    const effectiveMatchNum =
+                      Number.parseInt(scoreMatchNumber, 10) ||
+                      selectedMatch.matchNumber ||
+                      undefined;
+                    const effectiveSeriesLen =
+                      Number.parseInt(scoreSeriesLength, 10) ||
+                      selectedMatch.seriesLength ||
+                      undefined;
+                    const evalMatch: CricketMatchDoc = {
+                      ...selectedMatch,
+                      status: scoreStatus,
+                      innings: scoreInnings,
+                      ...(effectiveMatchNum
+                        ? { matchNumber: effectiveMatchNum }
+                        : {}),
+                      ...(effectiveSeriesLen
+                        ? { seriesLength: effectiveSeriesLen }
+                        : {}),
+                      ...(scoreForceFinale ? { isSeriesFinale: true } : {}),
+                    };
+                    const seriesState = computeNextSeriesState(
+                      evalMatch,
+                      matches
+                    );
+                    const showPots =
+                      seriesState.isFinale ||
+                      scoreForceFinale ||
+                      Boolean(scorePotsName.trim());
+                    const showNextSeriesBanner =
+                      seriesState.promptNextSeries &&
+                      seriesState.nextSeriesDefaults &&
+                      !dismissedNextSeriesIds[selectedMatch.id];
+                    const motmResolvedAvatar =
+                      scoreMotmAvatar.trim() ||
+                      liveAvatarLookup.resolve(scorePotm);
+                    const potsResolvedAvatar =
+                      scorePotsAvatar.trim() ||
+                      liveAvatarLookup.resolve(scorePotsName);
+
+                    const handleCreateNextSeries = async () => {
+                      if (!db || !seriesState.nextSeriesDefaults) return;
+                      const d = seriesState.nextSeriesDefaults;
+                      setCreatingNextSeries(true);
+                      setNotice(null);
+                      try {
+                        const startDate = new Date(
+                          Date.now() + 7 * 24 * 60 * 60 * 1000
+                        );
+                        const isoStart = `${startDate.getFullYear()}-${String(startDate.getMonth() + 1).padStart(2, "0")}-${String(startDate.getDate()).padStart(2, "0")}T19:00`;
+                        const res = await createBatchSeriesFixtures(db, {
+                          seriesName: d.seriesName,
+                          format: d.format,
+                          gender: d.gender,
+                          teamACode: d.teamACode,
+                          teamAName: d.teamAName,
+                          teamBCode: d.teamBCode,
+                          teamBName: d.teamBName,
+                          startTimeInput: isoStart,
+                          matchCount: d.seriesLength,
+                          intervalDays: 2,
+                          venues: [selectedMatch.venue || "TBA"],
+                          isIndiaMatch: d.isIndiaMatch,
+                          replaceExistingInSeries: false,
+                        });
+                        setDismissedNextSeriesIds((prev) => ({
+                          ...prev,
+                          [selectedMatch.id]: true,
+                        }));
+                        setNotice({
+                          kind: "success",
+                          text: `Created next series "${d.seriesName}" (${res.createdCount} ${d.format} fixture${res.createdCount === 1 ? "" : "s"}, Match 1 of ${d.seriesLength}).`,
+                        });
+                      } catch (err) {
+                        setNotice({
+                          kind: "error",
+                          text:
+                            err instanceof Error
+                              ? err.message
+                              : "Failed to create next series.",
+                        });
+                      } finally {
+                        setCreatingNextSeries(false);
+                      }
+                    };
+
+                    return (
+                      <div className="space-y-3">
+                        {/* Next Series Prompt Banner */}
+                        {showNextSeriesBanner && seriesState.nextSeriesDefaults && (
+                          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-400/55 bg-gradient-to-r from-emerald-950/65 via-slate-900 to-amber-950/35 p-4 text-xs shadow-[0_0_24px_rgba(16,185,129,0.16)]">
+                            <div className="space-y-1">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="rounded bg-emerald-400 px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-slate-950">
+                                  Series Complete
+                                </span>
+                                <span className="text-sm font-black text-white">
+                                  Start Next Series?
+                                </span>
+                              </div>
+                              <p className="text-[11px] text-emerald-100/90">
+                                Prefilled:{" "}
+                                <strong>
+                                  {seriesState.nextSeriesDefaults.seriesName}
+                                </strong>{" "}
+                                • {seriesState.nextSeriesDefaults.teamACode} vs{" "}
+                                {seriesState.nextSeriesDefaults.teamBCode} •{" "}
+                                {seriesState.nextSeriesDefaults.format} • Match
+                                1 of {seriesState.nextSeriesDefaults.seriesLength}
+                              </p>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                disabled={creatingNextSeries}
+                                onClick={() => void handleCreateNextSeries()}
+                                className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-xl bg-emerald-400 px-3.5 py-1.5 text-xs font-black text-slate-950 hover:bg-emerald-300 disabled:opacity-50"
+                              >
+                                <Plus className="h-3.5 w-3.5" />
+                                {creatingNextSeries
+                                  ? "Creating..."
+                                  : "Create Next Series"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setDismissedNextSeriesIds((prev) => ({
+                                    ...prev,
+                                    [selectedMatch.id]: true,
+                                  }))
+                                }
+                                className="inline-flex min-h-[36px] cursor-pointer items-center rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-bold text-slate-300 hover:border-slate-500 hover:text-white"
+                              >
+                                Dismiss
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Series Position + Finale Override Row */}
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/75 px-3 py-2 text-[11px]">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-black uppercase tracking-wider text-slate-400">
+                              Series Tracker
+                            </span>
+                            <input
+                              type="number"
+                              min={1}
+                              max={15}
+                              value={scoreMatchNumber}
+                              onChange={(e) =>
+                                setScoreMatchNumber(e.target.value)
+                              }
+                              placeholder={`Match # (${seriesState.matchNumber})`}
+                              className="w-24 rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-xs text-white"
+                            />
+                            <span className="text-slate-500">of</span>
+                            <input
+                              type="number"
+                              min={1}
+                              max={15}
+                              value={scoreSeriesLength}
+                              onChange={(e) =>
+                                setScoreSeriesLength(e.target.value)
+                              }
+                              placeholder={`Len (${seriesState.seriesLength})`}
+                              className="w-24 rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-xs text-white"
+                            />
+                            {seriesState.isFinale && (
+                              <span className="rounded-full border border-amber-400/50 bg-amber-500/15 px-2 py-0.5 text-[10px] font-black uppercase text-amber-200">
+                                Series Finale
+                              </span>
+                            )}
+                          </div>
+                          <label className="inline-flex cursor-pointer items-center gap-1.5 font-bold text-amber-200">
+                            <input
+                              type="checkbox"
+                              checked={scoreForceFinale}
+                              onChange={(e) =>
+                                setScoreForceFinale(e.target.checked)
+                              }
+                              className="h-3.5 w-3.5 accent-amber-400"
+                            />
+                            Enable Man of the Series (Override)
+                          </label>
+                        </div>
+
+                        {/* Award Cards: Man of the Match (always) + Man of the Series (finale / override) */}
+                        <div
+                          className={`grid grid-cols-1 gap-3 ${
+                            showPots ? "lg:grid-cols-2" : ""
+                          }`}
+                        >
+                          {/* Man of the Match */}
+                          <div className="space-y-2.5 rounded-xl border border-amber-500/35 bg-amber-950/15 p-3.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2.5">
+                                {motmResolvedAvatar ? (
+                                  // eslint-disable-next-line @next/next/no-img-element
+                                  <img
+                                    src={motmResolvedAvatar}
+                                    alt={scorePotm || "POTM"}
+                                    className="h-9 w-9 shrink-0 rounded-full border border-amber-400/60 bg-slate-900 object-cover object-top"
+                                  />
+                                ) : (
+                                  <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-amber-400/50 bg-amber-500/20 text-[11px] font-black text-amber-100">
+                                    {getPlayerInitials(scorePotm)}
+                                  </span>
+                                )}
+                                <div>
+                                  <label className="inline-flex items-center gap-1 text-[11px] font-black uppercase tracking-wider text-amber-300">
+                                    <Award className="h-3.5 w-3.5" />
+                                    Man of the Match (POTM)
+                                  </label>
+                                  <p className="text-[10px] text-slate-400">
+                                    Match award &amp; contribution summary
+                                  </p>
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (!scorePotm.trim()) return;
+                                  const mc =
+                                    prefillMatchContributionFromScorecard(
+                                      evalMatch,
+                                      scorePotm
+                                    );
+                                  const sc =
+                                    prefillSeriesContributionFromMatches(
+                                      sameSeriesMatches,
+                                      scorePotm
+                                    );
+                                  if (mc) setScoreMotmMatchContrib(mc);
+                                  if (sc) setScoreMotmSeriesContrib(sc);
+                                }}
+                                className="rounded-lg border border-amber-400/40 bg-amber-500/15 px-2 py-1 text-[10px] font-bold text-amber-200 hover:bg-amber-500/25"
+                              >
+                                Prefill Stats
+                              </button>
+                            </div>
+
+                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                              <input
+                                type="text"
+                                value={scorePotm}
+                                onChange={(e) => setScorePotm(e.target.value)}
+                                placeholder="Player name"
+                                className="rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs text-white sm:col-span-2"
+                              />
+                              <select
+                                value={scoreMotmTeam}
+                                onChange={(e) =>
+                                  setScoreMotmTeam(e.target.value)
+                                }
+                                className="rounded-lg border border-slate-800 bg-slate-950 px-2 py-1.5 text-xs text-white"
+                              >
+                                <option value="">Team</option>
+                                <option value={selectedMatch.teamACode}>
+                                  {selectedMatch.teamACode}
+                                </option>
+                                <option value={selectedMatch.teamBCode}>
+                                  {selectedMatch.teamBCode}
+                                </option>
+                              </select>
+                            </div>
+                            <input
+                              type="text"
+                              value={scoreMotmAvatar}
+                              onChange={(e) =>
+                                setScoreMotmAvatar(e.target.value)
+                              }
+                              placeholder="Optional photo URL override (auto-uses squad photo)"
+                              className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-[11px] text-slate-200"
+                            />
+                            <input
+                              type="text"
+                              value={scoreMotmMatchContrib}
+                              onChange={(e) =>
+                                setScoreMotmMatchContrib(e.target.value)
+                              }
+                              placeholder="Match Contribution (e.g. 102*(89) SR 114.6)"
+                              className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                            />
+                            <input
+                              type="text"
+                              value={scoreMotmSeriesContrib}
+                              onChange={(e) =>
+                                setScoreMotmSeriesContrib(e.target.value)
+                              }
+                              placeholder="Series Contribution (optional)"
+                              className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                            />
+                          </div>
+
+                          {/* Man of the Series */}
+                          {showPots && (
+                            <div className="space-y-2.5 rounded-xl border border-indigo-400/40 bg-indigo-950/20 p-3.5">
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-2.5">
+                                  {potsResolvedAvatar ? (
+                                    // eslint-disable-next-line @next/next/no-img-element
+                                    <img
+                                      src={potsResolvedAvatar}
+                                      alt={scorePotsName || "POTS"}
+                                      className="h-9 w-9 shrink-0 rounded-full border border-indigo-400/60 bg-slate-900 object-cover object-top"
+                                    />
+                                  ) : (
+                                    <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-indigo-400/50 bg-indigo-500/20 text-[11px] font-black text-indigo-100">
+                                      {getPlayerInitials(scorePotsName)}
+                                    </span>
+                                  )}
+                                  <div>
+                                    <label className="inline-flex items-center gap-1 text-[11px] font-black uppercase tracking-wider text-indigo-200">
+                                      <Trophy className="h-3.5 w-3.5 text-amber-300" />
+                                      Man of the Series (POTS)
+                                    </label>
+                                    <p className="text-[10px] text-slate-400">
+                                      Series finale award &amp; cumulative stats
+                                    </p>
+                                  </div>
+                                </div>
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      if (!scorePotsName.trim()) return;
+                                      const mc =
+                                        prefillMatchContributionFromScorecard(
+                                          evalMatch,
+                                          scorePotsName
+                                        );
+                                      const sc =
+                                        prefillSeriesContributionFromMatches(
+                                          sameSeriesMatches,
+                                          scorePotsName
+                                        );
+                                      if (mc) setScorePotsMatchContrib(mc);
+                                      if (sc) setScorePotsSeriesContrib(sc);
+                                    }}
+                                    className="rounded-lg border border-indigo-400/40 bg-indigo-500/15 px-2 py-1 text-[10px] font-bold text-indigo-100 hover:bg-indigo-500/25"
+                                  >
+                                    Prefill Stats
+                                  </button>
+                                  {scorePotsName && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setScorePotsName("");
+                                        setScorePotsTeam("");
+                                        setScorePotsAvatar("");
+                                        setScorePotsMatchContrib("");
+                                        setScorePotsSeriesContrib("");
+                                      }}
+                                      className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] font-bold text-slate-300 hover:text-rose-300"
+                                    >
+                                      Clear
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                                <input
+                                  type="text"
+                                  value={scorePotsName}
+                                  onChange={(e) =>
+                                    setScorePotsName(e.target.value)
+                                  }
+                                  placeholder="Player name"
+                                  className="rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs text-white sm:col-span-2"
+                                />
+                                <select
+                                  value={scorePotsTeam}
+                                  onChange={(e) =>
+                                    setScorePotsTeam(e.target.value)
+                                  }
+                                  className="rounded-lg border border-slate-800 bg-slate-950 px-2 py-1.5 text-xs text-white"
+                                >
+                                  <option value="">Team</option>
+                                  <option value={selectedMatch.teamACode}>
+                                    {selectedMatch.teamACode}
+                                  </option>
+                                  <option value={selectedMatch.teamBCode}>
+                                    {selectedMatch.teamBCode}
+                                  </option>
+                                </select>
+                              </div>
+                              <input
+                                type="text"
+                                value={scorePotsAvatar}
+                                onChange={(e) =>
+                                  setScorePotsAvatar(e.target.value)
+                                }
+                                placeholder="Optional photo URL override (auto-uses squad photo)"
+                                className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-[11px] text-slate-200"
+                              />
+                              <input
+                                type="text"
+                                value={scorePotsMatchContrib}
+                                onChange={(e) =>
+                                  setScorePotsMatchContrib(e.target.value)
+                                }
+                                placeholder="Match Contribution (this finale)"
+                                className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                              />
+                              <input
+                                type="text"
+                                value={scorePotsSeriesContrib}
+                                onChange={(e) =>
+                                  setScorePotsSeriesContrib(e.target.value)
+                                }
+                                placeholder="Series Contribution (e.g. 241 runs • Avg 80.3 • 4 wkts)"
+                                className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                              />
+                            </div>
+                          )}
+                        </div>
+
+                        <div>
+                          <label className="text-[11px] font-semibold text-slate-400">
+                            Key Overs / Highlights
+                          </label>
+                          <input
+                            type="text"
+                            value={scoreBallByBall}
+                            onChange={(e) => setScoreBallByBall(e.target.value)}
+                            placeholder="e.g. PP1: 58/1 • Kohli 50 off 44 • Bumrah 3/31"
+                            className="mt-1 w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white focus:border-emerald-400 focus:outline-none"
+                          />
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   {/* Playing XI Status & Series Diff Arrows Summary */}
                   {(() => {

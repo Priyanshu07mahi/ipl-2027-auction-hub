@@ -37,6 +37,7 @@ import {
   computeBatterStrikeRate,
   computeBowlerEconomy,
   computeInningsRunRate,
+  computeNextSeriesState,
   computePlayingXIChanges,
   computeSecondInningsChaseMetrics,
   deriveFallOfWicketsFromInnings,
@@ -2403,12 +2404,147 @@ export function MatchDetailClient() {
                 <strong>Toss:</strong> {match.toss?.summary || match.tossSummary}
               </p>
             )}
-            {match.playerOfTheMatch && (
-              <div className="mt-2.5 inline-flex items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-bold text-amber-200">
-                <Award className="h-4 w-4 text-amber-400" />
-                <span>Player of the Match: {match.playerOfTheMatch}</span>
-              </div>
-            )}
+            {(() => {
+              const seriesState = computeNextSeriesState(match, seriesMatches);
+              const motmName =
+                match.manOfTheMatch?.name?.trim() ||
+                match.playerOfTheMatch?.trim() ||
+                "";
+              const potsName =
+                match.manOfTheSeries?.name?.trim() ||
+                match.playerOfTheSeries?.trim() ||
+                "";
+              const showAwardCards = Boolean(motmName || potsName);
+              const showBothCards = Boolean(
+                potsName || (seriesState.isFinale && motmName)
+              );
+
+              return (
+                <>
+                  {showAwardCards &&
+                    (showBothCards ? (
+                      <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        {motmName && (
+                          <div className="flex items-start gap-3 rounded-xl border border-amber-500/40 bg-gradient-to-br from-amber-950/35 to-slate-950/80 p-3 text-xs">
+                            <MatchPlayerAvatar
+                              name={motmName}
+                              avatarUrl={
+                                match.manOfTheMatch?.avatarUrl ||
+                                playerAvatars.resolve(motmName)
+                              }
+                              tone="amber"
+                              sizeClass="h-12 w-12 text-xs"
+                            />
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="inline-flex items-center gap-1 rounded bg-amber-400/20 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-amber-300">
+                                  <Award className="h-3 w-3" />
+                                  Man of the Match
+                                </span>
+                                {match.manOfTheMatch?.teamCode && (
+                                  <span className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[9px] font-bold text-slate-300">
+                                    {match.manOfTheMatch.teamCode}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="truncate text-sm font-black text-white">
+                                {motmName}
+                              </div>
+                              {match.manOfTheMatch?.matchContribution && (
+                                <p className="text-[11px] font-semibold text-amber-100">
+                                  <span className="text-slate-400">Match: </span>
+                                  {match.manOfTheMatch.matchContribution}
+                                </p>
+                              )}
+                              {match.manOfTheMatch?.seriesContribution && (
+                                <p className="text-[11px] text-slate-300">
+                                  <span className="text-slate-400">Series: </span>
+                                  {match.manOfTheMatch.seriesContribution}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                        )}
+
+                        {potsName && (
+                          <div className="flex items-start gap-3 rounded-xl border border-indigo-400/45 bg-gradient-to-br from-indigo-950/45 to-slate-950/80 p-3 text-xs">
+                            <MatchPlayerAvatar
+                              name={potsName}
+                              avatarUrl={
+                                match.manOfTheSeries?.avatarUrl ||
+                                playerAvatars.resolve(potsName)
+                              }
+                              tone="sky"
+                              sizeClass="h-12 w-12 text-xs"
+                            />
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="inline-flex items-center gap-1 rounded bg-indigo-400/20 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-indigo-200">
+                                  <Trophy className="h-3 w-3 text-amber-300" />
+                                  Man of the Series
+                                </span>
+                                {match.manOfTheSeries?.teamCode && (
+                                  <span className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[9px] font-bold text-slate-300">
+                                    {match.manOfTheSeries.teamCode}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="truncate text-sm font-black text-white">
+                                {potsName}
+                              </div>
+                              {match.manOfTheSeries?.matchContribution && (
+                                <p className="text-[11px] text-slate-300">
+                                  <span className="text-slate-400">Match: </span>
+                                  {match.manOfTheSeries.matchContribution}
+                                </p>
+                              )}
+                              {match.manOfTheSeries?.seriesContribution && (
+                                <p className="text-[11px] font-semibold text-indigo-100">
+                                  <span className="text-slate-400">Series: </span>
+                                  {match.manOfTheSeries.seriesContribution}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="mt-2.5 inline-flex items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-bold text-amber-200">
+                        <MatchPlayerAvatar
+                          name={motmName}
+                          avatarUrl={
+                            match.manOfTheMatch?.avatarUrl ||
+                            playerAvatars.resolve(motmName)
+                          }
+                          tone="amber"
+                          sizeClass="h-6 w-6 text-[9px]"
+                        />
+                        <Award className="h-4 w-4 text-amber-400" />
+                        <span>
+                          Player of the Match: {motmName}
+                          {match.manOfTheMatch?.matchContribution
+                            ? ` — ${match.manOfTheMatch.matchContribution}`
+                            : ""}
+                        </span>
+                      </div>
+                    ))}
+
+                  {seriesState.isSeriesCompleted && (
+                    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/40 bg-emerald-950/25 px-3.5 py-2 text-xs">
+                      <span className="font-extrabold text-emerald-200">
+                        Series Complete — Ready for Next Series
+                      </span>
+                      <Link
+                        href="/admin/matches"
+                        className="rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-1 text-[10px] font-black uppercase tracking-wider text-emerald-100 hover:bg-emerald-500/25"
+                      >
+                        Admin Desk →
+                      </Link>
+                    </div>
+                  )}
+                </>
+              );
+            })()}
 
             {/* Tabs: Live, Summary / Info, Scorecard, Squads, Graphs */}
             <div className="mt-5 flex flex-wrap gap-2 border-t border-slate-800 pt-4">
