@@ -19,6 +19,7 @@ import {
   Sparkles,
   Trophy,
   Users,
+  Wallet,
   X,
 } from "lucide-react";
 import {
@@ -30,6 +31,7 @@ import {
 } from "firebase/firestore";
 import { db, isFirebaseConfigured } from "@/lib/firebase";
 import {
+  buildMatchComparisonGraphs,
   buildProjectedScoreLadder,
   computeBatterStrikeRate,
   computeBowlerEconomy,
@@ -44,9 +46,9 @@ import {
   getFormatProjectionConfig,
   getMatchSeriesSlug,
   isIndiaCricketMatch,
+  mergeCommentaryFeed,
   OFFICIAL_SEEDED_CRICKET_MATCHES,
   oversStringToTotalBalls,
-  recomputeInningsBowlingMaidens,
   resolveEffectiveMatchStatus,
   isCelebrationExpired,
 } from "@/lib/matchesEngine";
@@ -64,6 +66,10 @@ import { TradeBannerDoc } from "@/types/ipl";
 import { PortalNavMenu } from "@/components/PortalNavMenu";
 import { SeasonCountdownBanner } from "@/components/SeasonCountdownBanner";
 import { TradeSpotlightBanner } from "@/components/TradeSpotlightBanner";
+import {
+  CommentaryWalletFilter,
+  LiveCommentaryWalletDrawer,
+} from "@/components/LiveCommentaryWallet";
 
 type DetailTab = "live" | "summary" | "scorecard" | "squads" | "graphs";
 
@@ -117,14 +123,778 @@ function PersonAvatar({
   );
 }
 
+function MatchGraphsSection({ match }: { match: CricketMatchDoc }) {
+  const [graphMode, setGraphMode] = useState<
+    "manhattan" | "worm" | "wickets" | "runrate" | "phases"
+  >("manhattan");
+  const [activeOver, setActiveOver] = useState<number | null>(null);
+
+  const graphs = useMemo(() => buildMatchComparisonGraphs(match), [match]);
+  const selectedOver =
+    activeOver && activeOver >= 1 && activeOver <= graphs.maxOver
+      ? activeOver
+      : graphs.maxOver > 0
+        ? graphs.maxOver
+        : null;
+
+  const selectedManhattan =
+    selectedOver !== null
+      ? graphs.manhattan[selectedOver - 1] ?? null
+      : null;
+  const selectedWorm =
+    selectedOver !== null ? graphs.worm[selectedOver - 1] ?? null : null;
+  const selectedWicket =
+    selectedOver !== null
+      ? graphs.wicketsBar[selectedOver - 1] ?? null
+      : null;
+  const selectedRr =
+    selectedOver !== null ? graphs.runRate[selectedOver - 1] ?? null : null;
+
+  if (graphs.maxOver === 0) {
+    return (
+      <section className="rounded-2xl border border-dashed border-slate-800 bg-slate-900/65 p-8 text-center text-xs text-slate-400">
+        No innings overs, ball logs, FOW entries, or over checkpoints recorded
+        yet. Auto-generated Manhattan, Worm, Wickets, Run Rate, and Phase
+        comparison charts will appear here as soon as play begins.
+      </section>
+    );
+  }
+
+  const svgWidth = 720;
+  const svgHeight = 250;
+  const padLeft = 42;
+  const padRight = 18;
+  const padTop = 18;
+  const padBottom = 30;
+  const plotW = svgWidth - padLeft - padRight;
+  const plotH = svgHeight - padTop - padBottom;
+
+  const xForOver = (ov: number) => {
+    if (graphs.maxOver <= 1) return padLeft + plotW / 2;
+    return padLeft + ((ov - 1) / (graphs.maxOver - 1)) * plotW;
+  };
+  const yForValue = (val: number, maxVal: number) => {
+    const safeMax = Math.max(1, maxVal);
+    return padTop + plotH - (Math.max(0, val) / safeMax) * plotH;
+  };
+
+  const buildPolylinePoints = (
+    coords: Array<{ ov: number; val: number | null }>,
+    maxVal: number
+  ) =>
+    coords
+      .filter((c): c is { ov: number; val: number } => c.val !== null)
+      .map((c) => `${xForOver(c.ov).toFixed(1)},${yForValue(c.val, maxVal).toFixed(1)}`)
+      .join(" ");
+
+  const xTickStep =
+    graphs.maxOver <= 12 ? 1 : graphs.maxOver <= 25 ? 2 : 5;
+  const xTicks: number[] = [];
+  for (let ov = 1; ov <= graphs.maxOver; ov += 1) {
+    if (ov === 1 || ov === graphs.maxOver || ov % xTickStep === 0) {
+      xTicks.push(ov);
+    }
+  }
+
+  return (
+    <section className="space-y-4">
+      <div className="rounded-2xl border border-slate-800/85 bg-slate-900/75 p-4 backdrop-blur-md sm:p-5">
+        {/* Header & Switcher */}
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="flex items-center gap-2 text-sm font-black uppercase tracking-wider text-white">
+              <BarChart3 className="h-4 w-4 text-amber-400" />
+              <span>Match Comparison Auto-Graphs</span>
+            </h2>
+            <p className="mt-0.5 text-[11px] text-slate-400">
+              Auto-derived from innings logs, over checkpoints, and fall of
+              wickets.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                { id: "manhattan", label: "Manhattan" },
+                { id: "worm", label: "Worm" },
+                { id: "wickets", label: "Wickets Bar" },
+                { id: "runrate", label: "Run Rate" },
+                { id: "phases", label: "Phase Bars" },
+              ] as const
+            ).map((tab) => {
+              const active = graphMode === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setGraphMode(tab.id)}
+                  className={`cursor-pointer rounded-xl border px-3 py-1.5 text-xs font-extrabold transition ${
+                    active
+                      ? "border-amber-400 bg-amber-500/20 text-amber-200"
+                      : "border-slate-800 bg-slate-950 text-slate-400 hover:border-slate-700 hover:text-white"
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Team Crest Legend & Estimation Indicator */}
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-y border-slate-800/80 py-2.5 text-xs">
+          <div className="flex flex-wrap items-center gap-4">
+            <span className="inline-flex items-center gap-2 font-bold text-sky-200">
+              <MatchTeamLogo
+                code={graphs.teamACode}
+                logoUrl={match.teamALogoUrl}
+                tone="sky"
+                sizeClass="h-6 w-6 text-[9px]"
+              />
+              <span className="h-2.5 w-2.5 rounded-sm bg-sky-400" />
+              <span>
+                {graphs.teamACode}
+                {!graphs.hasTeamA ? " (Yet to bat)" : ""}
+              </span>
+            </span>
+
+            <span className="inline-flex items-center gap-2 font-bold text-amber-200">
+              <MatchTeamLogo
+                code={graphs.teamBCode}
+                logoUrl={match.teamBLogoUrl}
+                tone="amber"
+                sizeClass="h-6 w-6 text-[9px]"
+              />
+              <span className="h-2.5 w-2.5 rounded-sm bg-amber-400" />
+              <span>
+                {graphs.teamBCode}
+                {!graphs.hasTeamB ? " (Yet to bat)" : ""}
+              </span>
+            </span>
+
+            {(graphMode === "manhattan" ||
+              graphMode === "worm" ||
+              graphMode === "wickets") && (
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-rose-300">
+                <span className="h-2.5 w-2.5 rounded-full border border-white bg-rose-500" />
+                Wicket
+              </span>
+            )}
+            {graphMode === "runrate" && graphs.targetRuns && (
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-rose-300">
+                <span className="inline-block w-4 border-t-2 border-dashed border-rose-400" />
+                Req RR (Target {graphs.targetRuns})
+              </span>
+            )}
+          </div>
+
+          {(graphs.hasEstimatedTeamA || graphs.hasEstimatedTeamB) && (
+            <span className="rounded-full border border-slate-700 bg-slate-950 px-2.5 py-0.5 text-[10px] font-bold text-slate-300">
+              Partial / checkpoint-interpolated overs marked dashed
+            </span>
+          )}
+        </div>
+
+        {/* Interactive Over Inspector */}
+        {graphMode !== "phases" && selectedOver !== null && (
+          <div className="mt-3 rounded-xl border border-slate-800 bg-slate-950/75 px-3.5 py-2.5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-mono text-xs font-black text-white">
+                Over {selectedOver} Breakdown
+              </span>
+              <div className="flex flex-wrap items-center gap-3 text-[11px]">
+                {selectedManhattan?.teamARuns !== null && selectedManhattan && (
+                  <span className="font-bold text-sky-300">
+                    {graphs.teamACode}: {selectedManhattan.teamARuns}r
+                    {selectedManhattan.teamAWickets > 0
+                      ? ` • ${selectedManhattan.teamAWickets}w`
+                      : ""}
+                    {selectedWorm?.teamACumRuns !== null && selectedWorm
+                      ? ` (${selectedWorm.teamACumRuns}/${selectedWicket?.teamACumWickets ?? 0})`
+                      : ""}
+                    {selectedRr?.teamACrr !== null && selectedRr
+                      ? ` • CRR ${selectedRr.teamACrr.toFixed(2)}`
+                      : ""}
+                    {selectedManhattan.teamAEstimated ? " ~est" : ""}
+                  </span>
+                )}
+                {selectedManhattan?.teamBRuns !== null && selectedManhattan && (
+                  <span className="font-bold text-amber-300">
+                    {graphs.teamBCode}: {selectedManhattan.teamBRuns}r
+                    {selectedManhattan.teamBWickets > 0
+                      ? ` • ${selectedManhattan.teamBWickets}w`
+                      : ""}
+                    {selectedWorm?.teamBCumRuns !== null && selectedWorm
+                      ? ` (${selectedWorm.teamBCumRuns}/${selectedWicket?.teamBCumWickets ?? 0})`
+                      : ""}
+                    {selectedRr?.teamBCrr !== null && selectedRr
+                      ? ` • CRR ${selectedRr.teamBCrr.toFixed(2)}`
+                      : ""}
+                    {selectedManhattan.teamBEstimated ? " ~est" : ""}
+                  </span>
+                )}
+                {typeof selectedRr?.requiredRr === "number" && (
+                  <span className="font-bold text-rose-300">
+                    Req RR: {selectedRr.requiredRr.toFixed(2)}
+                  </span>
+                )}
+              </div>
+            </div>
+            {((selectedManhattan?.teamAFow.length ?? 0) > 0 ||
+              (selectedManhattan?.teamBFow.length ?? 0) > 0) && (
+              <div className="mt-1.5 flex flex-wrap gap-2 border-t border-slate-800/80 pt-1.5 text-[11px]">
+                {selectedManhattan?.teamAFow.map((f, idx) => (
+                  <span
+                    key={`fa-${idx}`}
+                    className="rounded border border-sky-500/35 bg-sky-500/10 px-2 py-0.5 text-sky-200"
+                  >
+                    {graphs.teamACode} Wkt: {f.player} ({f.score}, {f.over} ov)
+                  </span>
+                ))}
+                {selectedManhattan?.teamBFow.map((f, idx) => (
+                  <span
+                    key={`fb-${idx}`}
+                    className="rounded border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-amber-200"
+                  >
+                    {graphs.teamBCode} Wkt: {f.player} ({f.score}, {f.over} ov)
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* GRAPH 1: MANHATTAN */}
+        {graphMode === "manhattan" && (
+          <div className="mt-4 overflow-x-auto pb-2">
+            <div
+              className="flex items-end gap-1.5 rounded-xl border border-slate-800/80 bg-slate-950/75 px-3 pb-3 pt-7"
+              style={{ minWidth: `${Math.max(520, graphs.maxOver * 24)}px` }}
+            >
+              {graphs.manhattan.map((pt) => {
+                const isSel = selectedOver === pt.over;
+                const aHeight =
+                  pt.teamARuns !== null
+                    ? Math.max(
+                        pt.teamARuns > 0 ? 8 : 2,
+                        Math.round((pt.teamARuns / graphs.maxPerOverRuns) * 140)
+                      )
+                    : 0;
+                const bHeight =
+                  pt.teamBRuns !== null
+                    ? Math.max(
+                        pt.teamBRuns > 0 ? 8 : 2,
+                        Math.round((pt.teamBRuns / graphs.maxPerOverRuns) * 140)
+                      )
+                    : 0;
+                return (
+                  <button
+                    key={`man-${pt.over}`}
+                    type="button"
+                    onMouseEnter={() => setActiveOver(pt.over)}
+                    onClick={() => setActiveOver(pt.over)}
+                    className={`group flex flex-1 cursor-pointer flex-col items-center rounded-lg px-0.5 py-1 transition ${
+                      isSel ? "bg-slate-800/75 ring-1 ring-amber-400/40" : "hover:bg-slate-900/80"
+                    }`}
+                  >
+                    <div className="flex h-[156px] items-end justify-center gap-0.5">
+                      {pt.teamARuns !== null && (
+                        <div className="flex flex-col items-center">
+                          {pt.teamAWickets > 0 && (
+                            <div className="mb-1 flex flex-col gap-0.5">
+                              {Array.from({
+                                length: Math.min(3, pt.teamAWickets),
+                              }).map((_, wi) => (
+                                <span
+                                  key={`aw-${wi}`}
+                                  className="h-2 w-2 rounded-full border border-white bg-rose-500"
+                                />
+                              ))}
+                            </div>
+                          )}
+                          <div
+                            className={`w-2.5 rounded-t transition-all sm:w-3 ${
+                              pt.teamAEstimated
+                                ? "border border-dashed border-sky-300 bg-sky-400/45"
+                                : "bg-sky-400"
+                            }`}
+                            style={{ height: `${aHeight}px` }}
+                          />
+                        </div>
+                      )}
+                      {pt.teamBRuns !== null && (
+                        <div className="flex flex-col items-center">
+                          {pt.teamBWickets > 0 && (
+                            <div className="mb-1 flex flex-col gap-0.5">
+                              {Array.from({
+                                length: Math.min(3, pt.teamBWickets),
+                              }).map((_, wi) => (
+                                <span
+                                  key={`bw-${wi}`}
+                                  className="h-2 w-2 rounded-full border border-white bg-rose-500"
+                                />
+                              ))}
+                            </div>
+                          )}
+                          <div
+                            className={`w-2.5 rounded-t transition-all sm:w-3 ${
+                              pt.teamBEstimated
+                                ? "border border-dashed border-amber-300 bg-amber-400/45"
+                                : "bg-amber-400"
+                            }`}
+                            style={{ height: `${bHeight}px` }}
+                          />
+                        </div>
+                      )}
+                    </div>
+                    <span className="mt-1.5 font-mono text-[10px] font-bold text-slate-400 group-hover:text-white">
+                      {pt.over}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* GRAPH 2: WORM */}
+        {graphMode === "worm" && (
+          <div className="mt-4 overflow-x-auto">
+            <svg
+              viewBox={`0 0 ${svgWidth} ${svgHeight}`}
+              className="h-auto w-full min-w-[480px] rounded-xl border border-slate-800/80 bg-slate-950/75"
+              role="img"
+              aria-label="Worm cumulative runs comparison chart"
+            >
+              {[0, 0.25, 0.5, 0.75, 1].map((frac) => {
+                const val = Math.round(graphs.maxCumRuns * frac);
+                const y = yForValue(val, graphs.maxCumRuns);
+                return (
+                  <g key={`wg-${frac}`}>
+                    <line
+                      x1={padLeft}
+                      y1={y}
+                      x2={svgWidth - padRight}
+                      y2={y}
+                      stroke="#1e293b"
+                      strokeDasharray="3 3"
+                    />
+                    <text
+                      x={padLeft - 6}
+                      y={y + 3}
+                      textAnchor="end"
+                      fill="#94a3b8"
+                      fontSize="10"
+                      fontFamily="monospace"
+                    >
+                      {val}
+                    </text>
+                  </g>
+                );
+              })}
+
+              {xTicks.map((ov) => {
+                const x = xForOver(ov);
+                return (
+                  <text
+                    key={`wx-${ov}`}
+                    x={x}
+                    y={svgHeight - 8}
+                    textAnchor="middle"
+                    fill="#94a3b8"
+                    fontSize="10"
+                    fontFamily="monospace"
+                  >
+                    {ov}
+                  </text>
+                );
+              })}
+
+              {selectedOver !== null && (
+                <line
+                  x1={xForOver(selectedOver)}
+                  y1={padTop}
+                  x2={xForOver(selectedOver)}
+                  y2={svgHeight - padBottom}
+                  stroke="#fbbf24"
+                  strokeOpacity="0.45"
+                  strokeDasharray="4 3"
+                />
+              )}
+
+              {graphs.hasTeamA && (
+                <polyline
+                  fill="none"
+                  stroke="#38bdf8"
+                  strokeWidth="2.75"
+                  strokeDasharray={graphs.hasEstimatedTeamA ? "6 3" : undefined}
+                  points={buildPolylinePoints(
+                    graphs.worm.map((p) => ({ ov: p.over, val: p.teamACumRuns })),
+                    graphs.maxCumRuns
+                  )}
+                />
+              )}
+              {graphs.hasTeamB && (
+                <polyline
+                  fill="none"
+                  stroke="#fbbf24"
+                  strokeWidth="2.75"
+                  strokeDasharray={graphs.hasEstimatedTeamB ? "6 3" : undefined}
+                  points={buildPolylinePoints(
+                    graphs.worm.map((p) => ({ ov: p.over, val: p.teamBCumRuns })),
+                    graphs.maxCumRuns
+                  )}
+                />
+              )}
+
+              {graphs.worm.map((pt) => {
+                const x = xForOver(pt.over);
+                return (
+                  <g
+                    key={`wn-${pt.over}`}
+                    onMouseEnter={() => setActiveOver(pt.over)}
+                    onClick={() => setActiveOver(pt.over)}
+                    className="cursor-pointer"
+                  >
+                    <rect
+                      x={x - 8}
+                      y={padTop}
+                      width={16}
+                      height={plotH}
+                      fill="transparent"
+                    />
+                    {pt.teamACumRuns !== null && pt.teamAWickets > 0 && (
+                      <circle
+                        cx={x}
+                        cy={yForValue(pt.teamACumRuns, graphs.maxCumRuns)}
+                        r={4.5}
+                        fill="#f43f5e"
+                        stroke="#ffffff"
+                        strokeWidth="1.5"
+                      />
+                    )}
+                    {pt.teamBCumRuns !== null && pt.teamBWickets > 0 && (
+                      <circle
+                        cx={x}
+                        cy={yForValue(pt.teamBCumRuns, graphs.maxCumRuns)}
+                        r={4.5}
+                        fill="#f43f5e"
+                        stroke="#ffffff"
+                        strokeWidth="1.5"
+                      />
+                    )}
+                  </g>
+                );
+              })}
+            </svg>
+          </div>
+        )}
+
+        {/* GRAPH 3: WICKETS BAR */}
+        {graphMode === "wickets" && (
+          <div className="mt-4 space-y-3">
+            <div className="overflow-x-auto pb-2">
+              <div
+                className="flex items-end gap-1.5 rounded-xl border border-slate-800/80 bg-slate-950/75 px-3 pb-3 pt-6"
+                style={{ minWidth: `${Math.max(520, graphs.maxOver * 24)}px` }}
+              >
+                {graphs.wicketsBar.map((pt) => {
+                  const isSel = selectedOver === pt.over;
+                  const aH =
+                    pt.teamAWickets > 0
+                      ? Math.max(
+                          22,
+                          Math.round(
+                            (pt.teamAWickets / graphs.maxOverWickets) * 116
+                          )
+                        )
+                      : 0;
+                  const bH =
+                    pt.teamBWickets > 0
+                      ? Math.max(
+                          22,
+                          Math.round(
+                            (pt.teamBWickets / graphs.maxOverWickets) * 116
+                          )
+                        )
+                      : 0;
+                  return (
+                    <button
+                      key={`wb-${pt.over}`}
+                      type="button"
+                      onMouseEnter={() => setActiveOver(pt.over)}
+                      onClick={() => setActiveOver(pt.over)}
+                      className={`group flex flex-1 cursor-pointer flex-col items-center rounded-lg px-0.5 py-1 transition ${
+                        isSel
+                          ? "bg-slate-800/75 ring-1 ring-rose-400/45"
+                          : "hover:bg-slate-900/80"
+                      }`}
+                    >
+                      <div className="flex h-[132px] items-end justify-center gap-0.5">
+                        {graphs.hasTeamA && pt.teamACumWickets !== null && (
+                          <div className="flex flex-col items-center">
+                            {pt.teamAMaiden && (
+                              <span
+                                title={`${graphs.teamACode} maiden over`}
+                                className="mb-1 rounded bg-emerald-500/20 px-1 text-[8px] font-black text-emerald-300"
+                              >
+                                M
+                              </span>
+                            )}
+                            {aH > 0 ? (
+                              <div
+                                className="flex w-3 items-start justify-center rounded-t bg-sky-400 pt-0.5 text-[9px] font-black text-slate-950"
+                                style={{ height: `${aH}px` }}
+                              >
+                                {pt.teamAWickets}
+                              </div>
+                            ) : (
+                              <div className="h-[2px] w-3 bg-slate-800" />
+                            )}
+                          </div>
+                        )}
+                        {graphs.hasTeamB && pt.teamBCumWickets !== null && (
+                          <div className="flex flex-col items-center">
+                            {pt.teamBMaiden && (
+                              <span
+                                title={`${graphs.teamBCode} maiden over`}
+                                className="mb-1 rounded bg-emerald-500/20 px-1 text-[8px] font-black text-emerald-300"
+                              >
+                                M
+                              </span>
+                            )}
+                            {bH > 0 ? (
+                              <div
+                                className="flex w-3 items-start justify-center rounded-t bg-amber-400 pt-0.5 text-[9px] font-black text-slate-950"
+                                style={{ height: `${bH}px` }}
+                              >
+                                {pt.teamBWickets}
+                              </div>
+                            ) : (
+                              <div className="h-[2px] w-3 bg-slate-800" />
+                            )}
+                          </div>
+                        )}
+                      </div>
+                      <span className="mt-1.5 font-mono text-[10px] font-bold text-slate-400 group-hover:text-white">
+                        {pt.over}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* GRAPH 4: RUN RATE */}
+        {graphMode === "runrate" && (
+          <div className="mt-4 overflow-x-auto">
+            <svg
+              viewBox={`0 0 ${svgWidth} ${svgHeight}`}
+              className="h-auto w-full min-w-[480px] rounded-xl border border-slate-800/80 bg-slate-950/75"
+              role="img"
+              aria-label="Run rate comparison chart"
+            >
+              {[0, 0.25, 0.5, 0.75, 1].map((frac) => {
+                const val = Number((graphs.maxCrr * frac).toFixed(1));
+                const y = yForValue(val, graphs.maxCrr);
+                return (
+                  <g key={`rg-${frac}`}>
+                    <line
+                      x1={padLeft}
+                      y1={y}
+                      x2={svgWidth - padRight}
+                      y2={y}
+                      stroke="#1e293b"
+                      strokeDasharray="3 3"
+                    />
+                    <text
+                      x={padLeft - 6}
+                      y={y + 3}
+                      textAnchor="end"
+                      fill="#94a3b8"
+                      fontSize="10"
+                      fontFamily="monospace"
+                    >
+                      {val.toFixed(1)}
+                    </text>
+                  </g>
+                );
+              })}
+
+              {xTicks.map((ov) => (
+                <text
+                  key={`rx-${ov}`}
+                  x={xForOver(ov)}
+                  y={svgHeight - 8}
+                  textAnchor="middle"
+                  fill="#94a3b8"
+                  fontSize="10"
+                  fontFamily="monospace"
+                >
+                  {ov}
+                </text>
+              ))}
+
+              {selectedOver !== null && (
+                <line
+                  x1={xForOver(selectedOver)}
+                  y1={padTop}
+                  x2={xForOver(selectedOver)}
+                  y2={svgHeight - padBottom}
+                  stroke="#fbbf24"
+                  strokeOpacity="0.45"
+                  strokeDasharray="4 3"
+                />
+              )}
+
+              {graphs.hasTeamA && (
+                <polyline
+                  fill="none"
+                  stroke="#38bdf8"
+                  strokeWidth="2.5"
+                  points={buildPolylinePoints(
+                    graphs.runRate.map((p) => ({ ov: p.over, val: p.teamACrr })),
+                    graphs.maxCrr
+                  )}
+                />
+              )}
+              {graphs.hasTeamB && (
+                <polyline
+                  fill="none"
+                  stroke="#fbbf24"
+                  strokeWidth="2.5"
+                  points={buildPolylinePoints(
+                    graphs.runRate.map((p) => ({ ov: p.over, val: p.teamBCrr })),
+                    graphs.maxCrr
+                  )}
+                />
+              )}
+              {graphs.chasingSide && graphs.targetRuns && (
+                <polyline
+                  fill="none"
+                  stroke="#fb7185"
+                  strokeWidth="2"
+                  strokeDasharray="5 4"
+                  points={buildPolylinePoints(
+                    graphs.runRate.map((p) => ({
+                      ov: p.over,
+                      val: p.requiredRr ?? null,
+                    })),
+                    graphs.maxCrr
+                  )}
+                />
+              )}
+
+              {graphs.runRate.map((pt) => {
+                const x = xForOver(pt.over);
+                return (
+                  <rect
+                    key={`rr-hit-${pt.over}`}
+                    x={x - 8}
+                    y={padTop}
+                    width={16}
+                    height={plotH}
+                    fill="transparent"
+                    className="cursor-pointer"
+                    onMouseEnter={() => setActiveOver(pt.over)}
+                    onClick={() => setActiveOver(pt.over)}
+                  />
+                );
+              })}
+            </svg>
+          </div>
+        )}
+
+        {/* GRAPH 5: PHASE BARS */}
+        {graphMode === "phases" && (
+          <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-3">
+            {graphs.phases.map((ph) => {
+              const maxPhaseRuns = Math.max(
+                ph.teamARuns ?? 0,
+                ph.teamBRuns ?? 0,
+                1
+              );
+              const aPct =
+                ph.teamARuns !== null
+                  ? Math.max(8, Math.round((ph.teamARuns / maxPhaseRuns) * 100))
+                  : 0;
+              const bPct =
+                ph.teamBRuns !== null
+                  ? Math.max(8, Math.round((ph.teamBRuns / maxPhaseRuns) * 100))
+                  : 0;
+              return (
+                <div
+                  key={ph.phase}
+                  className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/75 p-4"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-black uppercase tracking-wider text-white">
+                      {ph.label}
+                    </span>
+                    <span className="rounded border border-slate-800 bg-slate-900 px-2 py-0.5 font-mono text-[10px] font-bold text-slate-400">
+                      {ph.oversLabel}
+                    </span>
+                  </div>
+
+                  <div className="space-y-2.5 text-xs">
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between font-bold">
+                        <span className="text-sky-300">{graphs.teamACode}</span>
+                        <span className="font-mono text-white">
+                          {ph.teamARuns !== null
+                            ? `${ph.teamARuns}/${ph.teamAWickets ?? 0}${ph.teamAEstimated ? " ~est" : ""}`
+                            : "—"}
+                        </span>
+                      </div>
+                      <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-900">
+                        <div
+                          className="h-full rounded-full bg-sky-400"
+                          style={{ width: `${aPct}%` }}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between font-bold">
+                        <span className="text-amber-300">
+                          {graphs.teamBCode}
+                        </span>
+                        <span className="font-mono text-white">
+                          {ph.teamBRuns !== null
+                            ? `${ph.teamBRuns}/${ph.teamBWickets ?? 0}${ph.teamBEstimated ? " ~est" : ""}`
+                            : "—"}
+                        </span>
+                      </div>
+                      <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-900">
+                        <div
+                          className="h-full rounded-full bg-amber-400"
+                          style={{ width: `${bPct}%` }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
 function MatchTeamLogo({
   code,
   logoUrl,
   tone = "sky",
+  sizeClass = "h-8 w-8 text-[11px]",
 }: {
   code: string;
   logoUrl?: string;
   tone?: "sky" | "amber";
+  sizeClass?: string;
 }) {
   const [errSrc, setErrSrc] = useState<string | null>(null);
   const trimmed = logoUrl?.trim();
@@ -135,13 +905,13 @@ function MatchTeamLogo({
         src={trimmed}
         alt={code}
         onError={() => setErrSrc(trimmed)}
-        className="h-8 w-8 shrink-0 rounded-lg border border-slate-700 bg-slate-950 object-contain p-0.5"
+        className={`${sizeClass} shrink-0 rounded-lg border border-slate-700 bg-slate-950 object-contain p-0.5`}
       />
     );
   }
   return (
     <span
-      className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border text-[11px] font-black ${
+      className={`flex ${sizeClass} shrink-0 items-center justify-center rounded-lg border font-black ${
         tone === "sky"
           ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
           : "border-amber-400/50 bg-amber-500/20 text-amber-100"
@@ -660,6 +1430,9 @@ export function MatchDetailClient() {
     useState<MatchCelebrationEvent | null>(null);
   const [activeTab, setActiveTab] = useState<DetailTab>("scorecard");
   const [selectedInningsIdx, setSelectedInningsIdx] = useState<number>(0);
+  const [walletOpen, setWalletOpen] = useState(false);
+  const [commentaryFilter, setCommentaryFilter] =
+    useState<CommentaryWalletFilter>("all");
 
   useEffect(() => {
     if (!matchId || typeof window === "undefined") return;
@@ -1042,13 +1815,35 @@ export function MatchDetailClient() {
           )}
         </div>
 
-        <Link
-          href="/admin/matches"
-          className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-1.5 text-xs font-bold text-amber-200 transition hover:bg-amber-500/20"
-        >
-          <Shield className="h-3.5 w-3.5 text-amber-400" />
-          <span>Edit Match in Admin</span>
-        </Link>
+        <div className="flex flex-wrap items-center gap-2">
+          {match && (
+            <button
+              type="button"
+              onClick={() => setWalletOpen(true)}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-indigo-400/45 bg-indigo-500/15 px-3 py-1.5 text-xs font-extrabold text-indigo-100 transition hover:border-indigo-300 hover:bg-indigo-500/25"
+            >
+              <Wallet className="h-3.5 w-3.5 text-amber-300" />
+              <span>
+                Commentary Wallet (
+                {
+                  mergeCommentaryFeed(
+                    match.commentaryFeed ?? [],
+                    match.externalCommentary ?? [],
+                    Math.max(0, (match.innings?.length ?? 1) - 1)
+                  ).length
+                }
+                )
+              </span>
+            </button>
+          )}
+          <Link
+            href="/admin/matches"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-1.5 text-xs font-bold text-amber-200 transition hover:bg-amber-500/20"
+          >
+            <Shield className="h-3.5 w-3.5 text-amber-400" />
+            <span>Edit Match in Admin</span>
+          </Link>
+        </div>
       </div>
 
       {loading ? (
@@ -1266,13 +2061,7 @@ export function MatchDetailClient() {
                 b.name.toLowerCase() ===
                 (strip?.nonStrikerName ?? "").trim().toLowerCase()
             );
-            const liveBowlingResolved = activeInn
-              ? recomputeInningsBowlingMaidens(
-                  activeInn.bowling,
-                  activeInn.ballLog
-                )
-              : [];
-            const bowlerStats = liveBowlingResolved.find(
+            const bowlerStats = (activeInn?.bowling ?? []).find(
               (bw) =>
                 bw.name.toLowerCase() ===
                 (strip?.bowlerName ?? "").trim().toLowerCase()
@@ -1291,7 +2080,23 @@ export function MatchDetailClient() {
             const checkpoints = [...(match.checkpoints ?? [])].sort(
               (a, b) => a.inningsIndex - b.inningsIndex || a.over - b.over
             );
-            const commentary = match.commentaryFeed ?? [];
+            const commentary = mergeCommentaryFeed(
+              match.commentaryFeed ?? [],
+              match.externalCommentary ?? [],
+              Math.max(0, (match.innings?.length ?? 1) - 1)
+            );
+            const filteredCommentary =
+              commentaryFilter === "over_summary"
+                ? commentary.filter(
+                    (c) => c.kind === "over_summary" || c.kind === "over"
+                  )
+                : commentaryFilter === "wicket"
+                  ? commentary.filter((c) => c.kind === "wicket")
+                  : commentaryFilter === "drs"
+                    ? commentary.filter((c) => c.kind === "drs")
+                    : commentaryFilter === "feed"
+                      ? commentary.filter((c) => c.isExternal)
+                      : commentary;
             const recentMoments: MatchCelebrationEvent[] = [];
             const seenMomentIds = new Set<string>();
             for (const ev of [
@@ -1667,19 +2472,92 @@ export function MatchDetailClient() {
                   }
                 />
 
-                {/* Commentary Feed */}
+                {/* Commentary Feed (Merged Internal + Synced External Feed) */}
                 <div className="rounded-2xl border border-slate-800/85 bg-slate-900/75 p-4 backdrop-blur-md sm:p-5">
-                  <h3 className="text-xs font-black uppercase tracking-wider text-sky-300">
-                    Commentary Feed
-                  </h3>
-                  {commentary.length === 0 ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-xs font-black uppercase tracking-wider text-sky-300">
+                      Commentary Feed ({commentary.length})
+                    </h3>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {(
+                        [
+                          { id: "all", label: "All" },
+                          { id: "over_summary", label: "Overs" },
+                          { id: "wicket", label: "Wickets" },
+                          { id: "drs", label: "DRS" },
+                          { id: "feed", label: "Feed" },
+                        ] as const
+                      ).map((tab) => (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          onClick={() => setCommentaryFilter(tab.id)}
+                          className={`cursor-pointer rounded-lg border px-2 py-1 text-[10px] font-extrabold transition ${
+                            commentaryFilter === tab.id
+                              ? "border-amber-400 bg-amber-500/20 text-amber-200"
+                              : "border-slate-800 bg-slate-950 text-slate-400 hover:border-slate-700 hover:text-white"
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() => setWalletOpen(true)}
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-indigo-400/45 bg-indigo-500/15 px-2.5 py-1 text-[10px] font-extrabold text-indigo-100 hover:bg-indigo-500/25"
+                      >
+                        <Wallet className="h-3 w-3 text-amber-300" />
+                        Open Wallet
+                      </button>
+                    </div>
+                  </div>
+                  {filteredCommentary.length === 0 ? (
                     <div className="mt-3 rounded-xl border border-dashed border-slate-800 bg-slate-950/60 p-6 text-center text-xs text-slate-400">
-                      No commentary entries posted yet. Updates pushed from the
-                      Matches Admin Desk appear here in real time.
+                      {commentaryFilter === "feed"
+                        ? "No external commentary synced yet. Synced feed updates from /admin/matches appear here automatically."
+                        : "No commentary entries match this filter yet."}
                     </div>
                   ) : (
                     <div className="mt-3 space-y-2">
-                      {commentary.map((item) => {
+                      {filteredCommentary.map((item) => {
+                        if (item.kind === "over_summary") {
+                          return (
+                            <div
+                              key={`${item.id}-${item.over}`}
+                              className="rounded-xl border border-amber-500/45 bg-gradient-to-r from-amber-950/45 via-slate-900/95 to-indigo-950/40 px-3.5 py-2.5 text-xs shadow-sm"
+                            >
+                              <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="rounded bg-amber-400 px-2 py-0.5 text-[10px] font-black uppercase text-slate-950">
+                                    End of Over{" "}
+                                    {item.overSummary?.overNumber ?? item.over}
+                                  </span>
+                                  {item.overSummary?.isWicketMaiden ? (
+                                    <span className="rounded border border-fuchsia-400/60 bg-fuchsia-500/20 px-2 py-0.5 text-[9px] font-black uppercase text-fuchsia-200">
+                                      WICKET MAIDEN
+                                    </span>
+                                  ) : item.overSummary?.isMaiden ? (
+                                    <span className="rounded border border-emerald-400/60 bg-emerald-500/20 px-2 py-0.5 text-[9px] font-black uppercase text-emerald-200">
+                                      MAIDEN
+                                    </span>
+                                  ) : null}
+                                  {item.overSummary?.bowlerName && (
+                                    <span className="text-[11px] font-bold text-sky-200">
+                                      {item.overSummary.bowlerName}
+                                    </span>
+                                  )}
+                                </div>
+                                <span className="text-[10px] font-semibold text-slate-400">
+                                  Inn {item.inningsIndex + 1}
+                                </span>
+                              </div>
+                              <p className="font-semibold leading-relaxed text-amber-100">
+                                {item.text}
+                              </p>
+                            </div>
+                          );
+                        }
+
                         const kindBadge =
                           item.kind === "wicket"
                             ? "border-rose-500/45 bg-rose-500/20 text-rose-200"
@@ -1690,8 +2568,12 @@ export function MatchDetailClient() {
                                 : "border-slate-700 bg-slate-900 text-slate-300";
                         return (
                           <div
-                            key={item.id}
-                            className="flex items-start gap-3 rounded-xl border border-slate-800 bg-slate-950/75 px-3.5 py-2.5 text-xs"
+                            key={`${item.id}-${item.over}`}
+                            className={`flex items-start gap-3 rounded-xl border px-3.5 py-2.5 text-xs ${
+                              item.isExternal
+                                ? "border-indigo-500/30 bg-indigo-950/15"
+                                : "border-slate-800 bg-slate-950/75"
+                            }`}
                           >
                             <div className="shrink-0 space-y-1 text-center">
                               <div className="font-mono text-[11px] font-black text-amber-300">
@@ -1703,9 +2585,25 @@ export function MatchDetailClient() {
                                 {item.kind}
                               </span>
                             </div>
-                            <p className="min-w-0 flex-1 leading-relaxed text-slate-200">
-                              {item.text}
-                            </p>
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span
+                                  className={`rounded-full px-2 py-0 text-[9px] font-extrabold ${
+                                    item.isExternal
+                                      ? "border border-indigo-400/40 bg-indigo-500/15 text-indigo-200"
+                                      : "border border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                                  }`}
+                                >
+                                  {item.sourceLabel}
+                                </span>
+                                <span className="text-[10px] text-slate-500">
+                                  Inn {item.inningsIndex + 1}
+                                </span>
+                              </div>
+                              <p className="leading-relaxed text-slate-200">
+                                {item.text}
+                              </p>
+                            </div>
                           </div>
                         );
                       })}
@@ -2164,10 +3062,7 @@ export function MatchDetailClient() {
                                     </tr>
                                   </thead>
                                   <tbody className="divide-y divide-slate-800/70">
-                                    {recomputeInningsBowlingMaidens(
-                                      inn.bowling,
-                                      inn.ballLog
-                                    ).map((bw) => (
+                                    {inn.bowling.map((bw) => (
                                       <tr
                                         key={bw.id}
                                         className="hover:bg-slate-800/35"
@@ -2179,14 +3074,14 @@ export function MatchDetailClient() {
                                           {bw.overs}
                                         </td>
                                         <td className="px-2 py-2.5 text-right tabular-nums text-slate-300">
-                                          <span>{bw.maidens}</span>
-                                          {(bw.wicketMaidens ?? 0) > 0 && (
+                                          <span>{Number(bw.maidens ?? 0)}</span>
+                                          {Number(bw.wicketMaidens ?? 0) > 0 && (
                                             <span
-                                              title={`${bw.wicketMaidens} wicket maiden${bw.wicketMaidens === 1 ? "" : "s"}`}
+                                              title={`${Number(bw.wicketMaidens ?? 0)} wicket maiden${Number(bw.wicketMaidens ?? 0) === 1 ? "" : "s"}`}
                                               className="ml-1 inline-flex items-center rounded bg-amber-500/20 px-1 py-0.5 text-[9px] font-black uppercase tracking-tight text-amber-300 ring-1 ring-amber-400/35"
                                             >
-                                              {(bw.wicketMaidens ?? 0) > 1
-                                                ? `${bw.wicketMaidens}WM`
+                                              {Number(bw.wicketMaidens ?? 0) > 1
+                                                ? `${Number(bw.wicketMaidens ?? 0)}WM`
                                                 : "WM"}
                                             </span>
                                           )}
@@ -2769,129 +3664,16 @@ export function MatchDetailClient() {
             })()}
 
           {/* TAB: GRAPHS */}
-          {activeTab === "graphs" && (() => {
-            const checkpoints = [...(match.checkpoints ?? [])].sort(
-              (a, b) => a.over - b.over || a.inningsIndex - b.inningsIndex
-            );
-            const parseScoreRuns = (teamScore: string) => {
-              const num = Number.parseInt(teamScore.split(/[/-]/)[0] ?? "", 10);
-              return Number.isFinite(num) ? Math.max(0, num) : 0;
-            };
-            const maxCheckpointRuns = checkpoints.reduce(
-              (acc, cp) => Math.max(acc, parseScoreRuns(cp.teamScore)),
-              0
-            );
-            const maxInningsRuns = match.innings.reduce(
-              (acc, inn) => Math.max(acc, inn.runs || 0),
-              0
-            );
-            const chartMax = Math.max(maxCheckpointRuns, maxInningsRuns, 1);
-
-            return (
-              <section className="space-y-4">
-                {match.innings.length === 0 && checkpoints.length === 0 ? (
-                  <div className="rounded-2xl border border-dashed border-slate-800 bg-slate-900/65 p-8 text-center text-xs text-slate-400">
-                    No innings totals or over checkpoints recorded yet. Run comparison
-                    and progression bars will appear here as soon as scoring begins.
-                  </div>
-                ) : (
-                  <>
-                    {match.innings.length > 0 && (
-                      <div className="rounded-2xl border border-slate-800/85 bg-slate-900/75 p-4 backdrop-blur-md sm:p-5">
-                        <h2 className="flex items-center gap-2 text-sm font-black uppercase tracking-wider text-white">
-                          <BarChart3 className="h-4 w-4 text-amber-400" />
-                          <span>Innings Totals &amp; Run Rate Comparison</span>
-                        </h2>
-                        <div className="mt-4 space-y-3">
-                          {match.innings.map((inn, idx) => {
-                            const pct = Math.max(
-                              6,
-                              Math.round(((inn.runs || 0) / chartMax) * 100)
-                            );
-                            const rr = computeInningsRunRate(inn.runs, inn.overs);
-                            const barColor =
-                              idx === 0
-                                ? "from-sky-500 to-emerald-400"
-                                : "from-amber-500 to-orange-400";
-                            return (
-                              <div key={inn.id} className="space-y-1">
-                                <div className="flex items-center justify-between text-xs font-bold">
-                                  <span className="text-slate-200">
-                                    {inn.battingTeamCode}{" "}
-                                    <span className="text-slate-500">
-                                      ({ordinalInningsLabel(inn.inningsNumber)})
-                                    </span>
-                                  </span>
-                                  <span className="font-mono text-white">
-                                    {inn.runs}/{inn.wickets} ({inn.overs} ov • CRR{" "}
-                                    {rr})
-                                  </span>
-                                </div>
-                                <div className="h-3 w-full overflow-hidden rounded-full bg-slate-950">
-                                  <div
-                                    className={`h-full rounded-full bg-gradient-to-r ${barColor}`}
-                                    style={{ width: `${pct}%` }}
-                                  />
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
-
-                    {checkpoints.length > 0 && (
-                      <div className="rounded-2xl border border-slate-800/85 bg-slate-900/75 p-4 backdrop-blur-md sm:p-5">
-                        <h3 className="text-xs font-black uppercase tracking-wider text-emerald-300">
-                          Cumulative Runs by Over Checkpoint
-                        </h3>
-                        <div className="mt-4 space-y-2.5">
-                          {checkpoints.map((cp, idx) => {
-                            const runs = parseScoreRuns(cp.teamScore);
-                            const pct = Math.max(
-                              6,
-                              Math.round((runs / chartMax) * 100)
-                            );
-                            const inn = match.innings[cp.inningsIndex];
-                            const code =
-                              inn?.battingTeamCode || `Inn ${cp.inningsIndex + 1}`;
-                            const isSecond = cp.inningsIndex === 1;
-                            return (
-                              <div
-                                key={`g-${cp.inningsIndex}-${cp.over}-${idx}`}
-                                className="space-y-1"
-                              >
-                                <div className="flex items-center justify-between text-xs">
-                                  <span className="font-bold text-slate-300">
-                                    {code} • Over {cp.over}
-                                  </span>
-                                  <span className="font-mono font-bold text-white">
-                                    {cp.teamScore}
-                                    {cp.runRate ? ` (RR ${cp.runRate})` : ""}
-                                  </span>
-                                </div>
-                                <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-950">
-                                  <div
-                                    className={`h-full rounded-full ${
-                                      isSecond
-                                        ? "bg-amber-400"
-                                        : "bg-emerald-400"
-                                    }`}
-                                    style={{ width: `${pct}%` }}
-                                  />
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
-                  </>
-                )}
-              </section>
-            );
-          })()}
+          {activeTab === "graphs" && <MatchGraphsSection match={match} />}
         </div>
+      )}
+
+      {match && (
+        <LiveCommentaryWalletDrawer
+          match={match}
+          open={walletOpen}
+          onClose={() => setWalletOpen(false)}
+        />
       )}
     </div>
   );

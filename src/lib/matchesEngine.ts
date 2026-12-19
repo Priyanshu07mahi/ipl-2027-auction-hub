@@ -31,9 +31,11 @@ import {
   MatchDrsReviewType,
   MatchDrsStatus,
   MatchDroppedCatchEvent,
+  MatchExternalCommentaryItem,
   MatchExtras,
   MatchFallOfWicketEntry,
   MatchInningsSnapshot,
+  MatchLastCompletedOverSummary,
   MatchLiveStrip,
   MatchOfficialsInfo,
   MatchOverBallLog,
@@ -42,6 +44,7 @@ import {
   MatchSquadMember,
   MatchSupportStaffMember,
   MatchTossInfo,
+  MergedCommentaryItem,
 } from "@/types/matches";
 
 export function formatFielderDismissalLabel(
@@ -303,27 +306,48 @@ export function computeBowlerEconomy(runs: number, oversStr: string): string {
   return (runs / decimalOvers).toFixed(2);
 }
 
-/** Recompute a bowler's maidens and wicket-maidens from per-over ball logs, ignoring byes and leg-byes. */
+/** Recompute a bowler's maidens and wicket-maidens from per-over ball logs, preserving manual counts when logs are absent or incomplete. */
 export function recomputeBowlerMaidenStats(
   bowlerLine: MatchBowlerLine,
-  overLogs: MatchOverBallLog[]
+  overLogs: MatchOverBallLog[],
+  options?: { forceFullRecompute?: boolean }
 ): MatchBowlerLine {
+  const existingMaidens = Math.max(
+    0,
+    Math.round(Number(bowlerLine.maidens) || 0)
+  );
+  const existingWicketMaidens = Math.max(
+    0,
+    Math.round(Number(bowlerLine.wicketMaidens) || 0)
+  );
   const cleanName = (bowlerLine.name ?? "").trim();
+  const cleanNameLower = cleanName.toLowerCase();
+
   if (!cleanName || !Array.isArray(overLogs) || overLogs.length === 0) {
-    return {
-      ...bowlerLine,
-      maidens: 0,
-      wicketMaidens: 0,
-    };
+    return options?.forceFullRecompute
+      ? { ...bowlerLine, maidens: 0, wicketMaidens: 0 }
+      : {
+          ...bowlerLine,
+          maidens: existingMaidens,
+          wicketMaidens: existingWicketMaidens,
+        };
   }
 
   const perOver = new Map<
     number,
     { legalBalls: number; bowlerRuns: number; wickets: number }
   >();
+  let matchedLogsCount = 0;
 
   for (const log of overLogs) {
-    if (!isSameCricketer(log.bowlerName, cleanName)) continue;
+    const logName = (log.bowlerName ?? "").trim();
+    if (!logName) continue;
+    const matched =
+      logName.toLowerCase() === cleanNameLower ||
+      isSameCricketer(logName, cleanName);
+    if (!matched) continue;
+
+    matchedLogsCount += 1;
     const overNo = Math.max(1, Math.round(Number(log.overNumber) || 1));
     const bucket = perOver.get(overNo) ?? {
       legalBalls: 0,
@@ -337,7 +361,7 @@ export function recomputeBowlerMaidenStats(
     const batRuns = Math.max(0, Math.round(Number(log.batRuns) || 0));
     const wides = Math.max(0, Math.round(Number(log.wides) || 0));
     const noBalls = Math.max(0, Math.round(Number(log.noBalls) || 0));
-    // Byes and leg-byes do not count against the bowler's maiden eligibility.
+    // Byes and leg-byes are explicitly ignored for maiden eligibility.
     bucket.bowlerRuns += batRuns + wides + noBalls;
 
     if (log.isWicket && log.dismissalType !== "retired_hurt") {
@@ -347,33 +371,76 @@ export function recomputeBowlerMaidenStats(
     perOver.set(overNo, bucket);
   }
 
+  if (matchedLogsCount === 0) {
+    return options?.forceFullRecompute
+      ? { ...bowlerLine, maidens: 0, wicketMaidens: 0 }
+      : {
+          ...bowlerLine,
+          maidens: existingMaidens,
+          wicketMaidens: existingWicketMaidens,
+        };
+  }
+
   let maidens = 0;
   let wicketMaidens = 0;
+  let loggedCompletedOvers = 0;
   for (const stats of perOver.values()) {
+    if (stats.legalBalls >= 6) {
+      loggedCompletedOvers += 1;
+    }
     const isMaiden = stats.legalBalls === 6 && stats.bowlerRuns === 0;
     const isWicketMaiden = isMaiden && stats.wickets >= 1;
     if (isMaiden) maidens += 1;
     if (isWicketMaiden) wicketMaidens += 1;
   }
 
+  const lineCompletedOvers = Math.floor(
+    oversStringToTotalBalls(bowlerLine.overs) / 6
+  );
+  const hasFullBallLogCoverage = loggedCompletedOvers >= lineCompletedOvers;
+
+  if (options?.forceFullRecompute || hasFullBallLogCoverage) {
+    return {
+      ...bowlerLine,
+      maidens,
+      wicketMaidens,
+    };
+  }
+
+  // Incomplete ball log (e.g., earlier overs entered manually/via Checkpoints):
+  // never overwrite existing/manual maidens with 0.
+  const nextMaidens =
+    maidens > 0 ? Math.max(existingMaidens, maidens) : existingMaidens;
+  const nextWicketMaidens =
+    wicketMaidens > 0
+      ? Math.max(existingWicketMaidens, wicketMaidens)
+      : existingWicketMaidens;
+
   return {
     ...bowlerLine,
-    maidens,
-    wicketMaidens,
+    maidens: nextMaidens,
+    wicketMaidens: nextWicketMaidens,
   };
 }
 
-/** Recompute maidens/wicket-maidens for bowlers present in an innings ball log without overwriting manual rows absent from the log. */
+/** Recompute maidens/wicket-maidens for bowlers present in an innings ball log without overwriting manual rows absent from or uncovered by the log. */
 export function recomputeInningsBowlingMaidens(
   bowling: MatchBowlerLine[],
-  ballLog?: MatchOverBallLog[]
+  ballLog?: MatchOverBallLog[],
+  options?: { forceFullRecompute?: boolean }
 ): MatchBowlerLine[] {
   if (!ballLog || ballLog.length === 0) {
     return bowling;
   }
   return bowling.map((bw) => {
-    const hasLogs = ballLog.some((l) => isSameCricketer(l.bowlerName, bw.name));
-    return hasLogs ? recomputeBowlerMaidenStats(bw, ballLog) : bw;
+    const bwLower = (bw.name ?? "").trim().toLowerCase();
+    const hasLogs = ballLog.some((l) => {
+      const lName = (l.bowlerName ?? "").trim();
+      return (
+        lName.toLowerCase() === bwLower || isSameCricketer(lName, bw.name)
+      );
+    });
+    return hasLogs ? recomputeBowlerMaidenStats(bw, ballLog, options) : bw;
   });
 }
 
@@ -2742,8 +2809,8 @@ export async function saveMatchScorecardSnapshot(
         }
       );
 
-      const sanitizedBowling = recomputeInningsBowlingMaidens(
-        (inn.bowling ?? []).map((bw, bwIdx) => {
+      const sanitizedBowling: MatchBowlerLine[] = (inn.bowling ?? []).map(
+        (bw, bwIdx) => {
           const maidensVal = Math.max(0, Math.round(Number(bw.maidens) || 0));
           const wmVal = Math.min(
             maidensVal,
@@ -2760,8 +2827,7 @@ export async function saveMatchScorecardSnapshot(
             noBalls: Math.max(0, Math.round(Number(bw.noBalls) || 0)),
             wides: Math.max(0, Math.round(Number(bw.wides) || 0)),
           };
-        }),
-        cleanBallLog
+        }
       );
 
       const baseSanitized: MatchInningsSnapshot = {
@@ -3031,6 +3097,7 @@ export async function saveMatchLiveCenter(
     tossSummary?: string;
     liveStrip?: MatchLiveStrip;
     commentaryFeed?: MatchCommentaryEntry[];
+    externalCommentary?: MatchExternalCommentaryItem[];
     drsReviews?: MatchDrsReviews;
     matchOfficials?: MatchOfficialsInfo;
     liveNote?: string;
@@ -3094,6 +3161,40 @@ export async function saveMatchLiveCenter(
       ...(ls.projectedScore?.trim()
         ? { projectedScore: ls.projectedScore.trim() }
         : {}),
+      ...(ls.lastCompletedOverSummary
+        ? {
+            lastCompletedOverSummary: {
+              overNumber: ls.lastCompletedOverSummary.overNumber,
+              overRuns: ls.lastCompletedOverSummary.overRuns,
+              bowlerRunsInOver: ls.lastCompletedOverSummary.bowlerRunsInOver,
+              wicketsInOver: ls.lastCompletedOverSummary.wicketsInOver,
+              isMaiden: Boolean(ls.lastCompletedOverSummary.isMaiden),
+              isWicketMaiden: Boolean(
+                ls.lastCompletedOverSummary.isWicketMaiden
+              ),
+              bowlerName: ls.lastCompletedOverSummary.bowlerName,
+              ...(ls.lastCompletedOverSummary.teamScore
+                ? { teamScore: ls.lastCompletedOverSummary.teamScore }
+                : {}),
+              ...(ls.lastCompletedOverSummary.crr
+                ? { crr: ls.lastCompletedOverSummary.crr }
+                : {}),
+              ...(typeof ls.lastCompletedOverSummary.afterLegalBalls ===
+              "number"
+                ? {
+                    afterLegalBalls:
+                      ls.lastCompletedOverSummary.afterLegalBalls,
+                  }
+                : {}),
+              ...(ls.lastCompletedOverSummary.nextBowlerName
+                ? { nextBowlerName: ls.lastCompletedOverSummary.nextBowlerName }
+                : {}),
+            },
+          }
+        : {}),
+      ...(typeof ls.awaitingNextBowler === "boolean"
+        ? { awaitingNextBowler: ls.awaitingNextBowler }
+        : {}),
       ...(Array.isArray(params.activeSubstituteFielders ?? ls.activeSubstituteFielders)
         ? {
             activeSubstituteFielders: (
@@ -3135,6 +3236,49 @@ export async function saveMatchLiveCenter(
         kind: c.kind,
         text: c.text.trim(),
         createdAt: c.createdAt || new Date().toISOString(),
+        ...(typeof c.inningsIndex === "number"
+          ? { inningsIndex: Math.max(0, Math.round(c.inningsIndex)) }
+          : {}),
+        ...(typeof c.afterLegalBalls === "number"
+          ? { afterLegalBalls: Math.max(0, Math.round(c.afterLegalBalls)) }
+          : {}),
+        ...(c.overSummary
+          ? {
+              overSummary: {
+                overNumber: c.overSummary.overNumber,
+                overRuns: c.overSummary.overRuns,
+                bowlerRunsInOver: c.overSummary.bowlerRunsInOver,
+                wicketsInOver: c.overSummary.wicketsInOver,
+                isMaiden: Boolean(c.overSummary.isMaiden),
+                isWicketMaiden: Boolean(c.overSummary.isWicketMaiden),
+                bowlerName: c.overSummary.bowlerName,
+                ...(c.overSummary.teamScore
+                  ? { teamScore: c.overSummary.teamScore }
+                  : {}),
+                ...(c.overSummary.crr ? { crr: c.overSummary.crr } : {}),
+                ...(typeof c.overSummary.afterLegalBalls === "number"
+                  ? { afterLegalBalls: c.overSummary.afterLegalBalls }
+                  : {}),
+                ...(c.overSummary.nextBowlerName
+                  ? { nextBowlerName: c.overSummary.nextBowlerName }
+                  : {}),
+              },
+            }
+          : {}),
+      }));
+  }
+  if (Array.isArray(params.externalCommentary)) {
+    payload.externalCommentary = params.externalCommentary
+      .filter((e) => e.text.trim().length > 0)
+      .slice(0, 120)
+      .map((e, idx) => ({
+        id: e.id.trim() || `ext-${Date.now()}-${idx}`,
+        inningsIndex: Math.max(0, Math.round(Number(e.inningsIndex) || 0)),
+        over: (e.over ?? "").trim() || "0.0",
+        text: e.text.trim(),
+        sourceLabel: e.sourceLabel.trim() || "Live Wire",
+        kind: e.kind ?? "ball",
+        createdAtMs: Number(e.createdAtMs) || Date.now(),
       }));
   }
   if (params.drsReviews) {
@@ -3235,6 +3379,7 @@ export interface ApplyLiveBallInput {
   teamACode?: string;
   teamBCode?: string;
   nowMs?: number;
+  nextBowlerName?: string;
 }
 
 export interface ApplyLiveBallResult {
@@ -3245,6 +3390,8 @@ export interface ApplyLiveBallResult {
   ballLabel: string;
   activeCelebration: MatchCelebrationEvent | null;
   celebrationHistory: MatchCelebrationEvent[];
+  completedOver: boolean;
+  completedOverSummary: MatchLastCompletedOverSummary | null;
 }
 
 const CELEBRATION_PRIORITY: Record<MatchCelebrationKind, number> = {
@@ -3659,7 +3806,8 @@ export function applyLiveBallToMatchState(
   const isIllegal =
     deliveryKind === "wide" ||
     deliveryKind === "no_ball" ||
-    deliveryKind === "wide_no_ball_override";
+    deliveryKind === "wide_no_ball_override" ||
+    deliveryKind === "penalty";
   const countsAsLegalBall = !isIllegal && !isRetiredHurt;
 
   const prevLegalBalls = oversStringToTotalBalls(inn.overs);
@@ -3726,7 +3874,20 @@ export function applyLiveBallToMatchState(
           ? `FOUR! ${batLabel} cracks it past the ropes off ${bowlLabel}.`
           : batRunsVal === 6
             ? `SIX! ${batLabel} launches ${bowlLabel} over the boundary!`
-            : `${bowlLabel} to ${batLabel}, ${batRunsVal} run${batRunsVal === 1 ? "" : "s"}.`;
+            : batRunsVal === 5
+              ? `${bowlLabel} to ${batLabel}, 5 runs (all-run / overthrow).`
+              : `${bowlLabel} to ${batLabel}, ${batRunsVal} run${batRunsVal === 1 ? "" : "s"}.`;
+  } else if (deliveryKind === "penalty") {
+    const penVal = Math.max(
+      1,
+      Math.round(input.extraRuns ?? input.batRuns ?? 5)
+    );
+    inn.runs += penVal;
+    extras.penalty = (extras.penalty ?? 0) + penVal;
+    ballPenalty = penVal;
+    recentChip = `PEN+${penVal}`;
+    commKind = "note";
+    commText = `Penalty runs awarded: +${penVal} to ${inn.battingTeamCode} (ball not counted).`;
   } else if (deliveryKind === "wide") {
     const wideExtra = Math.max(0, Math.round(input.extraRuns ?? 0));
     const wideTotal = 1 + wideExtra;
@@ -4006,12 +4167,120 @@ export function applyLiveBallToMatchState(
       kind: commKind,
       text: commText,
       createdAt: nowIso,
+      inningsIndex: safeIdx,
     };
     nextCommentary = [newEntry, ...input.commentaryFeed].slice(0, 80);
   }
 
   const rr = computeInningsRunRate(inn.runs, inn.overs);
   const nextLiveNote = `${inn.battingTeamCode} ${inn.runs}/${inn.wickets} (${inn.overs} ov • CRR ${rr})`;
+
+  let completedOverSummary: MatchLastCompletedOverSummary | null = null;
+  if (completedOver) {
+    const completedOverNum = Math.floor(nextLegalBalls / 6);
+    const overBallEntries = (inn.ballLog ?? []).filter(
+      (bl) => bl.overNumber === completedOverNum
+    );
+    let overRuns = 0;
+    let bowlerRunsInOver = 0;
+    let wicketsInOver = 0;
+    let legalBallsInOver = 0;
+    for (const bl of overBallEntries) {
+      const bat = Math.max(0, Math.round(Number(bl.batRuns) || 0));
+      const wd = Math.max(0, Math.round(Number(bl.wides) || 0));
+      const nb = Math.max(0, Math.round(Number(bl.noBalls) || 0));
+      const b = Math.max(0, Math.round(Number(bl.byes) || 0));
+      const lb = Math.max(0, Math.round(Number(bl.legByes) || 0));
+      const pen = Math.max(0, Math.round(Number(bl.penalty) || 0));
+      overRuns += bat + wd + nb + b + lb + pen;
+      bowlerRunsInOver += bat + wd + nb;
+      if (bl.isLegalBall) legalBallsInOver += 1;
+      if (bl.isWicket && bl.dismissalType !== "retired_hurt") {
+        wicketsInOver += 1;
+      }
+    }
+    const isMaiden = legalBallsInOver === 6 && bowlerRunsInOver === 0;
+    const isWicketMaiden = isMaiden && wicketsInOver >= 1;
+
+    let suggestedNextBowler = (input.nextBowlerName ?? "").trim();
+    if (
+      suggestedNextBowler &&
+      bowlerName &&
+      isSameCricketer(suggestedNextBowler, bowlerName)
+    ) {
+      suggestedNextBowler = "";
+    }
+    if (!suggestedNextBowler) {
+      const prevBowlerLog = [...(inn.ballLog ?? [])]
+        .reverse()
+        .find(
+          (bl) =>
+            bl.overNumber < completedOverNum &&
+            bl.bowlerName.trim().length > 0 &&
+            (!bowlerName || !isSameCricketer(bl.bowlerName, bowlerName))
+        );
+      if (prevBowlerLog) {
+        suggestedNextBowler = prevBowlerLog.bowlerName.trim();
+      } else {
+        const altBowler = [...(inn.bowling ?? [])]
+          .reverse()
+          .find(
+            (bw) =>
+              bw.name.trim().length > 0 &&
+              (!bowlerName || !isSameCricketer(bw.name, bowlerName))
+          );
+        if (altBowler) suggestedNextBowler = altBowler.name.trim();
+      }
+    }
+
+    const maidenBadge = isWicketMaiden
+      ? " · WICKET MAIDEN"
+      : isMaiden
+        ? " · MAIDEN"
+        : "";
+    const wicketSuffix =
+      wicketsInOver > 0 && !isWicketMaiden
+        ? ` · ${wicketsInOver} wkt${wicketsInOver === 1 ? "" : "s"}`
+        : "";
+    const nextUpSuffix = suggestedNextBowler
+      ? ` · Next up: ${suggestedNextBowler}`
+      : "";
+
+    completedOverSummary = {
+      overNumber: completedOverNum,
+      overRuns,
+      bowlerRunsInOver,
+      wicketsInOver,
+      isMaiden,
+      isWicketMaiden,
+      bowlerName: bowlerName || "Bowler",
+      teamScore: `${inn.battingTeamCode} ${inn.runs}/${inn.wickets}`,
+      crr: rr,
+      afterLegalBalls: nextLegalBalls,
+      ...(suggestedNextBowler ? { nextBowlerName: suggestedNextBowler } : {}),
+    };
+
+    const summaryEntry: MatchCommentaryEntry = {
+      id: `${entryId}-eos-${completedOverNum}`,
+      over: `${completedOverNum}.0`,
+      kind: "over_summary",
+      text: `End of over ${completedOverNum}: ${overRuns} run${overRuns === 1 ? "" : "s"} scored · ${inn.battingTeamCode} ${inn.runs}/${inn.wickets} (CRR ${rr})${maidenBadge}${wicketSuffix}${nextUpSuffix}`,
+      createdAt: nowIso,
+      inningsIndex: safeIdx,
+      afterLegalBalls: nextLegalBalls,
+      overSummary: completedOverSummary,
+    };
+
+    nextCommentary = [summaryEntry, ...nextCommentary].slice(0, 80);
+  }
+
+  const finalLiveStrip: MatchLiveStrip = {
+    ...nextLiveStrip,
+    lastCompletedOverSummary: completedOver
+      ? completedOverSummary
+      : (input.liveStrip.lastCompletedOverSummary ?? null),
+    awaitingNextBowler: completedOver,
+  };
 
   const celNowMs = input.nowMs ?? (Date.parse(nowIso) || Date.now());
   const teamACodeResolved = (input.teamACode || battingTeamCode).trim();
@@ -4058,12 +4327,14 @@ export function applyLiveBallToMatchState(
 
   return {
     inningsList: list,
-    liveStrip: nextLiveStrip,
+    liveStrip: finalLiveStrip,
     commentaryFeed: nextCommentary,
     liveNote: nextLiveNote,
     ballLabel: inn.overs,
     activeCelebration: celAfter.activeCelebration,
     celebrationHistory: celAfter.celebrationHistory,
+    completedOver,
+    completedOverSummary,
   };
 }
 
@@ -4634,4 +4905,691 @@ export async function deleteCricketMatch(
   const cleanId = matchId.trim();
   if (!cleanId) return;
   await deleteDoc(doc(db, "cricket_matches", cleanId));
+}
+
+function normalizeCommentaryText(text: string): string {
+  return text.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+function buildCommentaryDedupeKey(
+  inningsIndex: number,
+  over: string,
+  text: string
+): string {
+  return `${Math.max(0, Math.round(inningsIndex))}::${(over ?? "").trim()}::${normalizeCommentaryText(text)}`;
+}
+
+/** Merge admin/ball-by-ball commentary first, followed by deduplicated external feed items. */
+export function mergeCommentaryFeed(
+  primaryFeed: MatchCommentaryEntry[] = [],
+  externalItems: MatchExternalCommentaryItem[] = [],
+  defaultInningsIndex = 0
+): MergedCommentaryItem[] {
+  const merged: MergedCommentaryItem[] = [];
+  const seenKeys = new Set<string>();
+  const fallbackInn = Math.max(0, Math.round(defaultInningsIndex));
+
+  for (const item of primaryFeed) {
+    const cleanText = (item.text ?? "").trim();
+    if (!cleanText) continue;
+    const innIdx =
+      typeof item.inningsIndex === "number"
+        ? Math.max(0, Math.round(item.inningsIndex))
+        : fallbackInn;
+    const overStr = (item.over ?? "").trim() || "0.0";
+    const key = buildCommentaryDedupeKey(innIdx, overStr, cleanText);
+    seenKeys.add(key);
+    const parsedMs = Date.parse(item.createdAt || "");
+    merged.push({
+      id: item.id,
+      inningsIndex: innIdx,
+      over: overStr,
+      text: cleanText,
+      kind: item.kind ?? "ball",
+      sourceLabel: "Match Desk",
+      isExternal: false,
+      createdAtMs: Number.isFinite(parsedMs) ? parsedMs : 0,
+      ...(item.overSummary ? { overSummary: item.overSummary } : {}),
+    });
+  }
+
+  const sortedExternal = [...externalItems].sort(
+    (a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0)
+  );
+
+  for (const ext of sortedExternal) {
+    const cleanText = (ext.text ?? "").trim();
+    if (!cleanText) continue;
+    const innIdx = Math.max(0, Math.round(Number(ext.inningsIndex) || 0));
+    const overStr = (ext.over ?? "").trim() || "0.0";
+    const key = buildCommentaryDedupeKey(innIdx, overStr, cleanText);
+    if (seenKeys.has(key)) continue;
+    seenKeys.add(key);
+    merged.push({
+      id: ext.id,
+      inningsIndex: innIdx,
+      over: overStr,
+      text: cleanText,
+      kind: ext.kind ?? "ball",
+      sourceLabel: (ext.sourceLabel ?? "").trim() || "Live Wire",
+      isExternal: true,
+      createdAtMs: Number(ext.createdAtMs) || 0,
+    });
+  }
+
+  return merged;
+}
+
+export async function syncExternalCommentaryToMatch(
+  db: Firestore,
+  matchId: string,
+  incomingItems: MatchExternalCommentaryItem[]
+): Promise<MatchExternalCommentaryItem[]> {
+  const ref = doc(db, "cricket_matches", matchId);
+  const snap = await getDoc(ref);
+  if (!snap.exists()) {
+    throw new Error("Match not found in Firestore.");
+  }
+  const match = snap.data() as CricketMatchDoc;
+  const existing = match.externalCommentary ?? [];
+  const seen = new Set<string>();
+  const combined: MatchExternalCommentaryItem[] = [];
+
+  for (const item of [...incomingItems, ...existing]) {
+    const cleanText = (item.text ?? "").trim();
+    if (!cleanText) continue;
+    const innIdx = Math.max(0, Math.round(Number(item.inningsIndex) || 0));
+    const overStr = (item.over ?? "").trim() || "0.0";
+    const key = buildCommentaryDedupeKey(innIdx, overStr, cleanText);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    combined.push({
+      id: item.id?.trim() || `ext-${Date.now()}-${combined.length}`,
+      inningsIndex: innIdx,
+      over: overStr,
+      text: cleanText,
+      sourceLabel: (item.sourceLabel ?? "").trim() || "Live Wire",
+      kind: item.kind ?? "ball",
+      createdAtMs: Number(item.createdAtMs) || Date.now(),
+    });
+  }
+
+  const trimmed = combined
+    .sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0))
+    .slice(0, 120);
+
+  await updateDoc(ref, {
+    externalCommentary: trimmed,
+    updatedAt: Date.now(),
+  });
+
+  return trimmed;
+}
+
+export async function clearMatchExternalCommentary(
+  db: Firestore,
+  matchId: string
+): Promise<void> {
+  await updateDoc(doc(db, "cricket_matches", matchId), {
+    externalCommentary: [],
+    updatedAt: Date.now(),
+  });
+}
+
+export interface MatchGraphManhattanPoint {
+  over: number;
+  teamARuns: number | null;
+  teamBRuns: number | null;
+  teamAWickets: number;
+  teamBWickets: number;
+  teamAFow: MatchFallOfWicketEntry[];
+  teamBFow: MatchFallOfWicketEntry[];
+  teamAEstimated: boolean;
+  teamBEstimated: boolean;
+}
+
+export interface MatchGraphWormPoint {
+  over: number;
+  teamACumRuns: number | null;
+  teamBCumRuns: number | null;
+  teamAWickets: number;
+  teamBWickets: number;
+  teamAFow: MatchFallOfWicketEntry[];
+  teamBFow: MatchFallOfWicketEntry[];
+  teamAEstimated: boolean;
+  teamBEstimated: boolean;
+}
+
+export interface MatchGraphWicketBarPoint {
+  over: number;
+  teamAWickets: number;
+  teamBWickets: number;
+  teamACumWickets: number | null;
+  teamBCumWickets: number | null;
+  teamAMaiden: boolean;
+  teamBMaiden: boolean;
+  teamAFow: MatchFallOfWicketEntry[];
+  teamBFow: MatchFallOfWicketEntry[];
+}
+
+export interface MatchGraphRunRatePoint {
+  over: number;
+  teamACrr: number | null;
+  teamBCrr: number | null;
+  requiredRr?: number | null;
+}
+
+export interface MatchGraphPhaseSummary {
+  phase: "powerplay" | "middle" | "death";
+  label: string;
+  oversLabel: string;
+  teamARuns: number | null;
+  teamAWickets: number | null;
+  teamBRuns: number | null;
+  teamBWickets: number | null;
+  teamAEstimated: boolean;
+  teamBEstimated: boolean;
+}
+
+export interface MatchComparisonGraphs {
+  teamACode: string;
+  teamAName: string;
+  teamBCode: string;
+  teamBName: string;
+  hasTeamA: boolean;
+  hasTeamB: boolean;
+  maxOver: number;
+  maxPerOverRuns: number;
+  maxCumRuns: number;
+  maxOverWickets: number;
+  maxCrr: number;
+  hasEstimatedTeamA: boolean;
+  hasEstimatedTeamB: boolean;
+  chasingSide: "A" | "B" | null;
+  targetRuns: number | null;
+  manhattan: MatchGraphManhattanPoint[];
+  worm: MatchGraphWormPoint[];
+  wicketsBar: MatchGraphWicketBarPoint[];
+  runRate: MatchGraphRunRatePoint[];
+  phases: MatchGraphPhaseSummary[];
+}
+
+function parseFowOverNumber(overStr: string): number {
+  const cleaned = (overStr ?? "").trim();
+  if (!cleaned) return 1;
+  const parts = cleaned.split(".");
+  const whole = Math.max(0, Number.parseInt(parts[0] || "0", 10) || 0);
+  const balls = parts[1] ? Number.parseInt(parts[1].slice(0, 1), 10) || 0 : 0;
+  return Math.max(1, balls > 0 ? whole + 1 : whole);
+}
+
+function extractFowEntriesByOver(
+  inn?: MatchInningsSnapshot
+): Map<number, MatchFallOfWicketEntry[]> {
+  const byOver = new Map<number, MatchFallOfWicketEntry[]>();
+  if (!inn) return byOver;
+
+  const entries: MatchFallOfWicketEntry[] = [];
+  if (inn.fallOfWicketsList && inn.fallOfWicketsList.length > 0) {
+    for (const f of inn.fallOfWicketsList) {
+      if (f.player?.trim() || f.score?.trim()) {
+        entries.push({
+          player: f.player.trim() || "Batter",
+          score: f.score.trim() || "—",
+          over: f.over.trim() || "0.0",
+        });
+      }
+    }
+  } else if (inn.fallOfWickets && inn.fallOfWickets.length > 0) {
+    for (const raw of inn.fallOfWickets) {
+      const m = raw.match(/^\s*([^\s(]+)\s*\(([^,)]+),\s*([^)]+)\)/);
+      if (m) {
+        entries.push({
+          score: m[1].trim(),
+          player: m[2].trim(),
+          over: m[3].trim(),
+        });
+      }
+    }
+  }
+
+  for (const entry of entries) {
+    const ov = parseFowOverNumber(entry.over);
+    const list = byOver.get(ov) ?? [];
+    list.push(entry);
+    byOver.set(ov, list);
+  }
+  return byOver;
+}
+
+interface TeamOverBucket {
+  over: number;
+  runs: number;
+  cumRuns: number;
+  wickets: number;
+  cumWickets: number;
+  crr: number;
+  isMaiden: boolean;
+  estimated: boolean;
+  fow: MatchFallOfWicketEntry[];
+}
+
+function buildTeamPerOverTimeline(
+  inn: MatchInningsSnapshot | undefined,
+  innIdx: number,
+  checkpoints: MatchCheckpoint[]
+): {
+  buckets: Map<number, TeamOverBucket>;
+  maxOver: number;
+  hasEstimated: boolean;
+} {
+  const buckets = new Map<number, TeamOverBucket>();
+  const innCheckpoints = checkpoints
+    .filter((cp) => cp.inningsIndex === innIdx && cp.over > 0)
+    .sort((a, b) => a.over - b.over);
+
+  if (!inn && innCheckpoints.length === 0) {
+    return { buckets, maxOver: 0, hasEstimated: false };
+  }
+
+  const fowByOver = extractFowEntriesByOver(inn);
+  const ballLogByOver = new Map<
+    number,
+    {
+      runs: number;
+      bowlerRuns: number;
+      legalBalls: number;
+      wickets: number;
+    }
+  >();
+
+  let maxBallLogOver = 0;
+  for (const log of inn?.ballLog ?? []) {
+    const ov = Math.max(1, Math.round(Number(log.overNumber) || 1));
+    maxBallLogOver = Math.max(maxBallLogOver, ov);
+    const cur = ballLogByOver.get(ov) ?? {
+      runs: 0,
+      bowlerRuns: 0,
+      legalBalls: 0,
+      wickets: 0,
+    };
+    const bat = Math.max(0, Math.round(Number(log.batRuns) || 0));
+    const wd = Math.max(0, Math.round(Number(log.wides) || 0));
+    const nb = Math.max(0, Math.round(Number(log.noBalls) || 0));
+    const b = Math.max(0, Math.round(Number(log.byes) || 0));
+    const lb = Math.max(0, Math.round(Number(log.legByes) || 0));
+    const pen = Math.max(0, Math.round(Number(log.penalty) || 0));
+    cur.runs += bat + wd + nb + b + lb + pen;
+    cur.bowlerRuns += bat + wd + nb;
+    if (log.isLegalBall) cur.legalBalls += 1;
+    if (log.isWicket && log.dismissalType !== "retired_hurt") cur.wickets += 1;
+    ballLogByOver.set(ov, cur);
+  }
+
+  const totalBallsInInn = inn ? oversStringToTotalBalls(inn.overs) : 0;
+  const innMaxOver = totalBallsInInn > 0 ? Math.ceil(totalBallsInInn / 6) : 0;
+  const maxCpOver =
+    innCheckpoints.length > 0
+      ? Math.max(...innCheckpoints.map((cp) => Math.ceil(cp.over)))
+      : 0;
+  const maxFowOver =
+    fowByOver.size > 0 ? Math.max(...Array.from(fowByOver.keys())) : 0;
+
+  const maxOver = Math.max(innMaxOver, maxBallLogOver, maxCpOver, maxFowOver);
+  if (maxOver === 0) {
+    return { buckets, maxOver: 0, hasEstimated: false };
+  }
+
+  // Build ordered cumulative anchors for fallback/interpolation
+  interface Anchor {
+    over: number;
+    cumRuns: number;
+    cumWickets: number;
+  }
+  const anchorMap = new Map<number, Anchor>();
+  anchorMap.set(0, { over: 0, cumRuns: 0, cumWickets: 0 });
+
+  for (const cp of innCheckpoints) {
+    const ov = Math.max(1, Math.ceil(cp.over));
+    anchorMap.set(ov, {
+      over: ov,
+      cumRuns: parseScoreRuns(cp.teamScore),
+      cumWickets: Math.max(0, cp.wickets || 0),
+    });
+  }
+
+  // Incorporate exact powerplay phase runs when no checkpoints exist in that range
+  if (inn?.powerplays && inn.powerplays.length > 0 && innCheckpoints.length === 0) {
+    let runningPpRuns = 0;
+    for (const pp of inn.powerplays) {
+      const m = (pp.overs ?? "").match(/(\d+(?:\.\d+)?)\s*[-–]\s*(\d+(?:\.\d+)?)/);
+      if (m) {
+        const endOv = Math.max(1, Math.ceil(Number(m[2]) || 0));
+        if (endOv <= maxOver && (pp.runs || 0) >= 0) {
+          runningPpRuns += Math.max(0, Math.round(Number(pp.runs) || 0));
+          anchorMap.set(endOv, {
+            over: endOv,
+            cumRuns: runningPpRuns,
+            cumWickets: 0,
+          });
+        }
+      }
+    }
+  }
+
+  if (inn && innMaxOver > 0) {
+    anchorMap.set(innMaxOver, {
+      over: innMaxOver,
+      cumRuns: Math.max(0, Math.round(inn.runs || 0)),
+      cumWickets: Math.max(0, Math.round(inn.wickets || 0)),
+    });
+  }
+
+  const anchors = Array.from(anchorMap.values()).sort((a, b) => a.over - b.over);
+
+  // Pre-compute interpolated runs for overs lacking ballLog
+  const perOverRuns = new Map<number, { runs: number; estimated: boolean }>();
+  for (let i = 1; i < anchors.length; i += 1) {
+    const prev = anchors[i - 1];
+    const next = anchors[i];
+    const span = Math.max(1, next.over - prev.over);
+    const delta = Math.max(0, next.cumRuns - prev.cumRuns);
+    const base = Math.floor(delta / span);
+    const rem = delta % span;
+    for (let step = 0; step < span; step += 1) {
+      const ov = prev.over + 1 + step;
+      if (ov > maxOver) break;
+      const runs = base + (step >= span - rem ? 1 : 0);
+      perOverRuns.set(ov, { runs, estimated: span > 1 });
+    }
+  }
+
+  // Fallback wicket counts by over if FOW and ballLog are both absent
+  const checkpointWicketOverMap = new Map<number, number>();
+  if (fowByOver.size === 0 && ballLogByOver.size === 0) {
+    for (let i = 1; i < anchors.length; i += 1) {
+      const prev = anchors[i - 1];
+      const next = anchors[i];
+      const wDelta = Math.max(0, next.cumWickets - prev.cumWickets);
+      if (wDelta > 0) {
+        checkpointWicketOverMap.set(next.over, wDelta);
+      }
+    }
+  }
+
+  let runningRuns = 0;
+  let runningWickets = 0;
+  let hasEstimated = false;
+
+  for (let ov = 1; ov <= maxOver; ov += 1) {
+    const bl = ballLogByOver.get(ov);
+    const fowList = fowByOver.get(ov) ?? [];
+    const interp = perOverRuns.get(ov);
+
+    const runs = bl ? bl.runs : (interp?.runs ?? 0);
+    const estimated = bl ? false : Boolean(interp?.estimated);
+    if (estimated) hasEstimated = true;
+
+    const wickets = bl
+      ? Math.max(bl.wickets, fowList.length)
+      : fowList.length > 0
+        ? fowList.length
+        : (checkpointWicketOverMap.get(ov) ?? 0);
+
+    const isMaiden = Boolean(bl && bl.legalBalls === 6 && bl.bowlerRuns === 0);
+
+    runningRuns += runs;
+    runningWickets += wickets;
+
+    // On the exact final partial over (e.g., 18.3), use completed decimal overs for accurate CRR
+    const decimalOversAtOv =
+      inn && ov === innMaxOver && totalBallsInInn > 0
+        ? totalBallsInInn / 6
+        : ov;
+    const crr =
+      decimalOversAtOv > 0
+        ? Number((runningRuns / decimalOversAtOv).toFixed(2))
+        : 0;
+
+    buckets.set(ov, {
+      over: ov,
+      runs,
+      cumRuns: runningRuns,
+      wickets,
+      cumWickets: runningWickets,
+      crr,
+      isMaiden,
+      estimated,
+      fow: fowList,
+    });
+  }
+
+  return { buckets, maxOver, hasEstimated };
+}
+
+/** Auto-generate Manhattan, Worm, Wickets Bar, Run Rate, and Phase comparison series from innings, ball logs, checkpoints, and FOW data. */
+export function buildMatchComparisonGraphs(
+  match: CricketMatchDoc
+): MatchComparisonGraphs {
+  const teamACodeUpper = (match.teamACode || "TEAM A").trim().toUpperCase();
+  const teamBCodeUpper = (match.teamBCode || "TEAM B").trim().toUpperCase();
+
+  let teamAInnIdx = -1;
+  let teamBInnIdx = -1;
+  (match.innings ?? []).forEach((inn, idx) => {
+    const code = (inn.battingTeamCode ?? "").trim().toUpperCase();
+    if (code === teamACodeUpper && teamAInnIdx === -1) {
+      teamAInnIdx = idx;
+    } else if (code === teamBCodeUpper && teamBInnIdx === -1) {
+      teamBInnIdx = idx;
+    } else if (teamAInnIdx === -1) {
+      teamAInnIdx = idx;
+    } else if (teamBInnIdx === -1) {
+      teamBInnIdx = idx;
+    }
+  });
+
+  const innA = teamAInnIdx >= 0 ? match.innings[teamAInnIdx] : undefined;
+  const innB = teamBInnIdx >= 0 ? match.innings[teamBInnIdx] : undefined;
+  const checkpoints = match.checkpoints ?? [];
+
+  const timelineA = buildTeamPerOverTimeline(innA, teamAInnIdx, checkpoints);
+  const timelineB = buildTeamPerOverTimeline(innB, teamBInnIdx, checkpoints);
+
+  const maxOver = Math.max(timelineA.maxOver, timelineB.maxOver);
+  const hasTeamA = timelineA.maxOver > 0;
+  const hasTeamB = timelineB.maxOver > 0;
+
+  // Determine chasing side & target runs for Required RR calculation
+  const cfg = getFormatProjectionConfig(match.format);
+  const maxFormatOvers = cfg.maxOvers > 0 ? cfg.maxOvers : 50;
+  let chasingSide: "A" | "B" | null = null;
+  let targetRuns: number | null =
+    typeof match.liveStrip?.targetRuns === "number" &&
+    match.liveStrip.targetRuns > 0
+      ? match.liveStrip.targetRuns
+      : null;
+
+  if (teamAInnIdx >= 0 && teamBInnIdx >= 0) {
+    if (teamBInnIdx > teamAInnIdx && innA) {
+      chasingSide = "B";
+      if (!targetRuns) targetRuns = (innA.runs || 0) + 1;
+    } else if (teamAInnIdx > teamBInnIdx && innB) {
+      chasingSide = "A";
+      if (!targetRuns) targetRuns = (innB.runs || 0) + 1;
+    }
+  } else if (targetRuns && hasTeamA && !hasTeamB) {
+    chasingSide = "A";
+  } else if (targetRuns && hasTeamB && !hasTeamA) {
+    chasingSide = "B";
+  }
+
+  const manhattan: MatchGraphManhattanPoint[] = [];
+  const worm: MatchGraphWormPoint[] = [];
+  const wicketsBar: MatchGraphWicketBarPoint[] = [];
+  const runRate: MatchGraphRunRatePoint[] = [];
+
+  let maxPerOverRuns = 1;
+  let maxCumRuns = 1;
+  let maxOverWickets = 1;
+  let maxCrr = 6;
+
+  for (let ov = 1; ov <= maxOver; ov += 1) {
+    const a = timelineA.buckets.get(ov);
+    const b = timelineB.buckets.get(ov);
+
+    if (a) {
+      maxPerOverRuns = Math.max(maxPerOverRuns, a.runs);
+      maxCumRuns = Math.max(maxCumRuns, a.cumRuns);
+      maxOverWickets = Math.max(maxOverWickets, a.wickets);
+      maxCrr = Math.max(maxCrr, a.crr);
+    }
+    if (b) {
+      maxPerOverRuns = Math.max(maxPerOverRuns, b.runs);
+      maxCumRuns = Math.max(maxCumRuns, b.cumRuns);
+      maxOverWickets = Math.max(maxOverWickets, b.wickets);
+      maxCrr = Math.max(maxCrr, b.crr);
+    }
+
+    let requiredRr: number | null = null;
+    if (targetRuns && ov < maxFormatOvers) {
+      const chasingBucket = chasingSide === "A" ? a : chasingSide === "B" ? b : undefined;
+      if (chasingBucket) {
+        const remainingOvers = maxFormatOvers - ov;
+        const needed = Math.max(0, targetRuns - chasingBucket.cumRuns);
+        requiredRr = Number((needed / remainingOvers).toFixed(2));
+        maxCrr = Math.max(maxCrr, requiredRr);
+      }
+    }
+
+    manhattan.push({
+      over: ov,
+      teamARuns: a ? a.runs : null,
+      teamBRuns: b ? b.runs : null,
+      teamAWickets: a?.wickets ?? 0,
+      teamBWickets: b?.wickets ?? 0,
+      teamAFow: a?.fow ?? [],
+      teamBFow: b?.fow ?? [],
+      teamAEstimated: a?.estimated ?? false,
+      teamBEstimated: b?.estimated ?? false,
+    });
+
+    worm.push({
+      over: ov,
+      teamACumRuns: a ? a.cumRuns : null,
+      teamBCumRuns: b ? b.cumRuns : null,
+      teamAWickets: a?.wickets ?? 0,
+      teamBWickets: b?.wickets ?? 0,
+      teamAFow: a?.fow ?? [],
+      teamBFow: b?.fow ?? [],
+      teamAEstimated: a?.estimated ?? false,
+      teamBEstimated: b?.estimated ?? false,
+    });
+
+    wicketsBar.push({
+      over: ov,
+      teamAWickets: a?.wickets ?? 0,
+      teamBWickets: b?.wickets ?? 0,
+      teamACumWickets: a ? a.cumWickets : null,
+      teamBCumWickets: b ? b.cumWickets : null,
+      teamAMaiden: a?.isMaiden ?? false,
+      teamBMaiden: b?.isMaiden ?? false,
+      teamAFow: a?.fow ?? [],
+      teamBFow: b?.fow ?? [],
+    });
+
+    runRate.push({
+      over: ov,
+      teamACrr: a ? a.crr : null,
+      teamBCrr: b ? b.crr : null,
+      ...(chasingSide && targetRuns ? { requiredRr } : {}),
+    });
+  }
+
+  const phaseDefs: Array<{
+    phase: "powerplay" | "middle" | "death";
+    label: string;
+    oversLabel: string;
+    start: number;
+    end: number;
+  }> =
+    match.format === "T20" || match.format === "T20I"
+      ? [
+          { phase: "powerplay", label: "Powerplay", oversLabel: "Ov 1–6", start: 1, end: 6 },
+          { phase: "middle", label: "Middle Overs", oversLabel: "Ov 7–15", start: 7, end: 15 },
+          { phase: "death", label: "Death Overs", oversLabel: "Ov 16–20", start: 16, end: 20 },
+        ]
+      : match.format === "ODI"
+        ? [
+            { phase: "powerplay", label: "Powerplay 1", oversLabel: "Ov 1–10", start: 1, end: 10 },
+            { phase: "middle", label: "Middle Overs", oversLabel: "Ov 11–40", start: 11, end: 40 },
+            { phase: "death", label: "Death Overs", oversLabel: "Ov 41–50", start: 41, end: 50 },
+          ]
+        : [
+            { phase: "powerplay", label: "Opening Spell", oversLabel: "Ov 1–15", start: 1, end: 15 },
+            { phase: "middle", label: "Middle Session", oversLabel: "Ov 16–40", start: 16, end: 40 },
+            { phase: "death", label: "Late Overs", oversLabel: "Ov 41+", start: 41, end: Math.max(41, maxOver) },
+          ];
+
+  const sumPhase = (
+    timeline: Map<number, TeamOverBucket>,
+    teamMaxOver: number,
+    start: number,
+    end: number
+  ) => {
+    if (teamMaxOver < start) {
+      return { runs: null, wickets: null, estimated: false };
+    }
+    let runs = 0;
+    let wickets = 0;
+    let estimated = false;
+    for (let ov = start; ov <= Math.min(end, teamMaxOver); ov += 1) {
+      const b = timeline.get(ov);
+      if (b) {
+        runs += b.runs;
+        wickets += b.wickets;
+        if (b.estimated) estimated = true;
+      }
+    }
+    return { runs, wickets, estimated };
+  };
+
+  const phases: MatchGraphPhaseSummary[] = phaseDefs.map((def) => {
+    const aSum = sumPhase(timelineA.buckets, timelineA.maxOver, def.start, def.end);
+    const bSum = sumPhase(timelineB.buckets, timelineB.maxOver, def.start, def.end);
+    return {
+      phase: def.phase,
+      label: def.label,
+      oversLabel: def.oversLabel,
+      teamARuns: aSum.runs,
+      teamAWickets: aSum.wickets,
+      teamBRuns: bSum.runs,
+      teamBWickets: bSum.wickets,
+      teamAEstimated: aSum.estimated,
+      teamBEstimated: bSum.estimated,
+    };
+  });
+
+  return {
+    teamACode: match.teamACode,
+    teamAName: match.teamAName,
+    teamBCode: match.teamBCode,
+    teamBName: match.teamBName,
+    hasTeamA,
+    hasTeamB,
+    maxOver,
+    maxPerOverRuns,
+    maxCumRuns,
+    maxOverWickets,
+    maxCrr: Math.ceil(maxCrr * 1.1),
+    hasEstimatedTeamA: timelineA.hasEstimated,
+    hasEstimatedTeamB: timelineB.hasEstimated,
+    chasingSide,
+    targetRuns,
+    manhattan,
+    worm,
+    wicketsBar,
+    runRate,
+    phases,
+  };
 }

@@ -34,7 +34,7 @@ import {
   X,
 } from "lucide-react";
 import { collection, onSnapshot, orderBy, query } from "firebase/firestore";
-import { db } from "@/lib/firebase";
+import { auth, db } from "@/lib/firebase";
 import {
   compressImageFileToDataUrl,
   compressImageUrlToDataUrl,
@@ -47,6 +47,7 @@ import {
   buildProjectedScoreLadder,
   clearActiveDrsReview,
   clearMatchCelebration,
+  clearMatchExternalCommentary,
   computeBatterStrikeRate,
   computeBowlerEconomy,
   computePlayingXIChanges,
@@ -80,6 +81,7 @@ import {
   saveMatchSquads,
   SL_ODI_SQUAD_2026,
   SL_T20I_SQUAD_2026,
+  syncExternalCommentaryToMatch,
   syncOfficialCricketSchedules,
   triggerLiveDrsReview,
   triggerMatchCelebration,
@@ -104,6 +106,7 @@ import {
   MatchDrsReviews,
   MatchDrsReviewType,
   MatchDroppedCatchEvent,
+  MatchExternalCommentaryItem,
   MatchExtras,
   MatchFallOfWicketEntry,
   MatchInningsSnapshot,
@@ -505,6 +508,10 @@ export function AdminMatchesDeskClient() {
   const [commTextInput, setCommTextInput] = useState("");
   const [pushCommOnBallTap, setPushCommOnBallTap] = useState(true);
   const [savingLiveCenter, setSavingLiveCenter] = useState(false);
+  const [syncingFeed, setSyncingFeed] = useState(false);
+  const [extSourceLabel, setExtSourceLabel] = useState("Live Match Wire");
+  const [extRawFeedLines, setExtRawFeedLines] = useState("");
+  const [extFeedInnIdx, setExtFeedInnIdx] = useState(0);
 
   // Live DRS Console state
   const [drsConsoleTeamSide, setDrsConsoleTeamSide] = useState<"A" | "B">("A");
@@ -545,6 +552,10 @@ export function AdminMatchesDeskClient() {
   const [extraRunsPerBall, setExtraRunsPerBall] = useState<number>(1);
   const [showWdNbOverride, setShowWdNbOverride] = useState(false);
   const [wdNbOverrideRuns, setWdNbOverrideRuns] = useState<number>(0);
+  const [customRunsValue, setCustomRunsValue] = useState<number>(5);
+  const [customRunsMode, setCustomRunsMode] = useState<"legal" | "penalty">(
+    "legal"
+  );
   const [showWicketForm, setShowWicketForm] = useState(false);
   const [wicketType, setWicketType] = useState<DismissalType>("caught");
   const [wicketFielder, setWicketFielder] = useState("");
@@ -668,15 +679,16 @@ export function AdminMatchesDeskClient() {
             powerplays: (inn.powerplays ?? []).map((pp) => ({ ...pp })),
             partnerships: (inn.partnerships ?? []).map((pt) => ({ ...pt })),
             batting: [...(inn.batting ?? [])],
-            bowling: recomputeInningsBowlingMaidens(
-              (inn.bowling ?? []).map((bw) => ({
-                ...bw,
-                wicketMaidens: bw.wicketMaidens ?? 0,
-                noBalls: bw.noBalls ?? 0,
-                wides: bw.wides ?? 0,
-              })),
-              inn.ballLog
-            ),
+            bowling: (inn.bowling ?? []).map((bw) => ({
+              ...bw,
+              maidens: Math.max(0, Math.round(Number(bw.maidens) || 0)),
+              wicketMaidens: Math.max(
+                0,
+                Math.round(Number(bw.wicketMaidens) || 0)
+              ),
+              noBalls: bw.noBalls ?? 0,
+              wides: bw.wides ?? 0,
+            })),
             ...(inn.ballLog
               ? { ballLog: inn.ballLog.map((bl) => ({ ...bl })) }
               : {}),
@@ -771,6 +783,8 @@ export function AdminMatchesDeskClient() {
       targetRuns: m.liveStrip?.targetRuns,
       requiredRunRate: m.liveStrip?.requiredRunRate ?? "",
       projectedScore: m.liveStrip?.projectedScore ?? "",
+      lastCompletedOverSummary: m.liveStrip?.lastCompletedOverSummary ?? null,
+      awaitingNextBowler: Boolean(m.liveStrip?.awaitingNextBowler),
     });
     setDrsReviews({
       teamA: m.drsReviews?.teamA ?? 2,
@@ -1047,10 +1061,24 @@ export function AdminMatchesDeskClient() {
           }
         : inn
     );
+    const activeInnAfterUndo =
+      restoredInnings[Math.max(0, liveInningsIndex)] ??
+      restoredInnings[restoredInnings.length - 1];
+    const restoredLegalBalls = activeInnAfterUndo
+      ? oversStringToTotalBalls(activeInnAfterUndo.overs)
+      : 0;
+    const cleanedCommentary = prev.commentaryFeed.filter(
+      (c) =>
+        !(
+          c.kind === "over_summary" &&
+          typeof c.afterLegalBalls === "number" &&
+          c.afterLegalBalls > restoredLegalBalls
+        )
+    );
     setBallUndoStack((s) => s.slice(0, -1));
     setScoreInnings(restoredInnings);
     setLiveStrip(prev.liveStrip);
-    setCommentaryFeed(prev.commentaryFeed);
+    setCommentaryFeed(cleanedCommentary);
     setScoreLiveNote(prev.liveNote);
     setShowWicketForm(false);
 
@@ -1060,7 +1088,7 @@ export function AdminMatchesDeskClient() {
         await saveMatchLiveCenter(db, selectedMatch.id, {
           scoringMode: "ball_by_ball",
           liveStrip: prev.liveStrip,
-          commentaryFeed: prev.commentaryFeed,
+          commentaryFeed: cleanedCommentary,
           liveNote: prev.liveNote,
           innings: restoredInnings,
           activeCelebration: prev.activeCelebration ?? null,
@@ -1210,9 +1238,126 @@ export function AdminMatchesDeskClient() {
       kind: commKindInput,
       text: txt,
       createdAt: nowIso,
+      inningsIndex: Math.max(0, liveInningsIndex),
     };
     setCommentaryFeed((prev) => [entry, ...prev].slice(0, 80));
     setCommTextInput("");
+  }
+
+  async function handleSyncExternalCommentary(
+    syncMode: "auto" | "provider" | "payload" = "auto"
+  ) {
+    if (!db || !selectedMatch) return;
+    const idToken = await auth?.currentUser?.getIdToken().catch(() => null);
+    if (!idToken) {
+      setNotice({
+        kind: "error",
+        text: "Sign in as Admin before syncing commentary.",
+      });
+      return;
+    }
+
+    const usePayload =
+      syncMode === "payload" ||
+      (syncMode === "auto" && extRawFeedLines.trim().length > 0);
+    if (syncMode === "payload" && !extRawFeedLines.trim()) {
+      setNotice({
+        kind: "error",
+        text: "Paste at least one commentary line before syncing payload.",
+      });
+      return;
+    }
+
+    setSyncingFeed(true);
+    setNotice(null);
+    try {
+      const res = await fetch(
+        `/api/matches/${encodeURIComponent(selectedMatch.id)}/commentary-sync`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({
+            mode: usePayload ? "payload" : "provider",
+            sourceLabel: extSourceLabel.trim() || "Live Match Wire",
+            inningsIndex: Math.max(0, extFeedInnIdx),
+            ...(usePayload ? { rawLines: extRawFeedLines } : {}),
+          }),
+        }
+      );
+
+      const json = (await res.json()) as {
+        ok?: boolean;
+        mode?: string;
+        configured?: boolean;
+        items?: MatchExternalCommentaryItem[];
+        count?: number;
+        message?: string;
+        error?: string;
+      };
+
+      if (!res.ok || !json.ok) {
+        throw new Error(json.error || `Sync failed (HTTP ${res.status}).`);
+      }
+
+      const incoming = json.items ?? [];
+      if (incoming.length > 0) {
+        const mergedExt = await syncExternalCommentaryToMatch(
+          db,
+          selectedMatch.id,
+          incoming
+        );
+        if (usePayload) {
+          setExtRawFeedLines("");
+        }
+        setNotice({
+          kind: "success",
+          text: `Synced ${incoming.length} external commentary line${incoming.length === 1 ? "" : "s"} (${mergedExt.length} total in Wallet).`,
+        });
+      } else {
+        setNotice({
+          kind: "success",
+          text:
+            json.message ||
+            "Sync checked: no new external commentary items returned.",
+        });
+      }
+    } catch (err) {
+      setNotice({
+        kind: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : "Failed to sync external commentary feed.",
+      });
+    } finally {
+      setSyncingFeed(false);
+    }
+  }
+
+  async function handleClearExternalCommentary() {
+    if (!db || !selectedMatch) return;
+    setSyncingFeed(true);
+    setNotice(null);
+    try {
+      await clearMatchExternalCommentary(db, selectedMatch.id);
+      setNotice({
+        kind: "success",
+        text: "Cleared synced external commentary items for this match.",
+      });
+    } catch (err) {
+      setNotice({
+        kind: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : "Failed to clear external commentary.",
+      });
+    } finally {
+      setSyncingFeed(false);
+    }
   }
 
   async function handleStartLiveDrs() {
@@ -3605,6 +3750,18 @@ export function AdminMatchesDeskClient() {
                       <>
                         <button
                           type="button"
+                          disabled={syncingFeed}
+                          onClick={() => void handleSyncExternalCommentary()}
+                          title="Sync external commentary feed into user Wallet"
+                          className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-xl border border-indigo-400/50 bg-indigo-500/20 px-3 py-1.5 text-xs font-black text-indigo-100 hover:bg-indigo-500/30 disabled:opacity-50"
+                        >
+                          <RefreshCw
+                            className={`h-3.5 w-3.5 ${syncingFeed ? "animate-spin" : ""}`}
+                          />
+                          {syncingFeed ? "Syncing..." : "Sync Feed"}
+                        </button>
+                        <button
+                          type="button"
                           disabled={savingLiveCenter}
                           onClick={() => void handleSaveLiveCenter()}
                           className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-xl bg-sky-500 px-3.5 py-1.5 text-xs font-black text-slate-950 hover:bg-sky-400 disabled:opacity-50"
@@ -4163,18 +4320,57 @@ export function AdminMatchesDeskClient() {
                               </div>
 
                               <div>
-                                <label className="text-[10px] font-semibold text-slate-400">
-                                  Current Bowler
-                                </label>
+                                <div className="flex items-center justify-between gap-1">
+                                  <label
+                                    className={`text-[10px] font-semibold ${
+                                      liveStrip.awaitingNextBowler
+                                        ? "font-black text-amber-300"
+                                        : "text-slate-400"
+                                    }`}
+                                  >
+                                    {liveStrip.awaitingNextBowler
+                                      ? "Next Bowler *"
+                                      : "Current Bowler"}
+                                  </label>
+                                  {liveStrip.awaitingNextBowler &&
+                                    liveStrip.lastCompletedOverSummary
+                                      ?.nextBowlerName && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setLiveStrip((ls) => ({
+                                            ...ls,
+                                            bowlerName:
+                                              ls.lastCompletedOverSummary
+                                                ?.nextBowlerName ??
+                                              ls.bowlerName,
+                                            awaitingNextBowler: false,
+                                          }))
+                                        }
+                                        className="cursor-pointer rounded border border-amber-400/60 bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-black text-amber-200 hover:bg-amber-500/30"
+                                      >
+                                        Use{" "}
+                                        {
+                                          liveStrip.lastCompletedOverSummary
+                                            .nextBowlerName
+                                        }
+                                      </button>
+                                    )}
+                                </div>
                                 <select
                                   value={liveStrip.bowlerName ?? ""}
                                   onChange={(e) =>
                                     setLiveStrip((ls) => ({
                                       ...ls,
                                       bowlerName: e.target.value,
+                                      awaitingNextBowler: false,
                                     }))
                                   }
-                                  className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950 px-2 py-1.5 text-xs text-white"
+                                  className={`mt-1 w-full rounded-lg border px-2 py-1.5 text-xs text-white transition ${
+                                    liveStrip.awaitingNextBowler
+                                      ? "border-amber-400 bg-amber-950/35 ring-2 ring-amber-400/45"
+                                      : "border-slate-800 bg-slate-950"
+                                  }`}
                                 >
                                   <option value="">-- Bowler --</option>
                                   {allNamesBowl.map((n) => (
@@ -4183,6 +4379,11 @@ export function AdminMatchesDeskClient() {
                                     </option>
                                   ))}
                                 </select>
+                                {liveStrip.awaitingNextBowler && (
+                                  <p className="mt-1 text-[10px] font-bold text-amber-300">
+                                    Over complete — confirm next bowler
+                                  </p>
+                                )}
                               </div>
 
                               <div>
@@ -4242,6 +4443,50 @@ export function AdminMatchesDeskClient() {
                                 />
                               </div>
                             </div>
+
+                            {/* Last Completed Over Summary Chip + Quick Ball Buttons + Undo + Recent Balls */}
+                            {liveStrip.lastCompletedOverSummary && (
+                              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-950/20 px-3 py-2 text-xs">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="rounded bg-amber-400 px-2 py-0.5 text-[10px] font-black uppercase text-slate-950">
+                                    Over {liveStrip.lastCompletedOverSummary.overNumber} Done
+                                  </span>
+                                  <span className="font-bold text-white">
+                                    {liveStrip.lastCompletedOverSummary.overRuns}{" "}
+                                    run
+                                    {liveStrip.lastCompletedOverSummary.overRuns === 1
+                                      ? ""
+                                      : "s"}{" "}
+                                    ({liveStrip.lastCompletedOverSummary.bowlerName})
+                                  </span>
+                                  {liveStrip.lastCompletedOverSummary.isWicketMaiden ? (
+                                    <span className="rounded border border-fuchsia-400/60 bg-fuchsia-500/20 px-2 py-0.5 text-[10px] font-black uppercase text-fuchsia-200">
+                                      WICKET MAIDEN
+                                    </span>
+                                  ) : liveStrip.lastCompletedOverSummary.isMaiden ? (
+                                    <span className="rounded border border-emerald-400/60 bg-emerald-500/20 px-2 py-0.5 text-[10px] font-black uppercase text-emerald-200">
+                                      MAIDEN
+                                    </span>
+                                  ) : null}
+                                  {liveStrip.lastCompletedOverSummary.teamScore && (
+                                    <span className="font-mono text-[11px] text-slate-300">
+                                      {liveStrip.lastCompletedOverSummary.teamScore}
+                                      {liveStrip.lastCompletedOverSummary.crr
+                                        ? ` (CRR ${liveStrip.lastCompletedOverSummary.crr})`
+                                        : ""}
+                                    </span>
+                                  )}
+                                </div>
+                                {liveStrip.lastCompletedOverSummary.nextBowlerName && (
+                                  <span className="text-[11px] font-bold text-sky-200">
+                                    Next up:{" "}
+                                    <strong>
+                                      {liveStrip.lastCompletedOverSummary.nextBowlerName}
+                                    </strong>
+                                  </span>
+                                )}
+                              </div>
+                            )}
 
                             {/* Quick Ball Buttons + Undo + Recent Balls */}
                             <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/75 p-3">
@@ -4475,6 +4720,119 @@ export function AdminMatchesDeskClient() {
                                     </button>
                                   </div>
                                 )}
+
+                                {/* Custom Runs (Quick 5 + Arbitrary 0–20 Input + Bat/Run vs Penalty Toggle) */}
+                                <div className="flex flex-wrap items-center gap-2 border-t border-slate-800/80 pt-2">
+                                  <span className="text-[10px] font-black uppercase tracking-wider text-emerald-300">
+                                    Custom Runs:
+                                  </span>
+
+                                  <div className="inline-flex rounded-lg border border-slate-800 bg-slate-950 p-0.5 text-[10px]">
+                                    <button
+                                      type="button"
+                                      onClick={() => setCustomRunsMode("legal")}
+                                      className={`cursor-pointer rounded-md px-2 py-0.5 font-extrabold transition ${
+                                        customRunsMode === "legal"
+                                          ? "bg-emerald-500 text-slate-950"
+                                          : "text-slate-400 hover:text-white"
+                                      }`}
+                                    >
+                                      Bat/Run
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setCustomRunsMode("penalty")}
+                                      className={`cursor-pointer rounded-md px-2 py-0.5 font-extrabold transition ${
+                                        customRunsMode === "penalty"
+                                          ? "bg-rose-500 text-white"
+                                          : "text-slate-400 hover:text-white"
+                                      }`}
+                                    >
+                                      Penalty
+                                    </button>
+                                  </div>
+
+                                  <button
+                                    type="button"
+                                    disabled={savingLiveCenter}
+                                    onClick={() => {
+                                      if (customRunsMode === "penalty") {
+                                        void commitLiveBallAction("0", undefined, {
+                                          deliveryKind: "penalty",
+                                          extraRuns: 5,
+                                        });
+                                      } else {
+                                        void commitLiveBallAction("0", undefined, {
+                                          deliveryKind: "legal",
+                                          batRuns: 5,
+                                        });
+                                      }
+                                    }}
+                                    title={
+                                      customRunsMode === "penalty"
+                                        ? "Award 5 penalty runs (non-ball)"
+                                        : "Record 5 runs (overthrow / all-run, legal ball)"
+                                    }
+                                    className="cursor-pointer rounded-lg border border-emerald-500/55 bg-emerald-500/20 px-2.5 py-1 text-xs font-black text-emerald-100 hover:bg-emerald-500/35 disabled:opacity-50"
+                                  >
+                                    5
+                                  </button>
+
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    max={20}
+                                    aria-label="Custom runs amount"
+                                    value={customRunsValue}
+                                    onChange={(e) => {
+                                      const parsed = Number(e.target.value);
+                                      if (Number.isNaN(parsed)) {
+                                        setCustomRunsValue(0);
+                                      } else {
+                                        setCustomRunsValue(
+                                          Math.min(20, Math.max(0, Math.round(parsed)))
+                                        );
+                                      }
+                                    }}
+                                    className="w-16 rounded-lg border border-slate-800 bg-slate-950 px-2 py-1 text-center text-xs font-bold text-white"
+                                  />
+
+                                  <button
+                                    type="button"
+                                    disabled={
+                                      savingLiveCenter ||
+                                      (customRunsMode === "penalty" &&
+                                        customRunsValue < 1)
+                                    }
+                                    onClick={() => {
+                                      const val = Math.min(
+                                        20,
+                                        Math.max(0, Math.round(customRunsValue))
+                                      );
+                                      if (customRunsMode === "penalty") {
+                                        if (val < 1) return;
+                                        void commitLiveBallAction("0", undefined, {
+                                          deliveryKind: "penalty",
+                                          extraRuns: val,
+                                        });
+                                      } else {
+                                        void commitLiveBallAction("0", undefined, {
+                                          deliveryKind: "legal",
+                                          batRuns: val,
+                                        });
+                                      }
+                                    }}
+                                    className="cursor-pointer rounded-lg bg-emerald-500 px-3 py-1 text-[11px] font-black text-slate-950 hover:bg-emerald-400 disabled:opacity-40"
+                                  >
+                                    Apply
+                                  </button>
+
+                                  <span className="text-[10px] text-slate-400">
+                                    {customRunsMode === "penalty"
+                                      ? "Adds to extras.penalty (ball not counted)"
+                                      : "Legal ball • rotates strike on odd runs"}
+                                  </span>
+                                </div>
                               </div>
 
                               {/* Inline Wicket Dismissal Panel */}
@@ -6036,10 +6394,87 @@ export function AdminMatchesDeskClient() {
                         </div>
                       </div>
 
-                      {/* Commentary Composer + Feed */}
-                      <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/75 p-3">
-                        <div className="text-[11px] font-black uppercase tracking-wider text-emerald-300">
-                          Live Commentary Feed ({commentaryFeed.length})
+                      {/* Commentary Composer + Feed + External Feed Sync */}
+                      <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/75 p-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="text-[11px] font-black uppercase tracking-wider text-emerald-300">
+                            Live Commentary Feed ({commentaryFeed.length} Desk •{" "}
+                            {selectedMatch.externalCommentary?.length ?? 0} Synced)
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={syncingFeed}
+                              onClick={() =>
+                                void handleSyncExternalCommentary("provider")
+                              }
+                              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-indigo-400/50 bg-indigo-500/20 px-2.5 py-1 text-[10px] font-black text-indigo-100 hover:bg-indigo-500/30 disabled:opacity-50"
+                            >
+                              <RefreshCw
+                                className={`h-3 w-3 ${syncingFeed ? "animate-spin" : ""}`}
+                              />
+                              Sync Feed
+                            </button>
+                            {(selectedMatch.externalCommentary?.length ?? 0) >
+                              0 && (
+                              <button
+                                type="button"
+                                disabled={syncingFeed}
+                                onClick={() =>
+                                  void handleClearExternalCommentary()
+                                }
+                                className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] font-bold text-slate-300 hover:border-rose-400 hover:text-rose-200 disabled:opacity-50"
+                              >
+                                Clear Synced
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="rounded-lg border border-indigo-500/25 bg-indigo-950/15 p-2.5 space-y-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <input
+                              type="text"
+                              placeholder="Source label (e.g. Live Match Wire)"
+                              value={extSourceLabel}
+                              onChange={(e) =>
+                                setExtSourceLabel(e.target.value)
+                              }
+                              className="min-w-[160px] flex-1 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1 text-xs text-white"
+                            />
+                            <select
+                              aria-label="Synced feed innings"
+                              value={extFeedInnIdx}
+                              onChange={(e) =>
+                                setExtFeedInnIdx(Number(e.target.value) || 0)
+                              }
+                              className="rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-xs text-slate-200"
+                            >
+                              <option value={0}>Inn 1</option>
+                              <option value={1}>Inn 2</option>
+                              <option value={2}>Inn 3</option>
+                              <option value={3}>Inn 4</option>
+                            </select>
+                            <button
+                              type="button"
+                              disabled={syncingFeed || !extRawFeedLines.trim()}
+                              onClick={() =>
+                                void handleSyncExternalCommentary("payload")
+                              }
+                              className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-indigo-500 px-3 py-1 text-[11px] font-black text-white hover:bg-indigo-400 disabled:opacity-40"
+                            >
+                              Push Feed Lines
+                            </button>
+                          </div>
+                          <textarea
+                            rows={2}
+                            placeholder="Paste external feed lines (one per line, e.g. `14.2 | Bumrah to Kohli, FOUR!`) and click Push Feed Lines..."
+                            value={extRawFeedLines}
+                            onChange={(e) =>
+                              setExtRawFeedLines(e.target.value)
+                            }
+                            className="w-full rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                          />
                         </div>
                         <div className="flex flex-wrap gap-2">
                           <input
@@ -6811,30 +7246,33 @@ export function AdminMatchesDeskClient() {
                         <span className="text-xs font-bold text-sky-300">
                           Bowling Snapshot ({inn.bowling.length})
                         </span>
-                        {inn.ballLog && inn.ballLog.length > 0 ? (
-                          <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
-                            M/WM auto from ball log ({inn.ballLog.length} balls)
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setScoreInnings((prev) =>
-                                  prev.map((item, i) =>
-                                    i === innIdx
-                                      ? { ...item, ballLog: [] }
-                                      : item
-                                  )
+                        <span className="text-[10px] text-slate-400">
+                          Cols: O • M • WM • R • W • NB • WD • ECO
+                        </span>
+                        {inn.ballLog && inn.ballLog.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setScoreInnings((prev) =>
+                                prev.map((item, i) =>
+                                  i === innIdx
+                                    ? {
+                                        ...item,
+                                        bowling: recomputeInningsBowlingMaidens(
+                                          item.bowling,
+                                          item.ballLog
+                                        ),
+                                      }
+                                    : item
                                 )
-                              }
-                              className="cursor-pointer underline decoration-emerald-400/60 hover:text-white"
-                              title="Clear ball log to enable manual M / WM override"
-                            >
-                              Override manually
-                            </button>
-                          </span>
-                        ) : (
-                          <span className="text-[10px] text-slate-400">
-                            Cols: O • M • WM • R • W • NB • WD • ECO
-                          </span>
+                              )
+                            }
+                            className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-bold text-emerald-200 hover:bg-emerald-500/25"
+                            title="Recompute maidens and wicket maidens from logged balls"
+                          >
+                            <RefreshCw className="h-2.5 w-2.5" />
+                            Sync Maidens from Ball Log ({inn.ballLog.length}b)
+                          </button>
                         )}
                       </div>
                       <button
@@ -6849,9 +7287,6 @@ export function AdminMatchesDeskClient() {
 
                     <div className="space-y-2">
                       {inn.bowling.map((bw, bowlIdx) => {
-                        const hasBallLog = Boolean(
-                          inn.ballLog && inn.ballLog.length > 0
-                        );
                         const hasBowlerOpt = fieldingOptions.some(
                           (p) => p.name === bw.name
                         );
@@ -6898,19 +7333,17 @@ export function AdminMatchesDeskClient() {
                             min={0}
                             aria-label="Maidens"
                             placeholder="M"
-                            title={
-                              hasBallLog
-                                ? "Auto-derived from live ball log"
-                                : "Maidens"
-                            }
-                            disabled={hasBallLog}
+                            title="Maidens (M)"
                             value={bw.maidens}
                             onChange={(e) =>
                               updateBowlerRow(innIdx, bowlIdx, {
-                                maidens: Number(e.target.value) || 0,
+                                maidens: Math.max(
+                                  0,
+                                  Number(e.target.value) || 0
+                                ),
                               })
                             }
-                            className="rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-center text-xs text-white disabled:opacity-60 sm:col-span-1"
+                            className="rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-center text-xs text-white sm:col-span-1"
                           />
                           <input
                             type="number"
@@ -6918,12 +7351,7 @@ export function AdminMatchesDeskClient() {
                             max={bw.maidens}
                             aria-label="Wicket Maidens"
                             placeholder="WM"
-                            title={
-                              hasBallLog
-                                ? "Auto-derived from live ball log"
-                                : "Wicket Maidens (manual override)"
-                            }
-                            disabled={hasBallLog}
+                            title="Wicket Maidens (WM)"
                             value={bw.wicketMaidens ?? 0}
                             onChange={(e) =>
                               updateBowlerRow(innIdx, bowlIdx, {
@@ -6933,7 +7361,7 @@ export function AdminMatchesDeskClient() {
                                 ),
                               })
                             }
-                            className="rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-center text-xs text-amber-200 disabled:opacity-60 sm:col-span-1"
+                            className="rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-center text-xs text-amber-200 sm:col-span-1"
                           />
                           <input
                             type="number"

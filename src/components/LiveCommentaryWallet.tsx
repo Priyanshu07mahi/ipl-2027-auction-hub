@@ -1,0 +1,398 @@
+"use client";
+
+import React, { useEffect, useMemo, useState } from "react";
+import { Radio, Sparkles, Wallet, X } from "lucide-react";
+import { collection, onSnapshot, orderBy, query } from "firebase/firestore";
+import { db, isFirebaseConfigured } from "@/lib/firebase";
+import {
+  mergeCommentaryFeed,
+  OFFICIAL_SEEDED_CRICKET_MATCHES,
+  resolveEffectiveMatchStatus,
+} from "@/lib/matchesEngine";
+import type { CricketMatchDoc, MergedCommentaryItem } from "@/types/matches";
+
+export type CommentaryWalletFilter =
+  | "all"
+  | "over_summary"
+  | "wicket"
+  | "drs"
+  | "feed";
+
+function kindPillClasses(kind: MergedCommentaryItem["kind"]): string {
+  switch (kind) {
+    case "wicket":
+      return "border-rose-500/45 bg-rose-500/20 text-rose-200";
+    case "drs":
+      return "border-sky-500/45 bg-sky-500/20 text-sky-200";
+    case "milestone":
+      return "border-amber-500/45 bg-amber-500/20 text-amber-200";
+    case "over":
+    case "over_summary":
+      return "border-emerald-500/45 bg-emerald-500/15 text-emerald-200";
+    default:
+      return "border-slate-700 bg-slate-900 text-slate-300";
+  }
+}
+
+export function LiveCommentaryWalletPanel({
+  match,
+  matches,
+  selectedMatchId,
+  onSelectMatchId,
+  nowMs,
+  onClose,
+}: {
+  match: CricketMatchDoc | null;
+  matches?: CricketMatchDoc[];
+  selectedMatchId?: string;
+  onSelectMatchId?: (id: string) => void;
+  nowMs?: number | null;
+  onClose?: () => void;
+}) {
+  const [filter, setFilter] = useState<CommentaryWalletFilter>("all");
+
+  const defaultInnIdx = useMemo(
+    () => Math.max(0, (match?.innings?.length ?? 1) - 1),
+    [match]
+  );
+
+  const mergedFeed = useMemo(() => {
+    if (!match) return [];
+    return mergeCommentaryFeed(
+      match.commentaryFeed ?? [],
+      match.externalCommentary ?? [],
+      defaultInnIdx
+    );
+  }, [match, defaultInnIdx]);
+
+  const counts = useMemo(() => {
+    let overs = 0;
+    let wicket = 0;
+    let drs = 0;
+    let feed = 0;
+    for (const item of mergedFeed) {
+      if (item.kind === "over_summary" || item.kind === "over") overs += 1;
+      if (item.kind === "wicket") wicket += 1;
+      if (item.kind === "drs") drs += 1;
+      if (item.isExternal) feed += 1;
+    }
+    return {
+      all: mergedFeed.length,
+      overs,
+      wicket,
+      drs,
+      feed,
+    };
+  }, [mergedFeed]);
+
+  const filteredItems = useMemo(() => {
+    if (filter === "over_summary") {
+      return mergedFeed.filter(
+        (item) => item.kind === "over_summary" || item.kind === "over"
+      );
+    }
+    if (filter === "wicket") {
+      return mergedFeed.filter((item) => item.kind === "wicket");
+    }
+    if (filter === "drs") {
+      return mergedFeed.filter((item) => item.kind === "drs");
+    }
+    if (filter === "feed") {
+      return mergedFeed.filter((item) => item.isExternal);
+    }
+    return mergedFeed;
+  }, [mergedFeed, filter]);
+
+  const latestInn =
+    match && match.innings.length > 0
+      ? match.innings[match.innings.length - 1]
+      : undefined;
+
+  return (
+    <div className="flex h-full flex-col">
+      {/* Header */}
+      <div className="flex items-start justify-between gap-3 border-b border-slate-800 px-4 py-3.5">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-black uppercase tracking-wider text-amber-300">
+              <Wallet className="h-4 w-4" />
+              Commentary Wallet
+            </span>
+            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+              <Radio className="h-2.5 w-2.5 animate-pulse" />
+              Live Sync
+            </span>
+          </div>
+          {match ? (
+            <p className="mt-1 truncate text-xs font-bold text-white">
+              {match.teamACode} vs {match.teamBCode}
+              {latestInn
+                ? ` • ${latestInn.battingTeamCode} ${latestInn.runs}/${latestInn.wickets} (${latestInn.overs} ov)`
+                : ""}
+            </p>
+          ) : (
+            <p className="mt-1 text-xs text-slate-400">
+              Select a match to view live commentary
+            </p>
+          )}
+        </div>
+        {onClose && (
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close commentary wallet"
+            className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500 hover:text-white"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        )}
+      </div>
+
+      {/* Match Switcher when browsing globally */}
+      {matches && matches.length > 1 && onSelectMatchId && (
+        <div className="border-b border-slate-800/80 bg-slate-950/60 px-4 py-2.5">
+          <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+            Active Match Stream
+          </label>
+          <select
+            aria-label="Select match for commentary wallet"
+            value={selectedMatchId ?? match?.id ?? ""}
+            onChange={(e) => onSelectMatchId(e.target.value)}
+            className="mt-1 w-full rounded-xl border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs font-bold text-white focus:border-amber-400 focus:outline-none"
+          >
+            {matches.map((m) => (
+              <option key={m.id} value={m.id}>
+                [{resolveEffectiveMatchStatus(m, nowMs ?? null)}] {m.teamACode} vs{" "}
+                {m.teamBCode} — {m.matchTitle}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+
+      {/* Filter Tabs */}
+      <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-800/80 bg-slate-950/40 px-4 py-2.5">
+        {(
+          [
+            { id: "all", label: "All", count: counts.all },
+            { id: "over_summary", label: "Overs", count: counts.overs },
+            { id: "wicket", label: "Wickets", count: counts.wicket },
+            { id: "drs", label: "DRS", count: counts.drs },
+            { id: "feed", label: "Feed", count: counts.feed },
+          ] as const
+        ).map((tab) => {
+          const active = filter === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setFilter(tab.id)}
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-extrabold transition ${
+                active
+                  ? "border-amber-400 bg-amber-500/20 text-amber-200"
+                  : "border-slate-800 bg-slate-900/80 text-slate-400 hover:border-slate-700 hover:text-white"
+              }`}
+            >
+              <span>{tab.label}</span>
+              <span className="rounded bg-white/10 px-1 py-0 text-[9px] font-black tabular-nums">
+                {tab.count}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Commentary List */}
+      <div className="flex-1 space-y-2 overflow-y-auto p-4">
+        {!match ? (
+          <div className="rounded-xl border border-dashed border-slate-800 bg-slate-950/60 p-6 text-center text-xs text-slate-400">
+            No live or recent matches found yet.
+          </div>
+        ) : filteredItems.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-slate-800 bg-slate-950/60 p-6 text-center text-xs text-slate-400">
+            {filter === "feed"
+              ? "No external feed lines synced for this match yet. When admins sync or push feed updates, they appear here automatically."
+              : `No ${filter === "all" ? "" : `${filter} `}commentary entries recorded yet.`}
+          </div>
+        ) : (
+          filteredItems.map((item) =>
+            item.kind === "over_summary" ? (
+              <div
+                key={`${item.id}-${item.over}`}
+                className="rounded-xl border border-amber-500/45 bg-gradient-to-r from-amber-950/45 via-slate-900/95 to-indigo-950/40 px-3 py-2.5 text-xs shadow-sm"
+              >
+                <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="rounded bg-amber-400 px-1.5 py-0.5 text-[9px] font-black uppercase text-slate-950">
+                      End of Over {item.overSummary?.overNumber ?? item.over}
+                    </span>
+                    {item.overSummary?.isWicketMaiden ? (
+                      <span className="rounded border border-fuchsia-400/60 bg-fuchsia-500/20 px-1.5 py-0.5 text-[9px] font-black uppercase text-fuchsia-200">
+                        WICKET MAIDEN
+                      </span>
+                    ) : item.overSummary?.isMaiden ? (
+                      <span className="rounded border border-emerald-400/60 bg-emerald-500/20 px-1.5 py-0.5 text-[9px] font-black uppercase text-emerald-200">
+                        MAIDEN
+                      </span>
+                    ) : null}
+                  </div>
+                  <span className="text-[9px] font-bold text-slate-400">
+                    Inn {item.inningsIndex + 1}
+                  </span>
+                </div>
+                <p className="font-semibold leading-relaxed text-amber-100">
+                  {item.text}
+                </p>
+              </div>
+            ) : (
+              <div
+                key={`${item.id}-${item.over}`}
+                className={`rounded-xl border px-3 py-2.5 text-xs ${
+                  item.isExternal
+                    ? "border-indigo-500/35 bg-indigo-950/20"
+                    : "border-slate-800 bg-slate-950/80"
+                }`}
+              >
+                <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-mono text-[11px] font-black text-amber-300">
+                      {item.over}
+                    </span>
+                    <span
+                      className={`rounded border px-1.5 py-0.5 text-[9px] font-black uppercase ${kindPillClasses(
+                        item.kind
+                      )}`}
+                    >
+                      {item.kind}
+                    </span>
+                    <span className="rounded border border-slate-800 bg-slate-900 px-1.5 py-0.5 text-[9px] font-bold text-slate-400">
+                      Inn {item.inningsIndex + 1}
+                    </span>
+                  </div>
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[9px] font-extrabold ${
+                      item.isExternal
+                        ? "border border-indigo-400/40 bg-indigo-500/15 text-indigo-200"
+                        : "border border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                    }`}
+                  >
+                    {item.isExternal && <Sparkles className="h-2.5 w-2.5" />}
+                    {item.sourceLabel}
+                  </span>
+                </div>
+                <p className="leading-relaxed text-slate-200">{item.text}</p>
+              </div>
+            )
+          )
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function LiveCommentaryWalletDrawer({
+  match,
+  open,
+  onClose,
+}: {
+  match?: CricketMatchDoc | null;
+  open: boolean;
+  onClose: () => void;
+}) {
+  const configured = isFirebaseConfigured();
+  const [matchesList, setMatchesList] = useState<CricketMatchDoc[]>(
+    OFFICIAL_SEEDED_CRICKET_MATCHES
+  );
+  const [pickedMatchId, setPickedMatchId] = useState<string>("");
+  const [nowMs, setNowMs] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const initTimer = window.setTimeout(() => setNowMs(Date.now()), 0);
+    const interval = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => {
+      window.clearTimeout(initTimer);
+      window.clearInterval(interval);
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
+
+  useEffect(() => {
+    if (!open || match || !configured || !db) return;
+    const unsub = onSnapshot(
+      query(collection(db, "cricket_matches"), orderBy("startTimeMs", "asc")),
+      (snap) => {
+        if (snap.docs.length > 0) {
+          setMatchesList(
+            snap.docs.map((d) => ({
+              ...(d.data() as CricketMatchDoc),
+              id: d.id,
+            }))
+          );
+        }
+      },
+      () => {
+        // Keep fallback list cleanly
+      }
+    );
+    return () => unsub();
+  }, [open, match, configured]);
+
+  const orderedMatches = useMemo(() => {
+    return [...matchesList].sort((a, b) => {
+      const sa = resolveEffectiveMatchStatus(a, nowMs);
+      const sb = resolveEffectiveMatchStatus(b, nowMs);
+      const rank = (s: string) => (s === "LIVE" ? 0 : s === "COMPLETED" ? 1 : 2);
+      return rank(sa) - rank(sb) || (b.updatedAt || 0) - (a.updatedAt || 0);
+    });
+  }, [matchesList, nowMs]);
+
+  const activeMatch = useMemo(() => {
+    if (match) return match;
+    return (
+      orderedMatches.find((m) => m.id === pickedMatchId) ??
+      orderedMatches.find(
+        (m) =>
+          (m.commentaryFeed?.length ?? 0) > 0 ||
+          (m.externalCommentary?.length ?? 0) > 0 ||
+          resolveEffectiveMatchStatus(m, nowMs) === "LIVE"
+      ) ??
+      orderedMatches[0] ??
+      null
+    );
+  }, [match, orderedMatches, pickedMatchId, nowMs]);
+
+  if (!open) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex justify-end bg-slate-950/75 backdrop-blur-sm"
+      onClick={onClose}
+    >
+      <aside
+        role="dialog"
+        aria-modal="true"
+        aria-label="Live Commentary Wallet"
+        onClick={(e) => e.stopPropagation()}
+        className="flex h-full w-full max-w-md flex-col border-l border-amber-500/25 bg-[#080e1c]/98 shadow-[-16px_0_44px_rgba(0,0,0,0.8)] backdrop-blur-xl"
+      >
+        <LiveCommentaryWalletPanel
+          match={activeMatch}
+          matches={match ? undefined : orderedMatches}
+          selectedMatchId={activeMatch?.id}
+          onSelectMatchId={setPickedMatchId}
+          nowMs={nowMs}
+          onClose={onClose}
+        />
+      </aside>
+    </div>
+  );
+}

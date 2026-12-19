@@ -162,7 +162,22 @@ export type LiveDeliveryKind =
   | "no_ball"
   | "bye"
   | "leg_bye"
-  | "wide_no_ball_override";
+  | "wide_no_ball_override"
+  | "penalty";
+
+export interface MatchLastCompletedOverSummary {
+  overNumber: number;
+  overRuns: number;
+  bowlerRunsInOver: number;
+  wicketsInOver: number;
+  isMaiden: boolean;
+  isWicketMaiden: boolean;
+  bowlerName: string;
+  teamScore?: string;
+  crr?: string;
+  afterLegalBalls?: number;
+  nextBowlerName?: string;
+}
 
 export interface MatchLiveStrip {
   scoringMode?: LiveScoringMode;
@@ -174,6 +189,8 @@ export interface MatchLiveStrip {
   requiredRunRate?: string;
   projectedScore?: string;
   activeSubstituteFielders?: string[];
+  lastCompletedOverSummary?: MatchLastCompletedOverSummary | null;
+  awaitingNextBowler?: boolean;
 }
 
 export interface MatchDroppedCatchEvent {
@@ -191,6 +208,7 @@ export interface MatchDroppedCatchEvent {
 export type MatchCommentaryKind =
   | "ball"
   | "over"
+  | "over_summary"
   | "wicket"
   | "milestone"
   | "drs"
@@ -202,6 +220,31 @@ export interface MatchCommentaryEntry {
   kind: MatchCommentaryKind;
   text: string;
   createdAt: string;
+  inningsIndex?: number;
+  afterLegalBalls?: number;
+  overSummary?: MatchLastCompletedOverSummary;
+}
+
+export interface MatchExternalCommentaryItem {
+  id: string;
+  inningsIndex: number;
+  over: string;
+  text: string;
+  sourceLabel: string;
+  kind: MatchCommentaryKind;
+  createdAtMs: number;
+}
+
+export interface MergedCommentaryItem {
+  id: string;
+  inningsIndex: number;
+  over: string;
+  text: string;
+  kind: MatchCommentaryKind;
+  sourceLabel: string;
+  isExternal: boolean;
+  createdAtMs: number;
+  overSummary?: MatchLastCompletedOverSummary;
 }
 
 export interface MatchDrsReviews {
@@ -326,6 +369,7 @@ export interface CricketMatchDoc {
   scoringMode?: LiveScoringMode;
   liveStrip?: MatchLiveStrip;
   commentaryFeed?: MatchCommentaryEntry[];
+  externalCommentary?: MatchExternalCommentaryItem[];
   drsReviews?: MatchDrsReviews;
   activeDrs?: MatchDrsReviewEvent | null;
   drsHistory?: MatchDrsReviewEvent[];

@@ -1,10 +1,11 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Gavel, Home, Radio, ShieldCheck, Trophy } from "lucide-react";
+import { Gavel, Home, Radio, ShieldCheck, Trophy, Wallet } from "lucide-react";
 import { isFirebaseConfigured } from "@/lib/firebase";
+import { LiveCommentaryWalletDrawer } from "@/components/LiveCommentaryWallet";
 
 interface NavbarProps {
   isConnected?: boolean;
@@ -12,6 +13,7 @@ interface NavbarProps {
 
 export function Navbar({ isConnected }: NavbarProps) {
   const pathname = usePathname();
+  const [walletOpen, setWalletOpen] = useState(false);
   const configured = isFirebaseConfigured();
   const liveReady = isConnected ?? configured;
   const onAdmin = pathname?.startsWith("/admin");
@@ -104,6 +106,17 @@ export function Navbar({ isConnected }: NavbarProps) {
             <span className="sm:hidden">{liveReady ? "Live" : "Setup"}</span>
           </div>
 
+          {!onAdmin && (
+            <button
+              type="button"
+              onClick={() => setWalletOpen(true)}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-indigo-400/40 bg-indigo-500/15 px-3 py-1.5 text-xs font-bold text-indigo-100 transition hover:border-indigo-300 hover:bg-indigo-500/25"
+            >
+              <Wallet className="h-3.5 w-3.5 text-amber-300" />
+              <span>Wallet</span>
+            </button>
+          )}
+
           <Link
             href={onAdmin ? "/" : "/admin"}
             className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/30 bg-slate-900/80 px-3 py-1.5 text-xs font-semibold text-slate-100 transition hover:border-amber-400/70 hover:bg-slate-800/90"
@@ -113,6 +126,12 @@ export function Navbar({ isConnected }: NavbarProps) {
           </Link>
         </div>
       </div>
+      {!onAdmin && (
+        <LiveCommentaryWalletDrawer
+          open={walletOpen}
+          onClose={() => setWalletOpen(false)}
+        />
+      )}
     </header>
   );
 }
