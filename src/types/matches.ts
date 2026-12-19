@@ -191,6 +191,17 @@ export interface MatchLiveStrip {
   activeSubstituteFielders?: string[];
   lastCompletedOverSummary?: MatchLastCompletedOverSummary | null;
   awaitingNextBowler?: boolean;
+  inningsBreakActive?: boolean;
+  inningsBreakNote?: string;
+  completedMatchSummary?: string;
+  winnerTeamCode?: string;
+}
+
+export interface MatchCustomPhaseRange {
+  id?: string;
+  label?: string;
+  start: number;
+  end: number;
 }
 
 export interface MatchDroppedCatchEvent {
@@ -357,6 +368,7 @@ export interface CricketMatchDoc {
   gender?: CricketGender;
   matchTitle: string;
   format: CricketFormat;
+  oversPerInnings?: number;
   teamACode: string;
   teamAName: string;
   teamALogoUrl?: string;

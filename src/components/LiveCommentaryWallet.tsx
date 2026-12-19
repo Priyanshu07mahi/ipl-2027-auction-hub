@@ -5,8 +5,10 @@ import { Radio, Sparkles, Wallet, X } from "lucide-react";
 import { collection, onSnapshot, orderBy, query } from "firebase/firestore";
 import { db, isFirebaseConfigured } from "@/lib/firebase";
 import {
+  getMaxInningsOvers,
   mergeCommentaryFeed,
   OFFICIAL_SEEDED_CRICKET_MATCHES,
+  oversStringToTotalBalls,
   resolveEffectiveMatchStatus,
 } from "@/lib/matchesEngine";
 import type { CricketMatchDoc, MergedCommentaryItem } from "@/types/matches";
@@ -51,9 +53,14 @@ export function LiveCommentaryWalletPanel({
 }) {
   const [filter, setFilter] = useState<CommentaryWalletFilter>("all");
 
+  const visibleInnings = useMemo(() => {
+    if (!match) return [];
+    return match.format === "Test" ? match.innings : match.innings.slice(0, 2);
+  }, [match]);
+
   const defaultInnIdx = useMemo(
-    () => Math.max(0, (match?.innings?.length ?? 1) - 1),
-    [match]
+    () => Math.max(0, visibleInnings.length - 1),
+    [visibleInnings]
   );
 
   const mergedFeed = useMemo(() => {
@@ -104,9 +111,50 @@ export function LiveCommentaryWalletPanel({
   }, [mergedFeed, filter]);
 
   const latestInn =
-    match && match.innings.length > 0
-      ? match.innings[match.innings.length - 1]
+    visibleInnings.length > 0
+      ? visibleInnings[visibleInnings.length - 1]
       : undefined;
+
+  const walletBanner = useMemo(() => {
+    if (!match) return null;
+    if (match.resultSummary || match.liveStrip?.completedMatchSummary) {
+      return {
+        tone: "victory" as const,
+        text: match.resultSummary || match.liveStrip?.completedMatchSummary || "",
+      };
+    }
+    if (match.liveStrip?.inningsBreakActive) {
+      return {
+        tone: "break" as const,
+        text:
+          match.liveStrip.inningsBreakNote ||
+          "INNINGS BREAK — CHASE BEGINS",
+      };
+    }
+    if (visibleInnings.length >= 2) {
+      const inn1 = visibleInnings[0];
+      const inn2 = visibleInnings[1];
+      const target =
+        match.liveStrip?.targetRuns && match.liveStrip.targetRuns > 0
+          ? match.liveStrip.targetRuns
+          : inn1
+            ? inn1.runs + 1
+            : 0;
+      if (target > 0) {
+        const needed = Math.max(0, target - inn2.runs);
+        const maxOvers = getMaxInningsOvers(match.format, match.oversPerInnings);
+        const remBalls =
+          maxOvers > 0
+            ? Math.max(0, maxOvers * 6 - oversStringToTotalBalls(inn2.overs))
+            : 0;
+        return {
+          tone: "chase" as const,
+          text: `Target ${target} • ${inn2.battingTeamCode} need ${needed} off ${remBalls > 0 ? `${remBalls}b` : "remaining"}`,
+        };
+      }
+    }
+    return null;
+  }, [match, visibleInnings]);
 
   return (
     <div className="flex h-full flex-col">
@@ -124,12 +172,27 @@ export function LiveCommentaryWalletPanel({
             </span>
           </div>
           {match ? (
-            <p className="mt-1 truncate text-xs font-bold text-white">
-              {match.teamACode} vs {match.teamBCode}
-              {latestInn
-                ? ` • ${latestInn.battingTeamCode} ${latestInn.runs}/${latestInn.wickets} (${latestInn.overs} ov)`
-                : ""}
-            </p>
+            <>
+              <p className="mt-1 truncate text-xs font-bold text-white">
+                {match.teamACode} vs {match.teamBCode}
+                {latestInn
+                  ? ` • ${latestInn.battingTeamCode} ${latestInn.runs}/${latestInn.wickets} (${latestInn.overs} ov)`
+                  : ""}
+              </p>
+              {walletBanner && (
+                <p
+                  className={`mt-1 truncate rounded-md border px-2 py-0.5 text-[10px] font-extrabold ${
+                    walletBanner.tone === "victory"
+                      ? "border-emerald-500/45 bg-emerald-500/15 text-emerald-200"
+                      : walletBanner.tone === "break"
+                        ? "border-amber-500/45 bg-amber-500/15 text-amber-200"
+                        : "border-sky-500/40 bg-sky-500/15 text-sky-200"
+                  }`}
+                >
+                  {walletBanner.text}
+                </p>
+              )}
+            </>
           ) : (
             <p className="mt-1 text-xs text-slate-400">
               Select a match to view live commentary

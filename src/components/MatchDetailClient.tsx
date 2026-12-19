@@ -43,14 +43,18 @@ import {
   derivePowerplaysFromInnings,
   formatDismissalDisplay,
   formatFielderDismissalLabel,
+  formatPowerplayOversRange,
   getFormatProjectionConfig,
   getMatchSeriesSlug,
+  getMaxInningsOvers,
   isIndiaCricketMatch,
+  isSameCricketer,
   mergeCommentaryFeed,
   OFFICIAL_SEEDED_CRICKET_MATCHES,
   oversStringToTotalBalls,
   resolveEffectiveMatchStatus,
   isCelebrationExpired,
+  sortFallOfWicketsEntries,
   validatePartnershipsIntegrity,
 } from "@/lib/matchesEngine";
 import {
@@ -131,8 +135,29 @@ function MatchGraphsSection({ match }: { match: CricketMatchDoc }) {
     "manhattan" | "worm" | "wickets" | "runrate" | "phases"
   >("manhattan");
   const [activeOver, setActiveOver] = useState<number | null>(null);
+  const [customRangeEnabled, setCustomRangeEnabled] = useState(false);
+  const [customStartOver, setCustomStartOver] = useState(11);
+  const [customEndOver, setCustomEndOver] = useState(14);
 
-  const graphs = useMemo(() => buildMatchComparisonGraphs(match), [match]);
+  const graphs = useMemo(
+    () =>
+      buildMatchComparisonGraphs(
+        match,
+        customRangeEnabled
+          ? {
+              customPhaseRanges: [
+                {
+                  id: "custom-focus",
+                  label: `Focus (${Math.min(customStartOver, customEndOver)}–${Math.max(customStartOver, customEndOver)})`,
+                  start: Math.min(customStartOver, customEndOver),
+                  end: Math.max(customStartOver, customEndOver),
+                },
+              ],
+            }
+          : undefined
+      ),
+    [match, customRangeEnabled, customStartOver, customEndOver]
+  );
   const selectedOver =
     activeOver && activeOver >= 1 && activeOver <= graphs.maxOver
       ? activeOver
@@ -812,75 +837,137 @@ function MatchGraphsSection({ match }: { match: CricketMatchDoc }) {
 
         {/* GRAPH 5: PHASE BARS */}
         {graphMode === "phases" && (
-          <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-3">
-            {graphs.phases.map((ph) => {
-              const maxPhaseRuns = Math.max(
-                ph.teamARuns ?? 0,
-                ph.teamBRuns ?? 0,
-                1
-              );
-              const aPct =
-                ph.teamARuns !== null
-                  ? Math.max(8, Math.round((ph.teamARuns / maxPhaseRuns) * 100))
-                  : 0;
-              const bPct =
-                ph.teamBRuns !== null
-                  ? Math.max(8, Math.round((ph.teamBRuns / maxPhaseRuns) * 100))
-                  : 0;
-              return (
-                <div
-                  key={ph.phase}
-                  className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/75 p-4"
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-black uppercase tracking-wider text-white">
-                      {ph.label}
-                    </span>
-                    <span className="rounded border border-slate-800 bg-slate-900 px-2 py-0.5 font-mono text-[10px] font-bold text-slate-400">
-                      {ph.oversLabel}
-                    </span>
+          <div className="mt-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="inline-flex cursor-pointer items-center gap-1.5 font-bold text-slate-200">
+                  <input
+                    type="checkbox"
+                    checked={customRangeEnabled}
+                    onChange={(e) => setCustomRangeEnabled(e.target.checked)}
+                    className="h-3.5 w-3.5 accent-amber-400"
+                  />
+                  Custom Over Bucket
+                </label>
+                {customRangeEnabled && (
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="number"
+                      min={1}
+                      max={Math.max(1, graphs.maxOver || 50)}
+                      value={customStartOver}
+                      onChange={(e) =>
+                        setCustomStartOver(
+                          Math.max(1, Number.parseInt(e.target.value, 10) || 1)
+                        )
+                      }
+                      aria-label="Custom phase start over"
+                      className="w-14 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-center font-mono text-xs text-white"
+                    />
+                    <span className="text-slate-500">–</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={Math.max(1, graphs.maxOver || 50)}
+                      value={customEndOver}
+                      onChange={(e) =>
+                        setCustomEndOver(
+                          Math.max(1, Number.parseInt(e.target.value, 10) || 1)
+                        )
+                      }
+                      aria-label="Custom phase end over"
+                      className="w-14 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-center font-mono text-xs text-white"
+                    />
                   </div>
+                )}
+              </div>
+              {process.env.NODE_ENV !== "production" &&
+                (!graphs.phaseReconciliation.teamA.matched ||
+                  !graphs.phaseReconciliation.teamB.matched) && (
+                  <span className="rounded border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-200">
+                    Reconcile delta: {graphs.teamACode}{" "}
+                    {graphs.phaseReconciliation.teamA.delta >= 0 ? "+" : ""}
+                    {graphs.phaseReconciliation.teamA.delta} / {graphs.teamBCode}{" "}
+                    {graphs.phaseReconciliation.teamB.delta >= 0 ? "+" : ""}
+                    {graphs.phaseReconciliation.teamB.delta}
+                  </span>
+                )}
+            </div>
 
-                  <div className="space-y-2.5 text-xs">
-                    <div className="space-y-1">
-                      <div className="flex items-center justify-between font-bold">
-                        <span className="text-sky-300">{graphs.teamACode}</span>
-                        <span className="font-mono text-white">
-                          {ph.teamARuns !== null
-                            ? `${ph.teamARuns}/${ph.teamAWickets ?? 0}${ph.teamAEstimated ? " ~est" : ""}`
-                            : "—"}
-                        </span>
-                      </div>
-                      <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-900">
-                        <div
-                          className="h-full rounded-full bg-sky-400"
-                          style={{ width: `${aPct}%` }}
-                        />
-                      </div>
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+              {graphs.phases.map((ph, pIdx) => {
+                const maxPhaseRuns = Math.max(
+                  ph.teamARuns ?? 0,
+                  ph.teamBRuns ?? 0,
+                  1
+                );
+                const aPct =
+                  ph.teamARuns !== null
+                    ? Math.max(8, Math.round((ph.teamARuns / maxPhaseRuns) * 100))
+                    : 0;
+                const bPct =
+                  ph.teamBRuns !== null
+                    ? Math.max(8, Math.round((ph.teamBRuns / maxPhaseRuns) * 100))
+                    : 0;
+                return (
+                  <div
+                    key={`${ph.phase}-${ph.startOver}-${ph.endOver}-${pIdx}`}
+                    className={`space-y-3 rounded-xl border p-4 ${
+                      ph.phase === "custom"
+                        ? "border-amber-500/45 bg-amber-950/20"
+                        : "border-slate-800 bg-slate-950/75"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-black uppercase tracking-wider text-white">
+                        {ph.label}
+                      </span>
+                      <span className="rounded border border-slate-800 bg-slate-900 px-2 py-0.5 font-mono text-[10px] font-bold text-slate-400">
+                        {ph.oversLabel}
+                      </span>
                     </div>
 
-                    <div className="space-y-1">
-                      <div className="flex items-center justify-between font-bold">
-                        <span className="text-amber-300">
-                          {graphs.teamBCode}
-                        </span>
-                        <span className="font-mono text-white">
-                          {ph.teamBRuns !== null
-                            ? `${ph.teamBRuns}/${ph.teamBWickets ?? 0}${ph.teamBEstimated ? " ~est" : ""}`
-                            : "—"}
-                        </span>
+                    <div className="space-y-2.5 text-xs">
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between font-bold">
+                          <span className="text-sky-300">{graphs.teamACode}</span>
+                          <span className="font-mono text-white">
+                            {ph.teamARuns !== null
+                              ? `${ph.teamARuns}/${ph.teamAWickets ?? 0}${ph.teamAEstimated ? " ~est" : ""}`
+                              : "—"}
+                          </span>
+                        </div>
+                        <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-900">
+                          <div
+                            className="h-full rounded-full bg-sky-400"
+                            style={{ width: `${aPct}%` }}
+                          />
+                        </div>
                       </div>
-                      <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-900">
-                        <div
-                          className="h-full rounded-full bg-amber-400"
-                          style={{ width: `${bPct}%` }}
-                        />
+
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between font-bold">
+                          <span className="text-amber-300">
+                            {graphs.teamBCode}
+                          </span>
+                          <span className="font-mono text-white">
+                            {ph.teamBRuns !== null
+                              ? `${ph.teamBRuns}/${ph.teamBWickets ?? 0}${ph.teamBEstimated ? " ~est" : ""}`
+                              : "—"}
+                          </span>
+                        </div>
+                        <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-900">
+                          <div
+                            className="h-full rounded-full bg-amber-400"
+                            style={{ width: `${bPct}%` }}
+                          />
+                        </div>
                       </div>
                     </div>
                   </div>
-                </div>
-              );
-            })}
+                );
+              })}
+            </div>
           </div>
         )}
       </div>
@@ -2049,53 +2136,173 @@ export function MatchDetailClient() {
             </div>
 
             {/* Innings Score Strips */}
-            {match.innings.length > 0 && (
-              <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
-                {match.innings.map((inn) => {
-                  const rr = computeInningsRunRate(inn.runs, inn.overs);
-                  return (
-                    <div
-                      key={inn.id}
-                      className="rounded-xl border border-slate-800 bg-slate-950/80 p-3.5"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-extrabold uppercase tracking-wider text-slate-300">
-                          {inn.battingTeamName || inn.battingTeamCode}{" "}
-                          <span className="text-slate-500">
-                            (Inn {inn.inningsNumber})
-                          </span>
+            {(() => {
+              const visibleInnings =
+                match.format === "Test"
+                  ? match.innings
+                  : match.innings.slice(0, 2);
+              const maxInningsOvers = getMaxInningsOvers(
+                match.format,
+                match.oversPerInnings
+              );
+              const maxBalls = maxInningsOvers > 0 ? maxInningsOvers * 6 : 0;
+              const inn1 = visibleInnings[0];
+              const inn2 = visibleInnings[1];
+              const chaseTarget =
+                match.liveStrip?.targetRuns && match.liveStrip.targetRuns > 0
+                  ? match.liveStrip.targetRuns
+                  : inn1 && inn2
+                    ? inn1.runs + 1
+                    : 0;
+              const inn2Balls = inn2 ? oversStringToTotalBalls(inn2.overs) : 0;
+              const isInningsBreak =
+                !isCompleted &&
+                Boolean(
+                  match.liveStrip?.inningsBreakActive ||
+                    (inn2 &&
+                      inn2.runs === 0 &&
+                      inn2Balls === 0 &&
+                      inn2.wickets === 0 &&
+                      chaseTarget > 0)
+                );
+              const runsNeeded =
+                chaseTarget > 0 && inn2
+                  ? Math.max(0, chaseTarget - inn2.runs)
+                  : 0;
+              const ballsRemaining =
+                maxBalls > 0 && inn2
+                  ? Math.max(0, maxBalls - inn2Balls)
+                  : 0;
+              const liveRrr =
+                chaseTarget > 0 && ballsRemaining > 0 && runsNeeded > 0
+                  ? ((runsNeeded * 6) / ballsRemaining).toFixed(2)
+                  : match.liveStrip?.requiredRunRate || "0.00";
+              const isApproachingTarget =
+                !isCompleted &&
+                Boolean(inn2) &&
+                chaseTarget > 0 &&
+                !isInningsBreak &&
+                runsNeeded > 0 &&
+                runsNeeded <= 24;
+              const victoryText =
+                match.resultSummary || match.liveStrip?.completedMatchSummary;
+
+              return (
+                <>
+                  {visibleInnings.length > 0 && (
+                    <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      {visibleInnings.map((inn) => {
+                        const rr = computeInningsRunRate(inn.runs, inn.overs);
+                        return (
+                          <div
+                            key={inn.id}
+                            className="rounded-xl border border-slate-800 bg-slate-950/80 p-3.5"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-extrabold uppercase tracking-wider text-slate-300">
+                                {inn.battingTeamName || inn.battingTeamCode}{" "}
+                                <span className="text-slate-500">
+                                  (Inn {inn.inningsNumber})
+                                </span>
+                              </span>
+                              <span className="font-mono text-lg font-black tabular-nums text-emerald-300">
+                                {inn.runs}/{inn.wickets}{" "}
+                                <span className="text-xs font-semibold text-slate-400">
+                                  ({inn.overs} ov)
+                                </span>
+                              </span>
+                            </div>
+                            <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+                              <span>CRR: {rr}</span>
+                              {inn.note && (
+                                <span className="font-semibold text-amber-300">
+                                  {inn.note}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {isInningsBreak && (
+                    <div className="mt-3 rounded-xl border border-amber-400/50 bg-gradient-to-r from-amber-950/60 via-slate-900/90 to-indigo-950/50 px-4 py-3 text-xs shadow-sm">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="rounded bg-amber-400 px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-slate-950">
+                          INNINGS BREAK — CHASE BEGINS
                         </span>
-                        <span className="font-mono text-lg font-black tabular-nums text-emerald-300">
-                          {inn.runs}/{inn.wickets}{" "}
-                          <span className="text-xs font-semibold text-slate-400">
-                            ({inn.overs} ov)
-                          </span>
-                        </span>
-                      </div>
-                      <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
-                        <span>CRR: {rr}</span>
-                        {inn.note && (
-                          <span className="font-semibold text-amber-300">
-                            {inn.note}
+                        {chaseTarget > 0 && (
+                          <span className="font-mono font-black text-amber-200">
+                            Target: {chaseTarget}
+                            {maxInningsOvers > 0
+                              ? ` (${maxInningsOvers} ov)`
+                              : ""}
                           </span>
                         )}
                       </div>
+                      <p className="mt-1.5 font-bold text-amber-100">
+                        {match.liveStrip?.inningsBreakNote ||
+                          `${inn2?.battingTeamName || inn2?.battingTeamCode || "Chasing team"} need ${chaseTarget} runs to win${maxInningsOvers > 0 ? ` in ${maxInningsOvers} overs (RRR ${liveRrr})` : ""}.`}
+                      </p>
                     </div>
-                  );
-                })}
-              </div>
-            )}
+                  )}
 
-            {match.liveNote && (
-              <div className="mt-3 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3.5 py-2 text-xs font-bold text-rose-200">
-                {match.liveNote}
-              </div>
-            )}
-            {match.resultSummary && (
-              <div className="mt-3 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2 text-xs font-bold text-emerald-200">
-                {match.resultSummary}
-              </div>
-            )}
+                  {!isCompleted &&
+                    !isInningsBreak &&
+                    inn2 &&
+                    chaseTarget > 0 &&
+                    (inn2.runs > 0 || inn2Balls > 0 || inn2.wickets > 0) && (
+                      <div
+                        className={`mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-extrabold ${
+                          isApproachingTarget
+                            ? "border-emerald-400/70 bg-emerald-950/45 text-emerald-100 shadow-[0_0_20px_rgba(16,185,129,0.2)]"
+                            : "border-sky-500/40 bg-sky-950/30 text-sky-100"
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="rounded bg-sky-400/20 px-2 py-0.5 text-[10px] font-black uppercase text-sky-200">
+                            Chase Target {chaseTarget}
+                          </span>
+                          <span>
+                            {inn2.battingTeamCode} need {runsNeeded} run
+                            {runsNeeded === 1 ? "" : "s"} off{" "}
+                            {maxBalls > 0 ? `${ballsRemaining} ball${ballsRemaining === 1 ? "" : "s"}` : "remaining overs"}
+                          </span>
+                        </div>
+                        <span className="font-mono text-amber-300">
+                          RRR {liveRrr}
+                        </span>
+                      </div>
+                    )}
+
+                  {victoryText && (isCompleted || Boolean(match.liveStrip?.completedMatchSummary)) && (
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-400/60 bg-gradient-to-r from-emerald-950/75 via-slate-900/90 to-emerald-950/50 px-4 py-3 text-xs shadow-[0_0_24px_rgba(16,185,129,0.18)]">
+                      <div className="flex items-center gap-2">
+                        <span className="inline-flex items-center gap-1 rounded bg-emerald-400 px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-slate-950">
+                          <Trophy className="h-3 w-3" />
+                          VICTORY
+                        </span>
+                        <span className="text-sm font-black text-emerald-100">
+                          {victoryText}
+                        </span>
+                      </div>
+                      {match.liveStrip?.winnerTeamCode && (
+                        <span className="rounded-full border border-emerald-400/50 bg-emerald-500/20 px-2.5 py-0.5 font-mono text-[10px] font-black uppercase text-emerald-200">
+                          WINNER: {match.liveStrip.winnerTeamCode}
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                  {match.liveNote && !victoryText && (
+                    <div className="mt-3 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3.5 py-2 text-xs font-bold text-rose-200">
+                      {match.liveNote}
+                    </div>
+                  )}
+                </>
+              );
+            })()}
             <ActiveDrsBroadcastBanner
               activeDrs={match.activeDrs}
               teamACode={match.teamACode}
@@ -2165,9 +2372,13 @@ export function MatchDetailClient() {
             const strip = match.liveStrip;
             const activeMode =
               match.scoringMode ?? strip?.scoringMode ?? "ball_by_ball";
+            const visibleLiveInnings =
+              match.format === "Test"
+                ? match.innings
+                : match.innings.slice(0, 2);
             const activeInn =
-              match.innings.length > 0
-                ? match.innings[match.innings.length - 1]
+              visibleLiveInnings.length > 0
+                ? visibleLiveInnings[visibleLiveInnings.length - 1]
                 : undefined;
             const strikerStats = activeInn?.batting.find(
               (b) =>
@@ -2870,11 +3081,15 @@ export function MatchDetailClient() {
                 </div>
               ) : (
                 (() => {
+                  const visibleScorecardInnings =
+                    match.format === "Test"
+                      ? match.innings
+                      : match.innings.slice(0, 2);
                   const safeIdx = Math.min(
                     selectedInningsIdx,
-                    Math.max(0, match.innings.length - 1)
+                    Math.max(0, visibleScorecardInnings.length - 1)
                   );
-                  const inn = match.innings[safeIdx];
+                  const inn = visibleScorecardInnings[safeIdx];
                   const rr = computeInningsRunRate(inn.runs, inn.overs);
                   const ex = inn.extras;
                   const extrasByes = ex?.byes ?? 0;
@@ -2884,19 +3099,24 @@ export function MatchDetailClient() {
                   const extrasP = ex?.penalty ?? 0;
                   const extrasTotal =
                     ex?.total ?? deriveInningsExtrasTotal(ex);
-                  const displayFowList =
+                  const rawFowList =
                     Array.isArray(inn.fallOfWicketsList) &&
                     inn.fallOfWicketsList.length > 0
                       ? inn.fallOfWicketsList
                       : deriveFallOfWicketsFromInnings(inn);
+                  const displayFowList = sortFallOfWicketsEntries(rawFowList);
                   const hasFowList = displayFowList.length > 0;
                   const hasFowStrings =
                     Array.isArray(inn.fallOfWickets) &&
                     inn.fallOfWickets.length > 0;
-                  const displayPowerplays =
+                  const displayPowerplays = (
                     Array.isArray(inn.powerplays) && inn.powerplays.length > 0
                       ? inn.powerplays
-                      : derivePowerplaysFromInnings(inn, match.checkpoints);
+                      : derivePowerplaysFromInnings(inn, match.checkpoints)
+                  ).map((pp) => ({
+                    ...pp,
+                    overs: formatPowerplayOversRange(pp.overs),
+                  }));
                   const hasPowerplays = displayPowerplays.length > 0;
                   const storedPartnerships = Array.isArray(inn.partnerships)
                     ? inn.partnerships
@@ -2929,7 +3149,7 @@ export function MatchDetailClient() {
                           </p>
                         )}
                         <div className="flex flex-wrap gap-2">
-                          {match.innings.map((item, idx) => {
+                          {visibleScorecardInnings.map((item, idx) => {
                             const active = idx === safeIdx;
                             return (
                               <button
@@ -3268,7 +3488,8 @@ export function MatchDetailClient() {
                                         const matchedBat = inn.batting.find(
                                           (bt) =>
                                             bt.name.trim().toLowerCase() ===
-                                            fow.player.trim().toLowerCase()
+                                              fow.player.trim().toLowerCase() ||
+                                            isSameCricketer(bt.name, fow.player)
                                         );
                                         const fowDismissal =
                                           matchedBat &&
@@ -3359,100 +3580,93 @@ export function MatchDetailClient() {
                               <h3 className="mb-2 text-[11px] font-black uppercase tracking-wider text-slate-400">
                                 Partnerships
                               </h3>
-                              <div className="overflow-x-auto rounded-xl border border-slate-800/80 bg-slate-950/65">
-                                <table className="w-full min-w-[500px] text-xs">
-                                  <thead>
-                                    <tr className="border-b border-slate-800 text-[10px] uppercase tracking-wider text-slate-400">
-                                      <th className="px-3 py-2 text-left font-semibold">
-                                        Batter 1
-                                      </th>
-                                      <th className="px-3 py-2 text-center font-semibold">
-                                        Partnership
-                                      </th>
-                                      <th className="px-3 py-2 text-right font-semibold">
-                                        Batter 2
-                                      </th>
-                                    </tr>
-                                  </thead>
-                                  <tbody className="divide-y divide-slate-800/70">
-                                    {displayPartnerships.map((pt, idx) => {
-                                      const denom = Math.max(
-                                        1,
-                                        pt.batter1Runs + pt.batter2Runs
-                                      );
-                                      const leftPct = Math.round(
-                                        (pt.batter1Runs / denom) * 100
-                                      );
-                                      const batRunsSum =
-                                        pt.batterRuns ??
-                                        pt.batter1Runs + pt.batter2Runs;
-                                      const ptW = pt.wides ?? 0;
-                                      const ptNb = pt.noBalls ?? 0;
-                                      const ptB = pt.byes ?? 0;
-                                      const ptLb = pt.legByes ?? 0;
-                                      const ptPen = pt.penalty ?? 0;
-                                      const ptCompSum =
-                                        ptW + ptNb + ptB + ptLb + ptPen;
-                                      const ptExtras =
-                                        pt.extrasIncluded ??
-                                        (ptCompSum > 0
-                                          ? ptCompSum
-                                          : Math.max(0, pt.totalRuns - batRunsSum));
-                                      const standTotalRuns =
-                                        pt.totalRuns >= batRunsSum + ptExtras
-                                          ? pt.totalRuns
-                                          : batRunsSum + ptExtras;
-                                      return (
-                                        <tr
-                                          key={`${pt.batter1Name}-${pt.batter2Name}-${idx}`}
-                                        >
-                                          <td className="px-3 py-2.5 text-left">
-                                            <div className="font-bold text-sky-300">
-                                              {pt.batter1Name}
-                                            </div>
-                                            <div className="font-mono text-[11px] text-slate-300">
-                                              {pt.batter1Runs}({pt.batter1Balls})
-                                            </div>
-                                          </td>
-                                          <td className="px-3 py-2.5 text-center">
-                                            <div className="font-mono font-extrabold text-white">
-                                              {standTotalRuns}({pt.totalBalls})
-                                            </div>
-                                            <div className="mx-auto mt-1 flex h-1.5 w-28 overflow-hidden rounded-full bg-slate-800">
-                                              <div
-                                                className="bg-emerald-500"
-                                                style={{
-                                                  width: `${leftPct}%`,
-                                                }}
-                                              />
-                                              <div
-                                                className="bg-sky-500"
-                                                style={{
-                                                  width: `${100 - leftPct}%`,
-                                                }}
-                                              />
-                                            </div>
-                                            <div className="mt-1 font-mono text-[10px] text-slate-400">
-                                              bat {batRunsSum} • ext {ptExtras}
-                                              {ptExtras > 0 &&
-                                                ` (wd ${ptW}, nb ${ptNb}, b ${ptB}, lb ${ptLb}${
-                                                  ptPen > 0 ? `, pen ${ptPen}` : ""
-                                                })`}
-                                            </div>
-                                          </td>
-                                          <td className="px-3 py-2.5 text-right">
-                                            <div className="font-bold text-sky-300">
-                                              {pt.batter2Name}
-                                            </div>
-                                            <div className="font-mono text-[11px] text-slate-300">
-                                              {pt.batter2Runs}({pt.batter2Balls})
-                                            </div>
-                                          </td>
-                                        </tr>
-                                      );
-                                    })}
-                                  </tbody>
-                                </table>
+                              <div className="overflow-hidden rounded-xl border border-slate-800/80 bg-slate-950/65">
+                                <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 border-b border-slate-800 px-3 py-2 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                                  <span className="text-left">Batter 1</span>
+                                  <span className="text-center">Partnership</span>
+                                  <span className="text-right">Batter 2</span>
+                                </div>
+                                <div className="divide-y divide-slate-800/70">
+                                  {displayPartnerships.map((pt, idx) => {
+                                    const denom = Math.max(
+                                      1,
+                                      pt.batter1Runs + pt.batter2Runs
+                                    );
+                                    const leftPct = Math.round(
+                                      (pt.batter1Runs / denom) * 100
+                                    );
+                                    const batRunsSum =
+                                      pt.batterRuns ??
+                                      pt.batter1Runs + pt.batter2Runs;
+                                    const ptW = pt.wides ?? 0;
+                                    const ptNb = pt.noBalls ?? 0;
+                                    const ptB = pt.byes ?? 0;
+                                    const ptLb = pt.legByes ?? 0;
+                                    const ptPen = pt.penalty ?? 0;
+                                    const ptCompSum =
+                                      ptW + ptNb + ptB + ptLb + ptPen;
+                                    const ptExtras =
+                                      pt.extrasIncluded ??
+                                      (ptCompSum > 0
+                                        ? ptCompSum
+                                        : Math.max(0, pt.totalRuns - batRunsSum));
+                                    const standTotalRuns =
+                                      pt.totalRuns >= batRunsSum + ptExtras
+                                        ? pt.totalRuns
+                                        : batRunsSum + ptExtras;
+                                    return (
+                                      <div
+                                        key={`${pt.batter1Name}-${pt.batter2Name}-${idx}`}
+                                        className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 px-3 py-2.5 text-xs"
+                                      >
+                                        <div className="min-w-0 text-left">
+                                          <div className="truncate font-bold text-sky-300">
+                                            {pt.batter1Name}
+                                          </div>
+                                          <div className="font-mono text-[11px] text-slate-300">
+                                            {pt.batter1Runs}({pt.batter1Balls})
+                                          </div>
+                                        </div>
+
+                                        <div className="px-1 text-center">
+                                          <div className="font-mono text-xs font-extrabold text-white sm:text-sm">
+                                            {standTotalRuns}({pt.totalBalls})
+                                          </div>
+                                          <div className="mx-auto mt-1 flex h-1.5 w-20 overflow-hidden rounded-full bg-slate-800 sm:w-28">
+                                            <div
+                                              className="bg-emerald-500"
+                                              style={{
+                                                width: `${leftPct}%`,
+                                              }}
+                                            />
+                                            <div
+                                              className="bg-sky-500"
+                                              style={{
+                                                width: `${100 - leftPct}%`,
+                                              }}
+                                            />
+                                          </div>
+                                          <div className="mt-1 font-mono text-[9px] text-slate-400 sm:text-[10px]">
+                                            bat {batRunsSum} • ext {ptExtras}
+                                            {ptExtras > 0 &&
+                                              ` (wd ${ptW}, nb ${ptNb}, b ${ptB}, lb ${ptLb}${
+                                                ptPen > 0 ? `, pen ${ptPen}` : ""
+                                              })`}
+                                          </div>
+                                        </div>
+
+                                        <div className="min-w-0 text-right">
+                                          <div className="truncate font-bold text-sky-300">
+                                            {pt.batter2Name}
+                                          </div>
+                                          <div className="font-mono text-[11px] text-slate-300">
+                                            {pt.batter2Runs}({pt.batter2Balls})
+                                          </div>
+                                        </div>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
                               </div>
                             </div>
                           )}

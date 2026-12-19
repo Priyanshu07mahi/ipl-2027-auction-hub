@@ -44,6 +44,7 @@ import {
 import {
   applyLiveBallToMatchState,
   BallOutcomeToken,
+  buildMatchComparisonGraphs,
   buildProjectedScoreLadder,
   clearActiveDrsReview,
   clearMatchCelebration,
@@ -66,6 +67,7 @@ import {
   formatTossSummaryText,
   getFormatProjectionConfig,
   getMatchSeriesSlug,
+  getMaxInningsOvers,
   getMaxOversPerBowler,
   hasBowlerReachedOverCap,
   INDIA_ODI_SQUAD_TEMPLATE,
@@ -85,6 +87,7 @@ import {
   saveMatchSquads,
   SL_ODI_SQUAD_2026,
   SL_T20I_SQUAD_2026,
+  sortFallOfWicketsEntries,
   startThirdUmpireReview,
   syncExternalCommentaryToMatch,
   syncOfficialCricketSchedules,
@@ -549,6 +552,7 @@ export function AdminMatchesDeskClient() {
   const [showCelebrationDrawer, setShowCelebrationDrawer] = useState(false);
   const [showFieldingDrawer, setShowFieldingDrawer] = useState(false);
   const [allowQuotaOverride, setAllowQuotaOverride] = useState(false);
+  const [allowCompletedOverride, setAllowCompletedOverride] = useState(false);
   const [tuReason, setTuReason] = useState<ThirdUmpireReviewReason>("run_out");
   const [tuDismissalType, setTuDismissalType] =
     useState<DismissalType>("run_out");
@@ -612,6 +616,10 @@ export function AdminMatchesDeskClient() {
   const [ballUndoStack, setBallUndoStack] = useState<
     Array<{
       innings: MatchInningsSnapshot[];
+      inningsIndex: number;
+      status: CricketMatchStatus;
+      resultSummary: string;
+      completedAt?: number | null;
       liveStrip: MatchLiveStrip;
       commentaryFeed: MatchCommentaryEntry[];
       liveNote: string;
@@ -793,7 +801,12 @@ export function AdminMatchesDeskClient() {
     setCelSubtext("");
     setCelDismissAfterBalls(2);
     setShowFieldingDrawer(false);
-    setLiveInningsIndex(Math.max(0, (m.innings?.length ?? 1) - 1));
+    const maxVisibleInnIdx =
+      m.format === "Test"
+        ? Math.max(0, (m.innings?.length ?? 1) - 1)
+        : Math.min(1, Math.max(0, (m.innings?.length ?? 1) - 1));
+    setLiveInningsIndex(maxVisibleInnIdx);
+    setAllowCompletedOverride(false);
     setAutoSyncFow(true);
     setAutoSyncPowerplays(true);
     setAutoSyncPartnerships(true);
@@ -994,6 +1007,10 @@ export function AdminMatchesDeskClient() {
           ? { ballLog: inn.ballLog.map((bl) => ({ ...bl })) }
           : {}),
       })),
+      inningsIndex: targetIdx,
+      status: scoreStatus,
+      resultSummary: scoreResult,
+      completedAt: selectedMatch.completedAt ?? null,
       liveStrip: {
         ...liveStrip,
         recentBalls: [...(liveStrip.recentBalls ?? [])],
@@ -1006,6 +1023,7 @@ export function AdminMatchesDeskClient() {
     };
 
     const nowIso = new Date().toISOString();
+    const nowMs = Date.parse(nowIso);
     let result;
     try {
       result = applyLiveBallToMatchState({
@@ -1026,7 +1044,9 @@ export function AdminMatchesDeskClient() {
         pushCommentary: pushCommOnBallTap,
         entryId: buildCommentaryId(nowIso),
         nowIso,
+        nowMs,
         format: selectedMatch.format,
+        oversPerInnings: selectedMatch.oversPerInnings,
         checkpoints,
         autoSyncDerived: {
           fow: autoSyncFow,
@@ -1038,8 +1058,12 @@ export function AdminMatchesDeskClient() {
         celebrationDismissAfterBalls: celDismissAfterBalls,
         activeDrs: selectedMatch.activeDrs ?? null,
         teamACode: selectedMatch.teamACode,
+        teamAName: selectedMatch.teamAName,
         teamBCode: selectedMatch.teamBCode,
+        teamBName: selectedMatch.teamBName,
+        matchStatus: scoreStatus,
         allowQuotaOverride,
+        allowCompletedOverride,
       });
     } catch (err) {
       setNotice({
@@ -1058,8 +1082,27 @@ export function AdminMatchesDeskClient() {
     setCommentaryFeed(result.commentaryFeed);
     setScoreLiveNote(result.liveNote);
     setCommOverInput(result.ballLabel);
+    if (result.nextInningsIndex !== targetIdx) {
+      setLiveInningsIndex(result.nextInningsIndex);
+    }
+    if (result.matchCompleted && result.nextStatus) {
+      setScoreStatus(result.nextStatus);
+      setScoreResult(result.resultSummary ?? "");
+      setAllowCompletedOverride(false);
+    }
     if (token === "W") {
       setShowWicketForm(false);
+    }
+    if (result.inningsBreakTriggered) {
+      setNotice({
+        kind: "success",
+        text: `Innings #1 complete! Switched to 2nd Innings chase (Target ${result.liveStrip.targetRuns ?? ""}).`,
+      });
+    } else if (result.matchCompleted && result.resultSummary) {
+      setNotice({
+        kind: "success",
+        text: `Match Completed: ${result.resultSummary}`,
+      });
     }
 
     const shouldResetThirdUmpire =
@@ -1078,6 +1121,13 @@ export function AdminMatchesDeskClient() {
           activeSubstituteFielders,
           activeCelebration: result.activeCelebration,
           celebrationHistory: result.celebrationHistory,
+          ...(result.matchCompleted && result.nextStatus
+            ? {
+                status: result.nextStatus,
+                resultSummary: result.resultSummary ?? "",
+                completedAt: nowMs,
+              }
+            : {}),
           ...(shouldResetThirdUmpire
             ? { thirdUmpireReview: { status: "idle" } }
             : {}),
@@ -1142,6 +1192,9 @@ export function AdminMatchesDeskClient() {
     );
     setBallUndoStack((s) => s.slice(0, -1));
     setScoreInnings(restoredInnings);
+    setLiveInningsIndex(prev.inningsIndex);
+    setScoreStatus(prev.status);
+    setScoreResult(prev.resultSummary);
     setLiveStrip(prev.liveStrip);
     setCommentaryFeed(cleanedCommentary);
     setScoreLiveNote(prev.liveNote);
@@ -1152,6 +1205,9 @@ export function AdminMatchesDeskClient() {
       try {
         await saveMatchLiveCenter(db, selectedMatch.id, {
           scoringMode: "ball_by_ball",
+          status: prev.status,
+          resultSummary: prev.resultSummary,
+          completedAt: prev.completedAt ?? null,
           liveStrip: prev.liveStrip,
           commentaryFeed: cleanedCommentary,
           liveNote: prev.liveNote,
@@ -1785,11 +1841,19 @@ export function AdminMatchesDeskClient() {
         deliveryKind: tuDeliveryKind,
         inningsIndex: safeIdx,
         allowQuotaOverride,
+        allowCompletedOverride,
       });
       setScoreInnings(res.innings);
       setLiveStrip(res.liveStrip);
       setCommentaryFeed(res.commentaryFeed);
       setScoreLiveNote(res.liveNote);
+      if (res.nextInningsIndex !== safeIdx) {
+        setLiveInningsIndex(res.nextInningsIndex);
+      }
+      if (res.matchCompleted && res.nextStatus) {
+        setScoreStatus(res.nextStatus);
+        setScoreResult(res.resultSummary ?? "");
+      }
       setNotice({
         kind: "success",
         text: `Third Umpire verdict resolved: ${verdict === "OUT" ? "OUT" : "NOT OUT"}.`,
@@ -2157,6 +2221,13 @@ export function AdminMatchesDeskClient() {
 
   function handleAddInnings(teamSide: "A" | "B") {
     if (!selectedMatch) return;
+    if (selectedMatch.format !== "Test" && scoreInnings.length >= 2) {
+      setNotice({
+        kind: "error",
+        text: "Limited-overs matches (ODI / T20 / IPL) only allow 2 innings.",
+      });
+      return;
+    }
     const code =
       teamSide === "A" ? selectedMatch.teamACode : selectedMatch.teamBCode;
     const name =
@@ -2198,7 +2269,9 @@ export function AdminMatchesDeskClient() {
   ): MatchInningsSnapshot {
     const next: MatchInningsSnapshot = { ...inn };
     if (flags.fow && next.batting.length > 0) {
-      const derivedFow = deriveFallOfWicketsFromInnings(next);
+      const derivedFow = sortFallOfWicketsEntries(
+        deriveFallOfWicketsFromInnings(next)
+      );
       next.fallOfWicketsList = derivedFow;
       next.fallOfWickets = derivedFow.map(
         (f) => `${f.score} (${f.player}, ${f.over})`
@@ -4350,8 +4423,88 @@ export function AdminMatchesDeskClient() {
                               (liveStrip.nonStrikerName ?? "").trim().toLowerCase()
                         );
 
+                        const maxInningsOvers = getMaxInningsOvers(
+                          selectedMatch.format,
+                          selectedMatch.oversPerInnings
+                        );
+                        const maxInningsBalls =
+                          maxInningsOvers > 0 ? maxInningsOvers * 6 : 0;
+                        const activeInnBalls = activeInn
+                          ? oversStringToTotalBalls(activeInn.overs)
+                          : 0;
+                        const activeChaseTarget =
+                          safeIdx === 1
+                            ? liveStrip.targetRuns && liveStrip.targetRuns > 0
+                              ? liveStrip.targetRuns
+                              : scoreInnings[0]
+                                ? scoreInnings[0].runs + 1
+                                : 0
+                            : 0;
+                        const isScoringLocked =
+                          !allowCompletedOverride &&
+                          (scoreStatus === "COMPLETED" ||
+                            Boolean(
+                              activeInn &&
+                                (activeInn.wickets >= 10 ||
+                                  (maxInningsBalls > 0 &&
+                                    activeInnBalls >= maxInningsBalls) ||
+                                  (safeIdx === 1 &&
+                                    activeChaseTarget > 0 &&
+                                    activeInn.runs >= activeChaseTarget))
+                            ));
+                        const selectableInnings =
+                          selectedMatch.format === "Test"
+                            ? scoreInnings
+                            : scoreInnings.slice(0, 2);
+                        const phaseRec = buildMatchComparisonGraphs({
+                          ...selectedMatch,
+                          innings: scoreInnings,
+                          checkpoints,
+                          liveStrip,
+                        }).phaseReconciliation;
+
                         return (
                           <div className="space-y-3">
+                            {(scoreStatus === "COMPLETED" || isScoringLocked) && (
+                              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/45 bg-emerald-950/35 px-3.5 py-2.5 text-xs">
+                                <div className="space-y-0.5">
+                                  <span className="font-black uppercase tracking-wider text-emerald-300">
+                                    {scoreStatus === "COMPLETED"
+                                      ? "Match Completed — Ball Scoring Locked"
+                                      : `Innings #${safeIdx + 1} Complete (${maxInningsOvers > 0 ? `${maxInningsOvers} ov / ` : ""}all out) — Locked`}
+                                  </span>
+                                  {scoreResult && (
+                                    <p className="font-bold text-white">
+                                      {scoreResult}
+                                    </p>
+                                  )}
+                                </div>
+                                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-amber-400/50 bg-amber-500/15 px-2.5 py-1 text-[11px] font-black text-amber-200">
+                                  <input
+                                    type="checkbox"
+                                    checked={allowCompletedOverride}
+                                    onChange={(e) =>
+                                      setAllowCompletedOverride(e.target.checked)
+                                    }
+                                    className="h-3.5 w-3.5 accent-amber-400"
+                                  />
+                                  Reopen / Override
+                                </label>
+                              </div>
+                            )}
+
+                            {(!phaseRec.teamA.matched || !phaseRec.teamB.matched) && (
+                              <div className="rounded-xl border border-amber-500/40 bg-amber-950/30 px-3 py-2 font-mono text-[11px] text-amber-200">
+                                Phase vs Innings Reconciliation Delta:{" "}
+                                {!phaseRec.teamA.matched
+                                  ? `${selectedMatch.teamACode} phase sum ${phaseRec.teamA.phaseRunsSum} vs inn ${phaseRec.teamA.inningsRuns} (delta ${phaseRec.teamA.delta >= 0 ? "+" : ""}${phaseRec.teamA.delta})`
+                                  : ""}{" "}
+                                {!phaseRec.teamB.matched
+                                  ? `${selectedMatch.teamBCode} phase sum ${phaseRec.teamB.phaseRunsSum} vs inn ${phaseRec.teamB.inningsRuns} (delta ${phaseRec.teamB.delta >= 0 ? "+" : ""}${phaseRec.teamB.delta})`
+                                  : ""}
+                              </div>
+                            )}
+
                             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-950/20 px-3.5 py-2.5">
                               <div className="flex flex-wrap items-center gap-3">
                                 <div>
@@ -4360,7 +4513,10 @@ export function AdminMatchesDeskClient() {
                                   </span>
                                   <div className="mt-0.5 flex items-center gap-2">
                                     <select
-                                      value={safeIdx}
+                                      value={Math.min(
+                                        safeIdx,
+                                        Math.max(0, selectableInnings.length - 1)
+                                      )}
                                       onChange={(e) =>
                                         setLiveInningsIndex(
                                           Number(e.target.value) || 0
@@ -4368,12 +4524,12 @@ export function AdminMatchesDeskClient() {
                                       }
                                       className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs font-bold text-white"
                                     >
-                                      {scoreInnings.length === 0 ? (
+                                      {selectableInnings.length === 0 ? (
                                         <option value={0}>
                                           1st Innings ({selectedMatch.teamACode})
                                         </option>
                                       ) : (
-                                        scoreInnings.map((inn, i) => (
+                                        selectableInnings.map((inn, i) => (
                                           <option key={inn.id} value={i}>
                                             Inn {inn.inningsNumber}:{" "}
                                             {inn.battingTeamCode} ({inn.runs}/
@@ -4740,7 +4896,7 @@ export function AdminMatchesDeskClient() {
                                     <button
                                       key={chip}
                                       type="button"
-                                      disabled={savingLiveCenter}
+                                      disabled={savingLiveCenter || isScoringLocked}
                                       onClick={() => void handleLiveBallTap(chip)}
                                       className={`min-h-[34px] min-w-[34px] cursor-pointer rounded-lg border px-2.5 py-1 text-xs font-black transition disabled:opacity-50 ${
                                         chip === "W"
@@ -4846,7 +5002,7 @@ export function AdminMatchesDeskClient() {
                                     <button
                                       key={`wd-${wExtra}`}
                                       type="button"
-                                      disabled={savingLiveCenter}
+                                      disabled={savingLiveCenter || isScoringLocked}
                                       onClick={() =>
                                         void commitLiveBallAction(
                                           "WD",
@@ -4870,7 +5026,7 @@ export function AdminMatchesDeskClient() {
                                     <button
                                       key={`nb-${nbBat}`}
                                       type="button"
-                                      disabled={savingLiveCenter}
+                                      disabled={savingLiveCenter || isScoringLocked}
                                       onClick={() =>
                                         void commitLiveBallAction(
                                           "NB",
@@ -4925,7 +5081,7 @@ export function AdminMatchesDeskClient() {
                                     ))}
                                     <button
                                       type="button"
-                                      disabled={savingLiveCenter}
+                                      disabled={savingLiveCenter || isScoringLocked}
                                       onClick={() =>
                                         void commitLiveBallAction(
                                           "NB",
@@ -4981,7 +5137,7 @@ export function AdminMatchesDeskClient() {
 
                                   <button
                                     type="button"
-                                    disabled={savingLiveCenter}
+                                    disabled={savingLiveCenter || isScoringLocked}
                                     onClick={() => {
                                       if (customRunsMode === "penalty") {
                                         void commitLiveBallAction("0", undefined, {
@@ -5028,6 +5184,7 @@ export function AdminMatchesDeskClient() {
                                     type="button"
                                     disabled={
                                       savingLiveCenter ||
+                                      isScoringLocked ||
                                       (customRunsMode === "penalty" &&
                                         customRunsValue < 1)
                                     }
@@ -7074,23 +7231,37 @@ export function AdminMatchesDeskClient() {
 
                       {/* Add Innings + Save Snapshot */}
                       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-3">
-                        <div className="flex flex-wrap gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <button
                             type="button"
+                            disabled={
+                              selectedMatch.format !== "Test" &&
+                              scoreInnings.length >= 2
+                            }
                             onClick={() => handleAddInnings("A")}
-                            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-sky-400/40 bg-sky-500/15 px-3 py-1.5 text-xs font-bold text-sky-200 hover:bg-sky-500/25"
+                            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-sky-400/40 bg-sky-500/15 px-3 py-1.5 text-xs font-bold text-sky-200 hover:bg-sky-500/25 disabled:cursor-not-allowed disabled:opacity-40"
                           >
                             <Plus className="h-3.5 w-3.5" />
                             Add {selectedMatch.teamACode} Innings
                           </button>
                           <button
                             type="button"
+                            disabled={
+                              selectedMatch.format !== "Test" &&
+                              scoreInnings.length >= 2
+                            }
                             onClick={() => handleAddInnings("B")}
-                            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-amber-400/40 bg-amber-500/15 px-3 py-1.5 text-xs font-bold text-amber-200 hover:bg-amber-500/25"
+                            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-amber-400/40 bg-amber-500/15 px-3 py-1.5 text-xs font-bold text-amber-200 hover:bg-amber-500/25 disabled:cursor-not-allowed disabled:opacity-40"
                           >
                             <Plus className="h-3.5 w-3.5" />
                             Add {selectedMatch.teamBCode} Innings
                           </button>
+                          {selectedMatch.format !== "Test" &&
+                            scoreInnings.length >= 2 && (
+                              <span className="text-[11px] font-semibold text-slate-400">
+                                Limited-overs format caps at 2 innings.
+                              </span>
+                            )}
                         </div>
 
                         <button
@@ -7137,11 +7308,15 @@ export function AdminMatchesDeskClient() {
                     </h3>
                     <button
                       type="button"
-                      onClick={() =>
+                      onClick={() => {
+                        const nextLen = Math.max(0, scoreInnings.length - 1);
                         setScoreInnings((prev) =>
                           prev.filter((_, i) => i !== innIdx)
-                        )
-                      }
+                        );
+                        setLiveInningsIndex((idx) =>
+                          Math.min(idx, Math.max(0, nextLen - 1))
+                        );
+                      }}
                       className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/10 px-2.5 py-1 text-[11px] font-bold text-rose-300 hover:bg-rose-500/20"
                     >
                       <Trash2 className="h-3 w-3" />

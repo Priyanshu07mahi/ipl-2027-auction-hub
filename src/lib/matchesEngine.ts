@@ -25,6 +25,7 @@ import {
   MatchCheckpoint,
   MatchCommentaryEntry,
   MatchCommentaryKind,
+  MatchCustomPhaseRange,
   MatchDrsDecision,
   MatchDrsReviewEvent,
   MatchDrsReviews,
@@ -277,7 +278,7 @@ export function oversStringToDecimal(oversStr: string): number {
   const parts = cleaned.split(".");
   const whole = Math.max(0, parseInt(parts[0] || "0", 10) || 0);
   const ballsRaw = parts[1] ? parseInt(parts[1].slice(0, 1), 10) || 0 : 0;
-  const balls = Math.min(5, Math.max(0, ballsRaw));
+  const balls = Math.min(6, Math.max(0, ballsRaw));
   return whole + balls / 6;
 }
 
@@ -287,8 +288,23 @@ export function oversStringToTotalBalls(oversStr: string): number {
   const parts = cleaned.split(".");
   const whole = Math.max(0, parseInt(parts[0] || "0", 10) || 0);
   const ballsRaw = parts[1] ? parseInt(parts[1].slice(0, 1), 10) || 0 : 0;
-  const balls = Math.min(5, Math.max(0, ballsRaw));
+  const balls = Math.min(6, Math.max(0, ballsRaw));
   return whole * 6 + balls;
+}
+
+export const parseOverToBalls = oversStringToTotalBalls;
+
+/** Derive 1-based over without rounding so fractional decimals like 10.1–10.6 stay in over 10. */
+export function deriveDeliveryOverNumber(over: number | string): number {
+  if (typeof over === "number") {
+    if (!Number.isFinite(over)) return 1;
+    return Math.max(1, Math.floor(over));
+  }
+  const cleaned = (over ?? "").trim();
+  if (!cleaned) return 1;
+  const whole = Number.parseInt(cleaned.split(".")[0] || "1", 10);
+  if (!Number.isFinite(whole)) return 1;
+  return Math.max(1, whole);
 }
 
 export function totalBallsToOversString(totalBalls: number): string {
@@ -486,22 +502,128 @@ export function formatOversToDecimal(oversStr: string): number {
   return oversStringToDecimal(oversStr);
 }
 
-export function parseScoreRuns(scoreStr: string): number {
-  const match = (scoreStr ?? "").trim().match(/^(\d+)/);
-  if (!match) return 0;
-  const val = Number.parseInt(match[1], 10);
-  return Number.isFinite(val) ? Math.max(0, val) : 0;
+export function parseFowScoreParts(scoreStr: string): {
+  runs: number;
+  wicketNumber: number | null;
+} {
+  const cleaned = (scoreStr ?? "").trim();
+  if (!cleaned) return { runs: 0, wicketNumber: null };
+  const m = cleaned.match(/^(\d+)\s*[-/]\s*(\d+)/);
+  if (m) {
+    const p0 = Math.max(0, Number.parseInt(m[1], 10) || 0);
+    const p1 = Math.max(0, Number.parseInt(m[2], 10) || 0);
+    // Legacy reversed notation (e.g. "1-49" where wicket is 1..10 and runs > 10)
+    if (p0 >= 1 && p0 <= 10 && p1 > 10) {
+      return { runs: p1, wicketNumber: p0 };
+    }
+    return {
+      runs: p0,
+      wicketNumber: p1 >= 1 && p1 <= 10 ? p1 : null,
+    };
+  }
+  const single = cleaned.match(/^(\d+)/);
+  if (single) {
+    const val = Number.parseInt(single[1], 10);
+    return {
+      runs: Number.isFinite(val) ? Math.max(0, val) : 0,
+      wicketNumber: null,
+    };
+  }
+  return { runs: 0, wicketNumber: null };
 }
 
-export function getFormatProjectionConfig(format: CricketFormat): {
+export function parseScoreRuns(scoreStr: string): number {
+  return parseFowScoreParts(scoreStr).runs;
+}
+
+export function sortFallOfWicketsEntries(
+  entries: MatchFallOfWicketEntry[]
+): MatchFallOfWicketEntry[] {
+  if (!entries || entries.length <= 1) return [...(entries ?? [])];
+  return entries
+    .map((entry, idx) => {
+      const { runs, wicketNumber } = parseFowScoreParts(entry.score);
+      const rawOver = (entry.over ?? "").trim();
+      const hasOver = Boolean(rawOver && rawOver !== "-" && rawOver !== "0.0");
+      const overBalls = hasOver ? parseOverToBalls(rawOver) : -1;
+      return {
+        entry: {
+          player: (entry.player ?? "").trim(),
+          score: (entry.score ?? "").trim(),
+          over: rawOver,
+        },
+        idx,
+        runs,
+        wicketNumber,
+        overBalls,
+      };
+    })
+    .sort((a, b) => {
+      // Chronology by valid FOW over first when both have overs
+      if (a.overBalls >= 0 && b.overBalls >= 0 && a.overBalls !== b.overBalls) {
+        return a.overBalls - b.overBalls;
+      }
+      // Then strict wicket number (1, 2, 3, 4...)
+      const aWkt = a.wicketNumber ?? Number.MAX_SAFE_INTEGER;
+      const bWkt = b.wicketNumber ?? Number.MAX_SAFE_INTEGER;
+      if (aWkt !== bWkt) {
+        return aWkt - bWkt;
+      }
+      // Then cumulative runs
+      if (a.runs !== b.runs) {
+        return a.runs - b.runs;
+      }
+      return a.idx - b.idx;
+    })
+    .map((item) => item.entry);
+}
+
+export function formatPowerplayOversRange(oversStr: string): string {
+  const cleaned = (oversStr ?? "").trim();
+  if (!cleaned) return "0.1 - 10.0";
+  const m = cleaned.match(/^(\d+(?:\.\d+)?)\s*[-–]\s*(\d+(?:\.\d+)?)$/);
+  if (!m) return cleaned;
+  const startRaw = m[1].trim();
+  const endRaw = m[2].trim();
+  const startFmt =
+    startRaw === "0"
+      ? "0.1"
+      : startRaw.includes(".")
+        ? startRaw
+        : `${startRaw}.0`;
+  const endFmt = endRaw.includes(".") ? endRaw : `${endRaw}.0`;
+  return `${startFmt} - ${endFmt}`;
+}
+
+export function getMaxInningsOvers(
+  format?: CricketFormat | string,
+  oversPerInnings?: number
+): number {
+  const upper = (format ?? "").trim().toUpperCase();
+  if (upper === "ODI") return 50;
+  if (upper === "T20" || upper === "T20I" || upper === "IPL") return 20;
+  if (upper === "TEST") {
+    return oversPerInnings && oversPerInnings > 0 ? oversPerInnings : 0;
+  }
+  return oversPerInnings && oversPerInnings > 0 ? oversPerInnings : 20;
+}
+
+export function getFormatProjectionConfig(
+  format: CricketFormat | string,
+  oversPerInnings?: number
+): {
   maxOvers: number;
   stretchRates: number[];
 } {
-  if (format === "ODI") {
+  const upper = (format ?? "").trim().toUpperCase();
+  if (upper === "ODI") {
     return { maxOvers: 50, stretchRates: [10, 12] };
   }
-  if (format === "T20" || format === "T20I") {
+  if (upper === "T20" || upper === "T20I" || upper === "IPL") {
     return { maxOvers: 20, stretchRates: [10, 12, 15] };
+  }
+  if (oversPerInnings && oversPerInnings > 0) {
+    return { maxOvers: oversPerInnings, stretchRates: [10, 12] };
   }
   return { maxOvers: 0, stretchRates: [] };
 }
@@ -640,47 +762,158 @@ export function deriveFallOfWicketsFromInnings(
   fallbackOvers?: string
 ): MatchFallOfWicketEntry[] {
   const batting = innings.batting ?? [];
-  if (batting.length === 0) return [];
+  const existingEntries = extractFowEntriesFromInningsList(innings);
+  if (batting.length === 0) return existingEntries;
 
   const extrasTotal =
     typeof innings.extras?.total === "number" && innings.extras.total >= 0
-      ? Math.max(deriveInningsExtrasTotal(innings.extras), Math.round(innings.extras.total))
+      ? Math.max(
+          deriveInningsExtrasTotal(innings.extras),
+          Math.round(innings.extras.total)
+        )
       : deriveInningsExtrasTotal(innings.extras);
 
-  const existingByPlayer = new Map<string, MatchFallOfWicketEntry>();
-  for (const fow of innings.fallOfWicketsList ?? []) {
-    const key = fow.player.trim().toLowerCase();
-    if (key && !existingByPlayer.has(key)) {
-      existingByPlayer.set(key, fow);
-    }
-  }
-
-  let runningBatSum = 0;
-  let wicketNum = 0;
-  const derived: MatchFallOfWicketEntry[] = [];
+  // Collect existing FOW entries matched by cricketer name (never overwrite valid historical FOW scores/overs)
+  const matchedExisting: Array<{
+    batter: MatchBatterLine;
+    existing: MatchFallOfWicketEntry | null;
+  }> = [];
+  const usedExistingIndices = new Set<number>();
 
   for (const b of batting) {
     const name = b.name.trim();
-    if (!name) continue;
-    runningBatSum += Math.max(0, Math.round(Number(b.runs) || 0));
-    if (isBatterDismissedForDerived(b)) {
-      wicketNum += 1;
-      const cumRuns = runningBatSum + extrasTotal;
-      const prev = existingByPlayer.get(name.toLowerCase());
-      const over =
-        prev?.over?.trim() ||
-        (fallbackOvers ?? "").trim() ||
-        (innings.overs ?? "").trim() ||
-        "0.0";
+    if (!name || !isBatterDismissedForDerived(b)) continue;
+    let foundIdx = existingEntries.findIndex(
+      (f, idx) =>
+        !usedExistingIndices.has(idx) &&
+        f.player.trim().toLowerCase() === name.toLowerCase()
+    );
+    if (foundIdx < 0) {
+      foundIdx = existingEntries.findIndex(
+        (f, idx) => !usedExistingIndices.has(idx) && isSameCricketer(f.player, name)
+      );
+    }
+    const existing = foundIdx >= 0 ? existingEntries[foundIdx] : null;
+    if (foundIdx >= 0) usedExistingIndices.add(foundIdx);
+    matchedExisting.push({ batter: b, existing });
+  }
+
+  // If every dismissed batter already has a valid existing entry, sort strictly by over/wicket
+  const hasExistingForAll =
+    matchedExisting.length > 0 &&
+    matchedExisting.every(
+      (m) => m.existing && m.existing.score.trim().length > 0
+    );
+
+  if (hasExistingForAll) {
+    const sorted = sortFallOfWicketsEntries(
+      matchedExisting.map((m) => ({
+        player: m.batter.name.trim(),
+        score: m.existing!.score,
+        over:
+          m.existing!.over?.trim() ||
+          (fallbackOvers ?? "").trim() ||
+          (innings.overs ?? "").trim() ||
+          "0.0",
+      }))
+    );
+    // Keep cumulative runs aligned while ensuring strict 1, 2, 3, 4... wicket numbering
+    let lastRuns = 0;
+    return sorted.map((entry, idx) => {
+      const parsed = parseFowScoreParts(entry.score);
+      const runs = Math.max(lastRuns, parsed.runs);
+      lastRuns = runs;
+      return {
+        player: entry.player,
+        score: `${runs}-${idx + 1}`,
+        over: entry.over,
+      };
+    });
+  }
+
+  // Mixed / fresh derivation: keep existing sorted entries first, then append newly dismissed batters cleanly
+  const sortedExisting = sortFallOfWicketsEntries(
+    matchedExisting
+      .filter((m) => Boolean(m.existing?.score?.trim()))
+      .map((m) => ({
+        player: m.batter.name.trim(),
+        score: m.existing!.score,
+        over:
+          m.existing!.over?.trim() ||
+          (fallbackOvers ?? "").trim() ||
+          (innings.overs ?? "").trim() ||
+          "0.0",
+      }))
+  );
+
+  let lastRuns =
+    sortedExisting.length > 0
+      ? parseScoreRuns(sortedExisting[sortedExisting.length - 1].score)
+      : 0;
+  const derived: MatchFallOfWicketEntry[] = sortedExisting.map((entry, idx) => {
+    const runs = Math.max(lastRuns, parseScoreRuns(entry.score));
+    lastRuns = runs;
+    return {
+      player: entry.player,
+      score: `${runs}-${idx + 1}`,
+      over: entry.over,
+    };
+  });
+
+  const missingBatters = matchedExisting.filter(
+    (m) => !m.existing || !m.existing.score.trim()
+  );
+  if (missingBatters.length > 0) {
+    const totalBatRuns = batting.reduce(
+      (sum, b) => sum + Math.max(0, Math.round(Number(b.runs) || 0)),
+      0
+    );
+    const totalInnRuns =
+      innings.runs > 0
+        ? Math.round(innings.runs)
+        : totalBatRuns + extrasTotal;
+    const defaultOver =
+      (fallbackOvers ?? "").trim() || (innings.overs ?? "").trim() || "0.0";
+
+    if (sortedExisting.length === 0) {
+      let runningBatSum = 0;
+      for (const b of batting) {
+        const name = b.name.trim();
+        if (!name) continue;
+        runningBatSum += Math.max(0, Math.round(Number(b.runs) || 0));
+        if (isBatterDismissedForDerived(b)) {
+          const wicketNum = derived.length + 1;
+          const prev = matchedExisting.find((m) => m.batter === b)?.existing;
+          const cumRuns = Math.min(totalInnRuns, runningBatSum + extrasTotal);
+          derived.push({
+            player: name,
+            score: `${cumRuns}-${wicketNum}`,
+            over: prev?.over?.trim() || defaultOver,
+          });
+        }
+      }
+      return sortFallOfWicketsEntries(derived).map((entry, idx) => ({
+        ...entry,
+        score: `${parseScoreRuns(entry.score)}-${idx + 1}`,
+      }));
+    }
+
+    for (const m of missingBatters) {
+      const wicketNum = derived.length + 1;
+      const nextRuns = Math.max(lastRuns, totalInnRuns);
+      lastRuns = nextRuns;
       derived.push({
-        player: name,
-        score: `${cumRuns}-${wicketNum}`,
-        over,
+        player: m.batter.name.trim(),
+        score: `${nextRuns}-${wicketNum}`,
+        over: m.existing?.over?.trim() || defaultOver,
       });
     }
   }
 
-  return derived;
+  return sortFallOfWicketsEntries(derived).map((entry, idx) => ({
+    ...entry,
+    score: `${parseScoreRuns(entry.score)}-${idx + 1}`,
+  }));
 }
 
 export function derivePowerplaysFromInnings(
@@ -725,9 +958,12 @@ export function derivePowerplaysFromInnings(
     }
   }
 
-  const otherPowerplays = (innings.powerplays ?? []).filter(
-    (pp) => !pp.label.toLowerCase().includes("mandatory")
-  );
+  const otherPowerplays = (innings.powerplays ?? [])
+    .filter((pp) => !pp.label.toLowerCase().includes("mandatory"))
+    .map((pp) => ({
+      ...pp,
+      overs: formatPowerplayOversRange(pp.overs),
+    }));
 
   if (mandatoryRuns === null) {
     return otherPowerplays;
@@ -736,7 +972,7 @@ export function derivePowerplaysFromInnings(
   return [
     {
       label: "Mandatory",
-      overs: "0.1 - 10",
+      overs: "0.1 - 10.0",
       runs: mandatoryRuns,
     },
     ...otherPowerplays,
@@ -838,13 +1074,15 @@ function extractFowEntriesFromInningsList(
   innings: MatchInningsSnapshot
 ): MatchFallOfWicketEntry[] {
   if (innings.fallOfWicketsList && innings.fallOfWicketsList.length > 0) {
-    return innings.fallOfWicketsList
-      .filter((f) => f.player?.trim() || f.score?.trim())
-      .map((f) => ({
-        player: (f.player ?? "").trim(),
-        score: (f.score ?? "").trim(),
-        over: (f.over ?? "").trim(),
-      }));
+    return sortFallOfWicketsEntries(
+      innings.fallOfWicketsList
+        .filter((f) => f.player?.trim() || f.score?.trim())
+        .map((f) => ({
+          player: (f.player ?? "").trim(),
+          score: (f.score ?? "").trim(),
+          over: (f.over ?? "").trim(),
+        }))
+    );
   }
   const parsed: MatchFallOfWicketEntry[] = [];
   for (const raw of innings.fallOfWickets ?? []) {
@@ -857,7 +1095,7 @@ function extractFowEntriesFromInningsList(
       });
     }
   }
-  return parsed;
+  return sortFallOfWicketsEntries(parsed);
 }
 
 export function normalizePartnershipEntry(
@@ -1115,11 +1353,18 @@ export function derivePartnershipsFromInnings(
       prevFowBalls = Math.max(prevFowBalls, fowBalls);
     }
 
-    const prevStandExt = findPreservedExtrasForStand(
+    const prevStandExtRaw = findPreservedExtrasForStand(
       standIdx,
       batting[i1].name,
       batting[i2].name
     );
+
+    const prevStandExt =
+      standTeamRuns === 0
+        ? { wides: 0, noBalls: 0, byes: 0, legByes: 0, penalty: 0, total: 0 }
+        : prevStandExtRaw.total > standTeamRuns
+          ? { wides: 0, noBalls: 0, byes: 0, legByes: 0, penalty: 0, total: 0 }
+          : prevStandExtRaw;
 
     const liveDeltaMatchesThisStand =
       Boolean(options?.activeStandExtraDelta) &&
@@ -1991,7 +2236,7 @@ export const OFFICIAL_SEEDED_CRICKET_MATCHES: CricketMatchDoc[] = [
           { player: "Nitish Kumar Reddy", score: "396-7", over: "49.2" },
           { player: "Gurnoor Brar", score: "396-8", over: "49.5" },
         ],
-        powerplays: [{ label: "Mandatory", overs: "0.1 - 10", runs: 73 }],
+        powerplays: [{ label: "Mandatory", overs: "0.1 - 10.0", runs: 73 }],
         partnerships: [
           {
             batter1Name: "Rohit Sharma",
@@ -3285,18 +3530,20 @@ export async function saveMatchScorecardSnapshot(
         fallOfWickets: (inn.fallOfWickets ?? [])
           .map((f) => f.trim())
           .filter(Boolean),
-        fallOfWicketsList: (inn.fallOfWicketsList ?? [])
-          .filter((f) => f.player.trim() || f.score.trim())
-          .map((f) => ({
-            player: f.player.trim(),
-            score: f.score.trim(),
-            over: f.over.trim(),
-          })),
+        fallOfWicketsList: sortFallOfWicketsEntries(
+          (inn.fallOfWicketsList ?? [])
+            .filter((f) => f.player.trim() || f.score.trim())
+            .map((f) => ({
+              player: f.player.trim(),
+              score: f.score.trim(),
+              over: f.over.trim(),
+            }))
+        ),
         powerplays: (inn.powerplays ?? [])
           .filter((pp) => pp.label.trim() || pp.overs.trim())
           .map((pp) => ({
             label: pp.label.trim() || "Mandatory",
-            overs: pp.overs.trim(),
+            overs: formatPowerplayOversRange(pp.overs),
             runs: Math.max(0, Math.round(Number(pp.runs) || 0)),
           })),
         partnerships: (inn.partnerships ?? [])
@@ -3521,6 +3768,9 @@ export async function saveMatchLiveCenter(
   matchId: string,
   params: {
     scoringMode?: LiveScoringMode;
+    status?: CricketMatchStatus;
+    resultSummary?: string;
+    completedAt?: number | null;
     teamALogoUrl?: string;
     teamBLogoUrl?: string;
     toss?: MatchTossInfo;
@@ -3547,6 +3797,16 @@ export async function saveMatchLiveCenter(
 
   if (params.scoringMode) {
     payload.scoringMode = params.scoringMode;
+  }
+  if (params.status) {
+    payload.status = params.status;
+  }
+  if (typeof params.resultSummary === "string") {
+    payload.resultSummary = params.resultSummary.trim();
+  }
+  if (params.completedAt !== undefined) {
+    payload.completedAt =
+      params.completedAt === null ? deleteField() : params.completedAt;
   }
   if (typeof params.teamALogoUrl === "string") {
     const clean = params.teamALogoUrl.trim();
@@ -3625,6 +3885,18 @@ export async function saveMatchLiveCenter(
         : {}),
       ...(typeof ls.awaitingNextBowler === "boolean"
         ? { awaitingNextBowler: ls.awaitingNextBowler }
+        : {}),
+      ...(typeof ls.inningsBreakActive === "boolean"
+        ? { inningsBreakActive: ls.inningsBreakActive }
+        : {}),
+      ...(ls.inningsBreakNote?.trim()
+        ? { inningsBreakNote: ls.inningsBreakNote.trim() }
+        : {}),
+      ...(ls.completedMatchSummary?.trim()
+        ? { completedMatchSummary: ls.completedMatchSummary.trim() }
+        : {}),
+      ...(ls.winnerTeamCode?.trim()
+        ? { winnerTeamCode: ls.winnerTeamCode.trim() }
         : {}),
       ...(Array.isArray(params.activeSubstituteFielders ?? ls.activeSubstituteFielders)
         ? {
@@ -3826,6 +4098,7 @@ export interface ApplyLiveBallInput {
   entryId: string;
   nowIso: string;
   format?: CricketFormat;
+  oversPerInnings?: number;
   checkpoints?: MatchCheckpoint[];
   autoSyncDerived?: {
     fow?: boolean;
@@ -3837,10 +4110,14 @@ export interface ApplyLiveBallInput {
   celebrationDismissAfterBalls?: 1 | 2;
   activeDrs?: MatchDrsReviewEvent | null;
   teamACode?: string;
+  teamAName?: string;
   teamBCode?: string;
+  teamBName?: string;
+  matchStatus?: CricketMatchStatus;
   nowMs?: number;
   nextBowlerName?: string;
   allowQuotaOverride?: boolean;
+  allowCompletedOverride?: boolean;
 }
 
 export interface ApplyLiveBallResult {
@@ -3853,6 +4130,13 @@ export interface ApplyLiveBallResult {
   celebrationHistory: MatchCelebrationEvent[];
   completedOver: boolean;
   completedOverSummary: MatchLastCompletedOverSummary | null;
+  nextInningsIndex: number;
+  inningsCompleted: boolean;
+  inningsBreakTriggered: boolean;
+  matchCompleted: boolean;
+  nextStatus?: CricketMatchStatus;
+  resultSummary?: string;
+  winnerTeamCode?: string;
 }
 
 const CELEBRATION_PRIORITY: Record<MatchCelebrationKind, number> = {
@@ -4156,6 +4440,17 @@ export function applyLiveBallToMatchState(
 
   const list = input.inningsList.map(cloneInningsSnapshot);
   const safeIdx = Math.max(0, inningsIndex);
+  const isLimitedOvers = (input.format ?? "").trim().toUpperCase() !== "TEST";
+  if (isLimitedOvers && safeIdx > 1) {
+    throw new Error(
+      "Limited-overs matches (ODI / T20 / IPL) only allow 2 innings."
+    );
+  }
+  const maxInningsOvers = getMaxInningsOvers(
+    input.format,
+    input.oversPerInnings
+  );
+  const maxInningsBalls = maxInningsOvers > 0 ? maxInningsOvers * 6 : 0;
 
   while (list.length <= safeIdx) {
     const num = list.length + 1;
@@ -4180,6 +4475,36 @@ export function applyLiveBallToMatchState(
   }
 
   const inn = list[safeIdx];
+  const preTargetRuns =
+    safeIdx === 1
+      ? input.liveStrip.targetRuns && input.liveStrip.targetRuns > 0
+        ? input.liveStrip.targetRuns
+        : list[0]
+          ? list[0].runs + 1
+          : 0
+      : 0;
+
+  if (!input.allowCompletedOverride) {
+    if (input.matchStatus === "COMPLETED") {
+      throw new Error(
+        "Match is completed. Toggle 'Reopen / Override' to record additional balls."
+      );
+    }
+    const existingBalls = oversStringToTotalBalls(inn.overs);
+    if (
+      inn.wickets >= 10 ||
+      (maxInningsBalls > 0 && existingBalls >= maxInningsBalls)
+    ) {
+      throw new Error(
+        `Innings #${inn.inningsNumber} is already complete (${inn.overs} ov). Switch innings or enable 'Reopen / Override'.`
+      );
+    }
+    if (safeIdx === 1 && preTargetRuns > 0 && inn.runs >= preTargetRuns) {
+      throw new Error(
+        `Target (${preTargetRuns}) already reached — match completed. Toggle 'Reopen / Override' to edit.`
+      );
+    }
+  }
   const extras = inn.extras ?? {
     byes: 0,
     legByes: 0,
@@ -4467,11 +4792,14 @@ export function applyLiveBallToMatchState(
         score: `${inn.runs}-${inn.wickets}`,
         over: inn.overs,
       };
-      inn.fallOfWicketsList = [...(inn.fallOfWicketsList ?? []), fowEntry];
-      inn.fallOfWickets = [
-        ...(inn.fallOfWickets ?? []),
-        `${fowEntry.score} (${fowEntry.player}, ${fowEntry.over})`,
-      ];
+      const sortedFow = sortFallOfWicketsEntries([
+        ...(inn.fallOfWicketsList ?? []),
+        fowEntry,
+      ]);
+      inn.fallOfWicketsList = sortedFow;
+      inn.fallOfWickets = sortedFow.map(
+        (f) => `${f.score} (${f.player}, ${f.over})`
+      );
     }
 
     if (outRow) {
@@ -4554,12 +4882,10 @@ export function applyLiveBallToMatchState(
     );
     const derivedFow = deriveFallOfWicketsFromInnings(inn);
     if (derivedFow.some((d) => !existingSet.has(d.player.toLowerCase()))) {
-      const merged = [...(inn.fallOfWicketsList ?? [])];
-      for (const d of derivedFow) {
-        if (!existingSet.has(d.player.toLowerCase())) {
-          merged.push(d);
-        }
-      }
+      const merged = sortFallOfWicketsEntries([
+        ...(inn.fallOfWicketsList ?? []),
+        ...derivedFow.filter((d) => !existingSet.has(d.player.toLowerCase())),
+      ]);
       inn.fallOfWicketsList = merged;
       inn.fallOfWickets = merged.map(
         (f) => `${f.score} (${f.player}, ${f.over})`
@@ -4648,7 +4974,7 @@ export function applyLiveBallToMatchState(
   }
 
   const rr = computeInningsRunRate(inn.runs, inn.overs);
-  const nextLiveNote = `${inn.battingTeamCode} ${inn.runs}/${inn.wickets} (${inn.overs} ov • CRR ${rr})`;
+  let nextLiveNote = `${inn.battingTeamCode} ${inn.runs}/${inn.wickets} (${inn.overs} ov • CRR ${rr})`;
 
   let completedOverSummary: MatchLastCompletedOverSummary | null = null;
   if (completedOver) {
@@ -4749,17 +5075,183 @@ export function applyLiveBallToMatchState(
     nextCommentary = [summaryEntry, ...nextCommentary].slice(0, 80);
   }
 
-  const finalLiveStrip: MatchLiveStrip = {
+  let finalLiveStrip: MatchLiveStrip = {
     ...nextLiveStrip,
     lastCompletedOverSummary: completedOver
       ? completedOverSummary
       : (input.liveStrip.lastCompletedOverSummary ?? null),
     awaitingNextBowler: completedOver,
+    inningsBreakActive: false,
+    inningsBreakNote: "",
   };
 
   const celNowMs = input.nowMs ?? (Date.parse(nowIso) || Date.now());
   const teamACodeResolved = (input.teamACode || battingTeamCode).trim();
   const teamBCodeResolved = (input.teamBCode || "").trim();
+
+  const inningsOversExhausted =
+    maxInningsBalls > 0 && nextLegalBalls >= maxInningsBalls;
+  const inningsAllOut = inn.wickets >= 10;
+  const inningsCompleted = inningsOversExhausted || inningsAllOut;
+
+  let nextInningsIndex = safeIdx;
+  let inningsBreakTriggered = false;
+  let matchCompleted = false;
+  let nextStatus: CricketMatchStatus | undefined;
+  let resultSummary: string | undefined;
+  let winnerTeamCode: string | undefined;
+
+  if (safeIdx === 0 && inningsCompleted && (isLimitedOvers || maxInningsOvers > 0)) {
+    if (inningsOversExhausted && maxInningsOvers > 0) {
+      inn.overs = `${maxInningsOvers}.0`;
+    }
+    inn.note = "Innings Complete";
+
+    const firstTeamCode = inn.battingTeamCode || teamACodeResolved;
+    const secondTeamCode =
+      teamBCodeResolved &&
+      firstTeamCode.toUpperCase() === teamACodeResolved.toUpperCase()
+        ? teamBCodeResolved
+        : teamACodeResolved;
+    const secondTeamName =
+      secondTeamCode.toUpperCase() === (input.teamACode ?? "").trim().toUpperCase()
+        ? input.teamAName || secondTeamCode
+        : secondTeamCode.toUpperCase() === (input.teamBCode ?? "").trim().toUpperCase()
+          ? input.teamBName || secondTeamCode
+          : secondTeamCode;
+
+    const target = inn.runs + 1;
+    if (list.length < 2) {
+      list.push({
+        id: `inn-2-${secondTeamCode.toLowerCase()}`,
+        inningsNumber: 2,
+        battingTeamCode: secondTeamCode,
+        battingTeamName: secondTeamName,
+        runs: 0,
+        wickets: 0,
+        overs: "0.0",
+        note: `Target ${target}`,
+        extras: { byes: 0, legByes: 0, wides: 0, noBalls: 0, penalty: 0, total: 0 },
+        didNotBat: [],
+        fallOfWickets: [],
+        fallOfWicketsList: [],
+        powerplays: [],
+        partnerships: [],
+        batting: [],
+        bowling: [],
+      });
+    } else {
+      list[1].battingTeamCode = list[1].battingTeamCode || secondTeamCode;
+      list[1].battingTeamName = list[1].battingTeamName || secondTeamName;
+      list[1].note = list[1].note || `Target ${target}`;
+    }
+
+    const reqRate =
+      maxInningsOvers > 0 ? (target / maxInningsOvers).toFixed(2) : "";
+    nextInningsIndex = 1;
+    inningsBreakTriggered = true;
+    finalLiveStrip = {
+      scoringMode: "ball_by_ball",
+      strikerName: "",
+      nonStrikerName: "",
+      bowlerName: "",
+      recentBalls: [],
+      targetRuns: target,
+      requiredRunRate: reqRate,
+      projectedScore: "",
+      lastCompletedOverSummary: null,
+      awaitingNextBowler: false,
+      inningsBreakActive: true,
+      inningsBreakNote: `INNINGS BREAK — CHASE BEGINS • ${secondTeamCode} need ${target} runs${maxInningsOvers > 0 ? ` in ${maxInningsOvers} overs` : ""}`,
+    };
+    nextLiveNote = `Innings Break — ${secondTeamCode} need ${target} runs to win`;
+    const breakEntry: MatchCommentaryEntry = {
+      id: `${entryId}-innings-break`,
+      over: inn.overs,
+      kind: "note",
+      text: `INNINGS BREAK — CHASE BEGINS! ${inn.battingTeamCode} finish on ${inn.runs}/${inn.wickets} (${inn.overs} ov). ${secondTeamCode} need ${target} runs to win${maxInningsOvers > 0 ? ` from ${maxInningsOvers} overs (RRR ${reqRate})` : ""}.`,
+      createdAt: nowIso,
+      inningsIndex: safeIdx,
+    };
+    nextCommentary = [breakEntry, ...nextCommentary].slice(0, 80);
+  } else if (safeIdx === 1) {
+    const chaseTarget =
+      preTargetRuns > 0
+        ? preTargetRuns
+        : list[0]
+          ? list[0].runs + 1
+          : 0;
+    const ballsRemaining =
+      maxInningsBalls > 0 ? Math.max(0, maxInningsBalls - nextLegalBalls) : 0;
+    const runsNeeded =
+      chaseTarget > 0 ? Math.max(0, chaseTarget - inn.runs) : 0;
+    const liveRrr =
+      chaseTarget > 0 && ballsRemaining > 0 && runsNeeded > 0
+        ? ((runsNeeded * 6) / ballsRemaining).toFixed(2)
+        : "0.00";
+
+    if (chaseTarget > 0) {
+      finalLiveStrip.targetRuns = chaseTarget;
+      finalLiveStrip.requiredRunRate = liveRrr;
+    }
+
+    const firstTeamCode =
+      list[0]?.battingTeamCode ||
+      (inn.battingTeamCode.toUpperCase() === teamACodeResolved.toUpperCase()
+        ? teamBCodeResolved || "OPP"
+        : teamACodeResolved);
+    const firstTeamName =
+      list[0]?.battingTeamName ||
+      (firstTeamCode.toUpperCase() === (input.teamACode ?? "").trim().toUpperCase()
+        ? input.teamAName || firstTeamCode
+        : input.teamBName || firstTeamCode);
+
+    if (chaseTarget > 0 && inn.runs >= chaseTarget) {
+      const wicketsLeft = Math.max(1, 10 - inn.wickets);
+      winnerTeamCode = inn.battingTeamCode;
+      resultSummary = `${inn.battingTeamName || inn.battingTeamCode} won by ${wicketsLeft} wicket${wicketsLeft === 1 ? "" : "s"}${ballsRemaining > 0 ? ` (${ballsRemaining} ball${ballsRemaining === 1 ? "" : "s"} remaining)` : ""}`;
+      matchCompleted = true;
+    } else if (chaseTarget > 0 && inningsCompleted) {
+      if (inn.runs === chaseTarget - 1) {
+        resultSummary = `Match Tied (${inn.battingTeamCode} & ${firstTeamCode} finished level on ${inn.runs})`;
+      } else {
+        const margin = Math.max(1, chaseTarget - 1 - inn.runs);
+        winnerTeamCode = firstTeamCode;
+        resultSummary = `${firstTeamName || firstTeamCode} won by ${margin} run${margin === 1 ? "" : "s"}`;
+      }
+      matchCompleted = true;
+    } else if (chaseTarget > 0 && maxInningsBalls > 0) {
+      nextLiveNote = `${inn.battingTeamCode} need ${runsNeeded} run${runsNeeded === 1 ? "" : "s"} off ${ballsRemaining} ball${ballsRemaining === 1 ? "" : "s"} (RRR ${liveRrr})`;
+    }
+
+    if (matchCompleted && resultSummary) {
+      if (inningsOversExhausted && maxInningsOvers > 0 && inn.runs < chaseTarget) {
+        inn.overs = `${maxInningsOvers}.0`;
+      }
+      inn.note = "Match Complete";
+      nextStatus = "COMPLETED";
+      nextLiveNote = resultSummary;
+      finalLiveStrip = {
+        ...finalLiveStrip,
+        projectedScore: "",
+        requiredRunRate: "0.00",
+        awaitingNextBowler: false,
+        inningsBreakActive: false,
+        inningsBreakNote: "",
+        completedMatchSummary: resultSummary,
+        ...(winnerTeamCode ? { winnerTeamCode } : {}),
+      };
+      const winEntry: MatchCommentaryEntry = {
+        id: `${entryId}-match-result`,
+        over: inn.overs,
+        kind: "milestone",
+        text: `VICTORY! ${resultSummary}`,
+        createdAt: nowIso,
+        inningsIndex: safeIdx,
+      };
+      nextCommentary = [winEntry, ...nextCommentary].slice(0, 80);
+    }
+  }
 
   const lifecycleBeforeNew = reconcileCelebrationLifecycle({
     activeCelebration: input.activeCelebration,
@@ -4810,6 +5302,13 @@ export function applyLiveBallToMatchState(
     celebrationHistory: celAfter.celebrationHistory,
     completedOver,
     completedOverSummary,
+    nextInningsIndex,
+    inningsCompleted,
+    inningsBreakTriggered,
+    matchCompleted,
+    ...(nextStatus ? { nextStatus } : {}),
+    ...(resultSummary ? { resultSummary } : {}),
+    ...(winnerTeamCode ? { winnerTeamCode } : {}),
   };
 }
 
@@ -5280,6 +5779,7 @@ export async function resolveThirdUmpireReview(
     deliveryKind?: LiveDeliveryKind;
     inningsIndex?: number;
     allowQuotaOverride?: boolean;
+    allowCompletedOverride?: boolean;
     pushBallToScorecard?: boolean;
   }
 ): Promise<{
@@ -5290,6 +5790,10 @@ export async function resolveThirdUmpireReview(
   liveNote: string;
   activeCelebration: MatchCelebrationEvent | null;
   celebrationHistory: MatchCelebrationEvent[];
+  nextInningsIndex: number;
+  matchCompleted: boolean;
+  nextStatus?: CricketMatchStatus;
+  resultSummary?: string;
 }> {
   const ref = doc(db, "cricket_matches", matchId);
   const snap = await getDoc(ref);
@@ -5322,6 +5826,10 @@ export async function resolveThirdUmpireReview(
   let nextLiveNote = match.liveNote ?? "";
   let nextActiveCel = match.activeCelebration ?? null;
   let nextCelHist = match.celebrationHistory ?? [];
+  let nextInningsIndex = innIdx;
+  let matchCompleted = false;
+  let nextStatus: CricketMatchStatus | undefined;
+  let resultSummary: string | undefined;
   let resolvedOver =
     match.thirdUmpireReview?.over || activeInn?.overs || "0.0";
   let dismissalSummary = "";
@@ -5379,13 +5887,18 @@ export async function resolveThirdUmpireReview(
         nowIso,
         nowMs,
         format: match.format,
+        oversPerInnings: match.oversPerInnings,
         checkpoints: match.checkpoints,
         activeCelebration: match.activeCelebration ?? null,
         celebrationHistory: match.celebrationHistory ?? [],
         activeDrs: match.activeDrs ?? null,
         teamACode: match.teamACode,
+        teamAName: match.teamAName,
         teamBCode: match.teamBCode,
+        teamBName: match.teamBName,
+        matchStatus: match.status,
         allowQuotaOverride: params.allowQuotaOverride,
+        allowCompletedOverride: params.allowCompletedOverride,
       });
       nextInnings = res.inningsList;
       nextStrip = res.liveStrip;
@@ -5393,6 +5906,10 @@ export async function resolveThirdUmpireReview(
       nextLiveNote = res.liveNote;
       nextActiveCel = res.activeCelebration;
       nextCelHist = res.celebrationHistory;
+      nextInningsIndex = res.nextInningsIndex;
+      matchCompleted = res.matchCompleted;
+      nextStatus = res.nextStatus;
+      resultSummary = res.resultSummary;
       resolvedOver = res.ballLabel;
     }
 
@@ -5437,13 +5954,18 @@ export async function resolveThirdUmpireReview(
         nowIso,
         nowMs,
         format: match.format,
+        oversPerInnings: match.oversPerInnings,
         checkpoints: match.checkpoints,
         activeCelebration: match.activeCelebration ?? null,
         celebrationHistory: match.celebrationHistory ?? [],
         activeDrs: match.activeDrs ?? null,
         teamACode: match.teamACode,
+        teamAName: match.teamAName,
         teamBCode: match.teamBCode,
+        teamBName: match.teamBName,
+        matchStatus: match.status,
         allowQuotaOverride: params.allowQuotaOverride,
+        allowCompletedOverride: params.allowCompletedOverride,
       });
       nextInnings = res.inningsList;
       nextStrip = res.liveStrip;
@@ -5451,6 +5973,10 @@ export async function resolveThirdUmpireReview(
       nextLiveNote = res.liveNote;
       nextActiveCel = res.activeCelebration;
       nextCelHist = res.celebrationHistory;
+      nextInningsIndex = res.nextInningsIndex;
+      matchCompleted = res.matchCompleted;
+      nextStatus = res.nextStatus;
+      resultSummary = res.resultSummary;
       resolvedOver = res.ballLabel;
     }
 
@@ -5489,6 +6015,13 @@ export async function resolveThirdUmpireReview(
     activeCelebration: nextActiveCel,
     celebrationHistory: nextCelHist,
     thirdUmpireReview: review,
+    ...(matchCompleted && nextStatus
+      ? {
+          status: nextStatus,
+          resultSummary: resultSummary ?? "",
+          completedAt: nowMs,
+        }
+      : {}),
   });
 
   return {
@@ -5499,6 +6032,10 @@ export async function resolveThirdUmpireReview(
     liveNote: nextLiveNote,
     activeCelebration: nextActiveCel,
     celebrationHistory: nextCelHist,
+    nextInningsIndex,
+    matchCompleted,
+    ...(nextStatus ? { nextStatus } : {}),
+    ...(resultSummary ? { resultSummary } : {}),
   };
 }
 
@@ -5908,15 +6445,24 @@ export interface MatchGraphRunRatePoint {
 }
 
 export interface MatchGraphPhaseSummary {
-  phase: "powerplay" | "middle" | "death";
+  phase: "powerplay" | "middle" | "death" | "custom";
   label: string;
   oversLabel: string;
+  startOver: number;
+  endOver: number;
   teamARuns: number | null;
   teamAWickets: number | null;
   teamBRuns: number | null;
   teamBWickets: number | null;
   teamAEstimated: boolean;
   teamBEstimated: boolean;
+}
+
+export interface PhaseReconciliationItem {
+  phaseRunsSum: number;
+  inningsRuns: number;
+  delta: number;
+  matched: boolean;
 }
 
 export interface MatchComparisonGraphs {
@@ -5940,6 +6486,10 @@ export interface MatchComparisonGraphs {
   wicketsBar: MatchGraphWicketBarPoint[];
   runRate: MatchGraphRunRatePoint[];
   phases: MatchGraphPhaseSummary[];
+  phaseReconciliation: {
+    teamA: PhaseReconciliationItem;
+    teamB: PhaseReconciliationItem;
+  };
 }
 
 function parseFowOverNumber(overStr: string): number {
@@ -6033,7 +6583,7 @@ function buildTeamPerOverTimeline(
 
   let maxBallLogOver = 0;
   for (const log of inn?.ballLog ?? []) {
-    const ov = Math.max(1, Math.round(Number(log.overNumber) || 1));
+    const ov = deriveDeliveryOverNumber(log.overNumber);
     maxBallLogOver = Math.max(maxBallLogOver, ov);
     const cur = ballLogByOver.get(ov) ?? {
       runs: 0,
@@ -6086,8 +6636,8 @@ function buildTeamPerOverTimeline(
     });
   }
 
-  // Incorporate exact powerplay phase runs when no checkpoints exist in that range
-  if (inn?.powerplays && inn.powerplays.length > 0 && innCheckpoints.length === 0) {
+  // Incorporate exact powerplay phase runs for any end-over lacking a checkpoint
+  if (inn?.powerplays && inn.powerplays.length > 0) {
     let runningPpRuns = 0;
     for (const pp of inn.powerplays) {
       const m = (pp.overs ?? "").match(/(\d+(?:\.\d+)?)\s*[-–]\s*(\d+(?:\.\d+)?)/);
@@ -6095,11 +6645,13 @@ function buildTeamPerOverTimeline(
         const endOv = Math.max(1, Math.ceil(Number(m[2]) || 0));
         if (endOv <= maxOver && (pp.runs || 0) >= 0) {
           runningPpRuns += Math.max(0, Math.round(Number(pp.runs) || 0));
-          anchorMap.set(endOv, {
-            over: endOv,
-            cumRuns: runningPpRuns,
-            cumWickets: 0,
-          });
+          if (!anchorMap.has(endOv)) {
+            anchorMap.set(endOv, {
+              over: endOv,
+              cumRuns: runningPpRuns,
+              cumWickets: 0,
+            });
+          }
         }
       }
     }
@@ -6115,18 +6667,28 @@ function buildTeamPerOverTimeline(
 
   const anchors = Array.from(anchorMap.values()).sort((a, b) => a.over - b.over);
 
-  // Pre-compute interpolated runs for overs lacking ballLog
+  // Pre-compute interpolated runs only across unlogged overs within each anchor span so ballLog + estimated reconcile cleanly
   const perOverRuns = new Map<number, { runs: number; estimated: boolean }>();
   for (let i = 1; i < anchors.length; i += 1) {
     const prev = anchors[i - 1];
     const next = anchors[i];
-    const span = Math.max(1, next.over - prev.over);
-    const delta = Math.max(0, next.cumRuns - prev.cumRuns);
-    const base = Math.floor(delta / span);
-    const rem = delta % span;
+    const unloggedOvers: number[] = [];
+    let loggedRunsInSpan = 0;
+    for (let ov = prev.over + 1; ov <= Math.min(next.over, maxOver); ov += 1) {
+      const bl = ballLogByOver.get(ov);
+      if (bl) {
+        loggedRunsInSpan += bl.runs;
+      } else {
+        unloggedOvers.push(ov);
+      }
+    }
+    if (unloggedOvers.length === 0) continue;
+    const spanDelta = Math.max(0, next.cumRuns - prev.cumRuns - loggedRunsInSpan);
+    const span = unloggedOvers.length;
+    const base = Math.floor(spanDelta / span);
+    const rem = spanDelta % span;
     for (let step = 0; step < span; step += 1) {
-      const ov = prev.over + 1 + step;
-      if (ov > maxOver) break;
+      const ov = unloggedOvers[step];
       const runs = base + (step >= span - rem ? 1 : 0);
       perOverRuns.set(ov, { runs, estimated: span > 1 });
     }
@@ -6197,7 +6759,8 @@ function buildTeamPerOverTimeline(
 
 /** Auto-generate Manhattan, Worm, Wickets Bar, Run Rate, and Phase comparison series from innings, ball logs, checkpoints, and FOW data. */
 export function buildMatchComparisonGraphs(
-  match: CricketMatchDoc
+  match: CricketMatchDoc,
+  options?: { customPhaseRanges?: MatchCustomPhaseRange[] }
 ): MatchComparisonGraphs {
   const teamACodeUpper = (match.teamACode || "TEAM A").trim().toUpperCase();
   const teamBCodeUpper = (match.teamBCode || "TEAM B").trim().toUpperCase();
@@ -6334,36 +6897,105 @@ export function buildMatchComparisonGraphs(
     });
   }
 
-  const phaseDefs: Array<{
-    phase: "powerplay" | "middle" | "death";
+  const fmtUpper = (match.format ?? "").trim().toUpperCase();
+  const maxFormatOversCap = getMaxInningsOvers(
+    match.format,
+    match.oversPerInnings
+  );
+  const effectiveUpperBound = Math.max(
+    maxFormatOversCap > 0 ? maxFormatOversCap : 50,
+    maxOver
+  );
+
+  type RawPhaseDef = {
+    phase: "powerplay" | "middle" | "death" | "custom";
     label: string;
     oversLabel: string;
     start: number;
     end: number;
-  }> =
-    match.format === "T20" || match.format === "T20I"
-      ? [
-          { phase: "powerplay", label: "Powerplay", oversLabel: "Ov 1–6", start: 1, end: 6 },
-          { phase: "middle", label: "Middle Overs", oversLabel: "Ov 7–15", start: 7, end: 15 },
-          { phase: "death", label: "Death Overs", oversLabel: "Ov 16–20", start: 16, end: 20 },
-        ]
-      : match.format === "ODI"
-        ? [
-            { phase: "powerplay", label: "Powerplay 1", oversLabel: "Ov 1–10", start: 1, end: 10 },
-            { phase: "middle", label: "Middle Overs", oversLabel: "Ov 11–40", start: 11, end: 40 },
-            { phase: "death", label: "Death Overs", oversLabel: "Ov 41–50", start: 41, end: 50 },
-          ]
-        : [
-            { phase: "powerplay", label: "Opening Spell", oversLabel: "Ov 1–15", start: 1, end: 15 },
-            { phase: "middle", label: "Middle Session", oversLabel: "Ov 16–40", start: 16, end: 40 },
-            { phase: "death", label: "Late Overs", oversLabel: "Ov 41+", start: 41, end: Math.max(41, maxOver) },
-          ];
+  };
+
+  let phaseDefs: RawPhaseDef[];
+  if (options?.customPhaseRanges && options.customPhaseRanges.length > 0) {
+    const cleanedCustom = options.customPhaseRanges
+      .map((r, i) => {
+        const s = Math.max(1, Math.floor(Number(r.start) || 1));
+        const e = Math.max(s, Math.floor(Number(r.end) || s));
+        return {
+          phase: "custom" as const,
+          label: r.label?.trim() || `Custom (${s}–${e})`,
+          oversLabel: `Ov ${s}–${e}`,
+          start: s,
+          end: e,
+          order: i,
+        };
+      })
+      .sort((a, b) => a.start - b.start || a.order - b.order);
+
+    // Partition non-overlapping custom ranges plus remaining overs cleanly so no over is shadowed or double-counted
+    const fullPartition: RawPhaseDef[] = [];
+    let cursor = 1;
+    for (const c of cleanedCustom) {
+      const clampedStart = Math.max(cursor, c.start);
+      if (clampedStart > c.end) continue; // Fully shadowed by prior bucket
+      if (clampedStart > cursor) {
+        const gapEnd = clampedStart - 1;
+        fullPartition.push({
+          phase: "middle",
+          label: `Overs ${cursor}–${gapEnd}`,
+          oversLabel: `Ov ${cursor}–${gapEnd}`,
+          start: cursor,
+          end: gapEnd,
+        });
+      }
+      fullPartition.push({
+        phase: "custom",
+        label: c.label,
+        oversLabel: `Ov ${clampedStart}–${c.end}`,
+        start: clampedStart,
+        end: c.end,
+      });
+      cursor = c.end + 1;
+    }
+    if (cursor <= effectiveUpperBound) {
+      fullPartition.push({
+        phase: "death",
+        label: `Overs ${cursor}–${effectiveUpperBound}`,
+        oversLabel: `Ov ${cursor}–${effectiveUpperBound}`,
+        start: cursor,
+        end: effectiveUpperBound,
+      });
+    }
+    phaseDefs = fullPartition;
+  } else if (fmtUpper === "T20" || fmtUpper === "T20I" || fmtUpper === "IPL") {
+    phaseDefs = [
+      { phase: "powerplay", label: "Powerplay", oversLabel: "Ov 1–6", start: 1, end: 6 },
+      { phase: "middle", label: "Middle Overs", oversLabel: "Ov 7–15", start: 7, end: 15 },
+      { phase: "death", label: "Death Overs", oversLabel: "Ov 16–20", start: 16, end: Math.max(20, effectiveUpperBound) },
+    ];
+  } else if (fmtUpper === "ODI") {
+    phaseDefs = [
+      { phase: "powerplay", label: "Powerplay 1", oversLabel: "Ov 1–10", start: 1, end: 10 },
+      { phase: "middle", label: "Middle Overs", oversLabel: "Ov 11–40", start: 11, end: 40 },
+      { phase: "death", label: "Death Overs", oversLabel: "Ov 41–50", start: 41, end: Math.max(50, effectiveUpperBound) },
+    ];
+  } else {
+    phaseDefs = [
+      { phase: "powerplay", label: "Opening Spell", oversLabel: "Ov 1–15", start: 1, end: 15 },
+      { phase: "middle", label: "Middle Session", oversLabel: "Ov 16–40", start: 16, end: 40 },
+      { phase: "death", label: "Late Overs", oversLabel: "Ov 41+", start: 41, end: Math.max(41, effectiveUpperBound) },
+    ];
+  }
+
+  const claimedA = new Set<number>();
+  const claimedB = new Set<number>();
 
   const sumPhase = (
     timeline: Map<number, TeamOverBucket>,
     teamMaxOver: number,
     start: number,
-    end: number
+    end: number,
+    claimed: Set<number>
   ) => {
     if (teamMaxOver < start) {
       return { runs: null, wickets: null, estimated: false };
@@ -6372,6 +7004,8 @@ export function buildMatchComparisonGraphs(
     let wickets = 0;
     let estimated = false;
     for (let ov = start; ov <= Math.min(end, teamMaxOver); ov += 1) {
+      if (claimed.has(ov)) continue; // Strict non-overlapping guarantee
+      claimed.add(ov);
       const b = timeline.get(ov);
       if (b) {
         runs += b.runs;
@@ -6383,12 +7017,14 @@ export function buildMatchComparisonGraphs(
   };
 
   const phases: MatchGraphPhaseSummary[] = phaseDefs.map((def) => {
-    const aSum = sumPhase(timelineA.buckets, timelineA.maxOver, def.start, def.end);
-    const bSum = sumPhase(timelineB.buckets, timelineB.maxOver, def.start, def.end);
+    const aSum = sumPhase(timelineA.buckets, timelineA.maxOver, def.start, def.end, claimedA);
+    const bSum = sumPhase(timelineB.buckets, timelineB.maxOver, def.start, def.end, claimedB);
     return {
       phase: def.phase,
       label: def.label,
       oversLabel: def.oversLabel,
+      startOver: def.start,
+      endOver: def.end,
       teamARuns: aSum.runs,
       teamAWickets: aSum.wickets,
       teamBRuns: bSum.runs,
@@ -6397,6 +7033,20 @@ export function buildMatchComparisonGraphs(
       teamBEstimated: bSum.estimated,
     };
   });
+
+  const phaseSumA = phases.reduce((s, p) => s + (p.teamARuns ?? 0), 0);
+  const phaseSumB = phases.reduce((s, p) => s + (p.teamBRuns ?? 0), 0);
+  const innARuns = Math.max(0, Math.round(innA?.runs ?? 0));
+  const innBRuns = Math.max(0, Math.round(innB?.runs ?? 0));
+  const deltaA = hasTeamA ? innARuns - phaseSumA : 0;
+  const deltaB = hasTeamB ? innBRuns - phaseSumB : 0;
+
+  if (process.env.NODE_ENV !== "production" && (deltaA !== 0 || deltaB !== 0)) {
+    console.warn(
+      "[PhaseReconciliation]",
+      `${match.teamACode}: phases=${phaseSumA} vs innings=${innARuns} (delta ${deltaA}) | ${match.teamBCode}: phases=${phaseSumB} vs innings=${innBRuns} (delta ${deltaB})`
+    );
+  }
 
   return {
     teamACode: match.teamACode,
@@ -6419,5 +7069,19 @@ export function buildMatchComparisonGraphs(
     wicketsBar,
     runRate,
     phases,
+    phaseReconciliation: {
+      teamA: {
+        phaseRunsSum: phaseSumA,
+        inningsRuns: innARuns,
+        delta: deltaA,
+        matched: deltaA === 0,
+      },
+      teamB: {
+        phaseRunsSum: phaseSumB,
+        inningsRuns: innBRuns,
+        delta: deltaB,
+        matched: deltaB === 0,
+      },
+    },
   };
 }
