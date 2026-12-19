@@ -4,10 +4,25 @@ export type CricketMatchStatus = "UPCOMING" | "LIVE" | "COMPLETED";
 
 export type CricketGender = "MEN" | "WOMEN";
 
+export type DismissalType =
+  | "not_out"
+  | "caught"
+  | "bowled"
+  | "lbw"
+  | "stumped"
+  | "run_out"
+  | "retired_hurt"
+  | "hit_wicket";
+
 export interface MatchBatterLine {
   id: string;
+  playerId?: string;
   name: string;
   status: string;
+  dismissalType?: DismissalType;
+  dismissedByFielder?: string;
+  dismissedByBowler?: string;
+  dismissalText?: string;
   runs: number;
   balls: number;
   fours: number;
@@ -21,6 +36,40 @@ export interface MatchBowlerLine {
   maidens: number;
   runs: number;
   wickets: number;
+  noBalls?: number;
+  wides?: number;
+}
+
+export interface MatchExtras {
+  byes?: number;
+  legByes?: number;
+  wides?: number;
+  noBalls?: number;
+  penalty?: number;
+  total?: number;
+}
+
+export interface MatchFallOfWicketEntry {
+  player: string;
+  score: string;
+  over: string;
+}
+
+export interface MatchPowerplayEntry {
+  label: string;
+  overs: string;
+  runs: number;
+}
+
+export interface MatchPartnershipEntry {
+  batter1Name: string;
+  batter1Runs: number;
+  batter1Balls: number;
+  totalRuns: number;
+  totalBalls: number;
+  batter2Name: string;
+  batter2Runs: number;
+  batter2Balls: number;
 }
 
 export interface MatchInningsSnapshot {
@@ -32,7 +81,12 @@ export interface MatchInningsSnapshot {
   wickets: number;
   overs: string;
   note?: string;
+  extras?: MatchExtras;
+  didNotBat?: string[];
   fallOfWickets?: string[];
+  fallOfWicketsList?: MatchFallOfWicketEntry[];
+  powerplays?: MatchPowerplayEntry[];
+  partnerships?: MatchPartnershipEntry[];
   batting: MatchBatterLine[];
   bowling: MatchBowlerLine[];
 }
@@ -41,10 +95,20 @@ export interface MatchSquadMember {
   id: string;
   name: string;
   role: string;
+  jerseyNumber?: string;
+  avatarUrl?: string;
+  roleBadge?: string;
+  isSubstitute?: boolean;
   isCaptain?: boolean;
   isViceCaptain?: boolean;
   isWicketkeeper?: boolean;
   isPlayingXI?: boolean;
+}
+
+export interface MatchSupportStaffMember {
+  name: string;
+  role: string;
+  avatarUrl?: string;
 }
 
 export interface CricketMatchDoc {
@@ -84,6 +148,8 @@ export interface CricketMatchDoc {
   playingXIKeeperA?: string;
   playingXICaptainB?: string;
   playingXIKeeperB?: string;
+  supportStaffA?: MatchSupportStaffMember[];
+  supportStaffB?: MatchSupportStaffMember[];
   createdAt: number;
   updatedAt: number;
 }

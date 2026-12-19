@@ -14,11 +14,62 @@ import {
   CricketGender,
   CricketMatchDoc,
   CricketMatchStatus,
+  DismissalType,
   MatchBatterLine,
   MatchBowlerLine,
   MatchInningsSnapshot,
   MatchSquadMember,
+  MatchSupportStaffMember,
 } from "@/types/matches";
+
+export function formatDismissalLine(
+  line: Pick<
+    MatchBatterLine,
+    | "dismissalType"
+    | "dismissedByFielder"
+    | "dismissedByBowler"
+    | "dismissalText"
+    | "status"
+  >
+): string {
+  const type = line.dismissalType;
+  const fielder = (line.dismissedByFielder ?? "").trim();
+  const bowler = (line.dismissedByBowler ?? "").trim();
+
+  if (!type) {
+    return (line.dismissalText ?? line.status ?? "not out").trim() || "not out";
+  }
+
+  switch (type) {
+    case "caught": {
+      if (fielder && bowler) return `c ${fielder} b ${bowler}`;
+      if (bowler) return `c & b ${bowler}`;
+      if (fielder) return `c ${fielder}`;
+      return "c & b";
+    }
+    case "stumped":
+      return fielder && bowler
+        ? `st ${fielder} b ${bowler}`
+        : bowler
+          ? `st b ${bowler}`
+          : fielder
+            ? `st ${fielder}`
+            : "stumped";
+    case "bowled":
+      return bowler ? `b ${bowler}` : "bowled";
+    case "lbw":
+      return bowler ? `lbw b ${bowler}` : "lbw";
+    case "run_out":
+      return fielder ? `run out (${fielder})` : "run out";
+    case "retired_hurt":
+      return "retired hurt";
+    case "hit_wicket":
+      return bowler ? `hit wicket b ${bowler}` : "hit wicket";
+    case "not_out":
+    default:
+      return "not out";
+  }
+}
 
 export const COMPLETED_HOME_RETENTION_MS = 30 * 60 * 60 * 1000;
 
@@ -232,9 +283,11 @@ function bowl(
   overs: string,
   runs: number,
   wickets: number,
-  maidens = 0
+  maidens = 0,
+  noBalls = 0,
+  wides = 0
 ): MatchBowlerLine {
-  return { id, name, overs, maidens, runs, wickets };
+  return { id, name, overs, maidens, runs, wickets, noBalls, wides };
 }
 
 function makeSeedMatch(params: {
@@ -431,6 +484,19 @@ export const OFFICIAL_SEEDED_CRICKET_MATCHES: CricketMatchDoc[] = [
     playerOfTheMatch: "Rohit Sharma",
     squadDeclared: true,
     teamASquad: INDIA_ODI_SQUAD_TEMPLATE,
+    playingXIA: [
+      "Rohit Sharma",
+      "Shubman Gill",
+      "Virat Kohli",
+      "Ishan Kishan",
+      "KL Rahul",
+      "Washington Sundar",
+      "Nitish Kumar Reddy",
+      "Ravindra Jadeja",
+      "Gurnoor Brar",
+      "Mohammed Siraj",
+      "Jasprit Bumrah",
+    ],
     playingXICaptainA: "Shubman Gill",
     playingXIKeeperA: "KL Rahul",
     innings: [
@@ -441,20 +507,198 @@ export const OFFICIAL_SEEDED_CRICKET_MATCHES: CricketMatchDoc[] = [
         battingTeamName: "India",
         runs: 397,
         wickets: 8,
-        overs: "50.0",
+        overs: "50",
         note: "1st Innings",
+        extras: {
+          byes: 0,
+          legByes: 2,
+          wides: 8,
+          noBalls: 0,
+          penalty: 0,
+          total: 10,
+        },
+        didNotBat: ["Jasprit Bumrah"],
         fallOfWickets: [
-          "1-143",
-          "2-187",
-          "3-287",
-          "4-320",
-          "5-340",
-          "6-385",
-          "7-396",
-          "8-396",
+          "143-1 (Shubman Gill, 19.1)",
+          "187-2 (Virat Kohli, 24.5)",
+          "287-3 (Rohit Sharma, 35.4)",
+          "320-4 (Ishan Kishan, 39.3)",
+          "340-5 (Washington Sundar, 41.5)",
+          "385-6 (KL Rahul, 47.2)",
+          "396-7 (Nitish Kumar Reddy, 49.2)",
+          "396-8 (Gurnoor Brar, 49.5)",
         ],
-        batting: [bat("o2-b1", "Rohit Sharma", "out", 179, 122)],
-        bowling: [],
+        fallOfWicketsList: [
+          { player: "Shubman Gill", score: "143-1", over: "19.1" },
+          { player: "Virat Kohli", score: "187-2", over: "24.5" },
+          { player: "Rohit Sharma", score: "287-3", over: "35.4" },
+          { player: "Ishan Kishan", score: "320-4", over: "39.3" },
+          { player: "Washington Sundar", score: "340-5", over: "41.5" },
+          { player: "KL Rahul", score: "385-6", over: "47.2" },
+          { player: "Nitish Kumar Reddy", score: "396-7", over: "49.2" },
+          { player: "Gurnoor Brar", score: "396-8", over: "49.5" },
+        ],
+        powerplays: [{ label: "Mandatory", overs: "0.1 - 10", runs: 73 }],
+        partnerships: [
+          {
+            batter1Name: "Rohit Sharma",
+            batter1Runs: 90,
+            batter1Balls: 65,
+            totalRuns: 143,
+            totalBalls: 115,
+            batter2Name: "Shubman Gill",
+            batter2Runs: 52,
+            batter2Balls: 50,
+          },
+          {
+            batter1Name: "Rohit Sharma",
+            batter1Runs: 32,
+            batter1Balls: 22,
+            totalRuns: 44,
+            totalBalls: 34,
+            batter2Name: "Virat Kohli",
+            batter2Runs: 11,
+            batter2Balls: 12,
+          },
+          {
+            batter1Name: "Rohit Sharma",
+            batter1Runs: 57,
+            batter1Balls: 35,
+            totalRuns: 100,
+            totalBalls: 65,
+            batter2Name: "Ishan Kishan",
+            batter2Runs: 36,
+            batter2Balls: 30,
+          },
+          {
+            batter1Name: "KL Rahul",
+            batter1Runs: 5,
+            batter1Balls: 7,
+            totalRuns: 33,
+            totalBalls: 23,
+            batter2Name: "Ishan Kishan",
+            batter2Runs: 28,
+            batter2Balls: 16,
+          },
+          {
+            batter1Name: "KL Rahul",
+            batter1Runs: 8,
+            batter1Balls: 5,
+            totalRuns: 20,
+            totalBalls: 14,
+            batter2Name: "Washington Sundar",
+            batter2Runs: 12,
+            batter2Balls: 9,
+          },
+          {
+            batter1Name: "KL Rahul",
+            batter1Runs: 21,
+            batter1Balls: 15,
+            totalRuns: 45,
+            totalBalls: 33,
+            batter2Name: "Nitish Reddy",
+            batter2Runs: 24,
+            batter2Balls: 18,
+          },
+          {
+            batter1Name: "Ravindra Jadeja",
+            batter1Runs: 6,
+            batter1Balls: 6,
+            totalRuns: 11,
+            totalBalls: 12,
+            batter2Name: "Nitish Reddy",
+            batter2Runs: 5,
+            batter2Balls: 6,
+          },
+          {
+            batter1Name: "Ravindra Jadeja",
+            batter1Runs: 0,
+            batter1Balls: 0,
+            totalRuns: 0,
+            totalBalls: 3,
+            batter2Name: "Gurnoor Brar",
+            batter2Runs: 0,
+            batter2Balls: 3,
+          },
+          {
+            batter1Name: "Ravindra Jadeja",
+            batter1Runs: 0,
+            batter1Balls: 0,
+            totalRuns: 1,
+            totalBalls: 1,
+            batter2Name: "Mohammed Siraj",
+            batter2Runs: 0,
+            batter2Balls: 1,
+          },
+        ],
+        batting: [
+          bat(
+            "o2-b1",
+            "Rohit Sharma",
+            "c Pavan Rathnayake b Dushmantha Chameera",
+            179,
+            122,
+            16,
+            11
+          ),
+          bat(
+            "o2-b2",
+            "Shubman Gill",
+            "c Wanindu Hasaranga b Dunith Wellalage",
+            52,
+            50,
+            6,
+            1
+          ),
+          bat(
+            "o2-b3",
+            "Virat Kohli",
+            "c Dunith Wellalage b Dilshan Madushanka",
+            11,
+            12,
+            1,
+            0
+          ),
+          bat(
+            "o2-b4",
+            "Ishan Kishan",
+            "c Dasun Shanaka b Dilshan Madushanka",
+            64,
+            46,
+            8,
+            2
+          ),
+          bat("o2-b5", "KL Rahul", "b Asitha Fernando", 34, 27, 2, 1),
+          bat(
+            "o2-b6",
+            "Washington Sundar",
+            "c Pathum Nissanka b Asitha Fernando",
+            12,
+            9,
+            2,
+            0
+          ),
+          bat(
+            "o2-b7",
+            "Nitish Kumar Reddy",
+            "c Dilshan Madushanka b Dasun Shanaka",
+            29,
+            24,
+            0,
+            1
+          ),
+          bat("o2-b8", "Ravindra Jadeja", "not out", 6, 6, 0, 0),
+          bat("o2-b9", "Gurnoor Brar", "b Dasun Shanaka", 0, 3, 0, 0),
+          bat("o2-b10", "Mohammed Siraj", "not out", 0, 1, 0, 0),
+        ],
+        bowling: [
+          bowl("o2-bw1", "Asitha Fernando", "10", 73, 2, 0, 0, 5),
+          bowl("o2-bw2", "Dilshan Madushanka", "10", 78, 2, 0, 0, 3),
+          bowl("o2-bw3", "Dunith Wellalage", "5", 38, 1, 0, 0, 0),
+          bowl("o2-bw4", "Dushmantha Chameera", "10", 86, 1, 0, 0, 0),
+          bowl("o2-bw5", "Wanindu Hasaranga", "9", 79, 0, 0, 0, 0),
+          bowl("o2-bw6", "Dasun Shanaka", "6", 41, 2, 1, 0, 0),
+        ],
       },
       {
         id: "sl-ind-odi2-inn2",
@@ -1222,36 +1466,109 @@ export async function saveMatchScorecardSnapshot(
   }
 ): Promise<void> {
   const sanitizedInnings: MatchInningsSnapshot[] = params.innings.map(
-    (inn, idx) => ({
-      id: inn.id?.trim() || `inn-${idx + 1}-${Date.now()}`,
-      inningsNumber: inn.inningsNumber || idx + 1,
-      battingTeamCode: inn.battingTeamCode.trim().toUpperCase(),
-      battingTeamName: inn.battingTeamName.trim(),
-      runs: Math.max(0, Math.round(Number(inn.runs) || 0)),
-      wickets: Math.min(10, Math.max(0, Math.round(Number(inn.wickets) || 0))),
-      overs: (inn.overs ?? "").trim() || "0.0",
-      note: (inn.note ?? "").trim(),
-      fallOfWickets: (inn.fallOfWickets ?? [])
-        .map((f) => f.trim())
-        .filter(Boolean),
-      batting: (inn.batting ?? []).map((b, bIdx) => ({
-        id: b.id?.trim() || `bat-${idx}-${bIdx}-${Date.now()}`,
-        name: b.name.trim(),
-        status: b.status.trim() || "not out",
-        runs: Math.max(0, Math.round(Number(b.runs) || 0)),
-        balls: Math.max(0, Math.round(Number(b.balls) || 0)),
-        fours: Math.max(0, Math.round(Number(b.fours) || 0)),
-        sixes: Math.max(0, Math.round(Number(b.sixes) || 0)),
-      })),
-      bowling: (inn.bowling ?? []).map((bw, bwIdx) => ({
-        id: bw.id?.trim() || `bowl-${idx}-${bwIdx}-${Date.now()}`,
-        name: bw.name.trim(),
-        overs: (bw.overs ?? "").trim() || "0.0",
-        maidens: Math.max(0, Math.round(Number(bw.maidens) || 0)),
-        runs: Math.max(0, Math.round(Number(bw.runs) || 0)),
-        wickets: Math.max(0, Math.round(Number(bw.wickets) || 0)),
-      })),
-    })
+    (inn, idx) => {
+      const ex = inn.extras;
+      const b = Math.max(0, Math.round(Number(ex?.byes) || 0));
+      const lb = Math.max(0, Math.round(Number(ex?.legByes) || 0));
+      const w = Math.max(0, Math.round(Number(ex?.wides) || 0));
+      const nb = Math.max(0, Math.round(Number(ex?.noBalls) || 0));
+      const p = Math.max(0, Math.round(Number(ex?.penalty) || 0));
+      const computedExtrasTotal = b + lb + w + nb + p;
+      const hasExtras = Boolean(ex);
+
+      return {
+        id: inn.id?.trim() || `inn-${idx + 1}-${Date.now()}`,
+        inningsNumber: inn.inningsNumber || idx + 1,
+        battingTeamCode: inn.battingTeamCode.trim().toUpperCase(),
+        battingTeamName: inn.battingTeamName.trim(),
+        runs: Math.max(0, Math.round(Number(inn.runs) || 0)),
+        wickets: Math.min(10, Math.max(0, Math.round(Number(inn.wickets) || 0))),
+        overs: (inn.overs ?? "").trim() || "0.0",
+        note: (inn.note ?? "").trim(),
+        ...(hasExtras
+          ? {
+              extras: {
+                byes: b,
+                legByes: lb,
+                wides: w,
+                noBalls: nb,
+                penalty: p,
+                total:
+                  typeof ex?.total === "number" && ex.total >= 0
+                    ? Math.round(ex.total)
+                    : computedExtrasTotal,
+              },
+            }
+          : {}),
+        didNotBat: (inn.didNotBat ?? []).map((n) => n.trim()).filter(Boolean),
+        fallOfWickets: (inn.fallOfWickets ?? [])
+          .map((f) => f.trim())
+          .filter(Boolean),
+        fallOfWicketsList: (inn.fallOfWicketsList ?? [])
+          .filter((f) => f.player.trim() || f.score.trim())
+          .map((f) => ({
+            player: f.player.trim(),
+            score: f.score.trim(),
+            over: f.over.trim(),
+          })),
+        powerplays: (inn.powerplays ?? [])
+          .filter((pp) => pp.label.trim() || pp.overs.trim())
+          .map((pp) => ({
+            label: pp.label.trim() || "Mandatory",
+            overs: pp.overs.trim(),
+            runs: Math.max(0, Math.round(Number(pp.runs) || 0)),
+          })),
+        partnerships: (inn.partnerships ?? [])
+          .filter((pt) => pt.batter1Name.trim() || pt.batter2Name.trim())
+          .map((pt) => ({
+            batter1Name: pt.batter1Name.trim(),
+            batter1Runs: Math.max(0, Math.round(Number(pt.batter1Runs) || 0)),
+            batter1Balls: Math.max(0, Math.round(Number(pt.batter1Balls) || 0)),
+            totalRuns: Math.max(0, Math.round(Number(pt.totalRuns) || 0)),
+            totalBalls: Math.max(0, Math.round(Number(pt.totalBalls) || 0)),
+            batter2Name: pt.batter2Name.trim(),
+            batter2Runs: Math.max(0, Math.round(Number(pt.batter2Runs) || 0)),
+            batter2Balls: Math.max(0, Math.round(Number(pt.batter2Balls) || 0)),
+          })),
+        batting: (inn.batting ?? []).map((bLine, bIdx) => {
+          const validType: DismissalType | undefined = bLine.dismissalType;
+          const fielder = (bLine.dismissedByFielder ?? "").trim();
+          const bowler = (bLine.dismissedByBowler ?? "").trim();
+          const computedText = formatDismissalLine({
+            dismissalType: validType,
+            dismissedByFielder: fielder,
+            dismissedByBowler: bowler,
+            dismissalText: bLine.dismissalText,
+            status: bLine.status,
+          });
+          const finalText = (bLine.dismissalText ?? "").trim() || computedText;
+          return {
+            id: bLine.id?.trim() || `bat-${idx}-${bIdx}-${Date.now()}`,
+            ...(bLine.playerId?.trim() ? { playerId: bLine.playerId.trim() } : {}),
+            name: bLine.name.trim(),
+            status: finalText || "not out",
+            ...(validType ? { dismissalType: validType } : {}),
+            ...(fielder ? { dismissedByFielder: fielder } : {}),
+            ...(bowler ? { dismissedByBowler: bowler } : {}),
+            dismissalText: finalText || "not out",
+            runs: Math.max(0, Math.round(Number(bLine.runs) || 0)),
+            balls: Math.max(0, Math.round(Number(bLine.balls) || 0)),
+            fours: Math.max(0, Math.round(Number(bLine.fours) || 0)),
+            sixes: Math.max(0, Math.round(Number(bLine.sixes) || 0)),
+          };
+        }),
+        bowling: (inn.bowling ?? []).map((bw, bwIdx) => ({
+          id: bw.id?.trim() || `bowl-${idx}-${bwIdx}-${Date.now()}`,
+          name: bw.name.trim(),
+          overs: (bw.overs ?? "").trim() || "0.0",
+          maidens: Math.max(0, Math.round(Number(bw.maidens) || 0)),
+          runs: Math.max(0, Math.round(Number(bw.runs) || 0)),
+          wickets: Math.max(0, Math.round(Number(bw.wickets) || 0)),
+          noBalls: Math.max(0, Math.round(Number(bw.noBalls) || 0)),
+          wides: Math.max(0, Math.round(Number(bw.wides) || 0)),
+        })),
+      };
+    }
   );
 
   const now = Date.now();
@@ -1281,31 +1598,52 @@ export async function saveMatchSquads(
     playingXIKeeperA: string;
     playingXICaptainB: string;
     playingXIKeeperB: string;
+    supportStaffA?: MatchSupportStaffMember[];
+    supportStaffB?: MatchSupportStaffMember[];
   }
 ): Promise<void> {
   const cleanPool = (
     list: MatchSquadMember[],
     prefix: string,
     xiSet: Set<string>,
-    capName: string,
-    wkName: string
+    capIdOrName: string,
+    wkIdOrName: string
   ) =>
     list
       .filter((m) => m.name.trim().length > 0)
       .map((m, idx) => {
         const cleanName = m.name.trim();
+        const cleanId = m.id?.trim() || `${prefix}-${idx}-${Date.now()}`;
+        const cleanAvatar = m.avatarUrl?.trim();
+        const cleanBadge = m.roleBadge?.trim();
+        const cleanJersey = m.jerseyNumber?.trim();
         return {
-          id: m.id?.trim() || `${prefix}-${idx}-${Date.now()}`,
+          id: cleanId,
           name: cleanName,
           role: m.role.trim() || "Batter",
-          isCaptain: capName ? cleanName === capName : Boolean(m.isCaptain),
+          ...(cleanJersey ? { jerseyNumber: cleanJersey } : {}),
+          ...(cleanAvatar ? { avatarUrl: cleanAvatar } : {}),
+          ...(cleanBadge ? { roleBadge: cleanBadge } : {}),
+          ...(m.isSubstitute ? { isSubstitute: true } : {}),
+          isCaptain: capIdOrName
+            ? cleanId === capIdOrName || cleanName === capIdOrName
+            : Boolean(m.isCaptain),
           isViceCaptain: Boolean(m.isViceCaptain),
-          isWicketkeeper: wkName
-            ? cleanName === wkName
+          isWicketkeeper: wkIdOrName
+            ? cleanId === wkIdOrName || cleanName === wkIdOrName
             : Boolean(m.isWicketkeeper),
-          isPlayingXI: xiSet.has(cleanName) || Boolean(m.isPlayingXI),
+          isPlayingXI: xiSet.has(cleanId) || xiSet.has(cleanName),
         };
       });
+
+  const cleanStaff = (list?: MatchSupportStaffMember[]) =>
+    (list ?? [])
+      .filter((s) => s.name.trim().length > 0 || s.role.trim().length > 0)
+      .map((s) => ({
+        name: s.name.trim(),
+        role: s.role.trim(),
+        ...(s.avatarUrl?.trim() ? { avatarUrl: s.avatarUrl.trim() } : {}),
+      }));
 
   const cleanXiA = Array.from(
     new Set(params.playingXIA.map((n) => n.trim()).filter(Boolean))
@@ -1341,6 +1679,8 @@ export async function saveMatchSquads(
     playingXIKeeperA: params.playingXIKeeperA.trim(),
     playingXICaptainB: params.playingXICaptainB.trim(),
     playingXIKeeperB: params.playingXIKeeperB.trim(),
+    supportStaffA: cleanStaff(params.supportStaffA),
+    supportStaffB: cleanStaff(params.supportStaffB),
     updatedAt: Date.now(),
   });
 }

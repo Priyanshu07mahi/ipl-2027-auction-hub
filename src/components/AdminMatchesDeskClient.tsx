@@ -17,15 +17,18 @@ import {
   Save,
   Trash2,
   Trophy,
+  Upload,
   Users,
 } from "lucide-react";
 import { collection, onSnapshot, orderBy, query } from "firebase/firestore";
 import { db } from "@/lib/firebase";
+import { compressImageFileToDataUrl } from "@/lib/imageCompressor";
 import {
   computeBatterStrikeRate,
   computeBowlerEconomy,
   createBatchSeriesFixtures,
   deleteCricketMatch,
+  formatDismissalLine,
   INDIA_ODI_SQUAD_TEMPLATE,
   INDIA_T20I_SQUAD_TEMPLATE,
   isIndiaCricketMatch,
@@ -39,11 +42,50 @@ import {
   CricketGender,
   CricketMatchDoc,
   CricketMatchStatus,
+  DismissalType,
   MatchBatterLine,
   MatchBowlerLine,
+  MatchExtras,
+  MatchFallOfWicketEntry,
   MatchInningsSnapshot,
+  MatchPartnershipEntry,
+  MatchPowerplayEntry,
   MatchSquadMember,
+  MatchSupportStaffMember,
 } from "@/types/matches";
+
+const DISMISSAL_OPTIONS: Array<{ value: DismissalType; label: string }> = [
+  { value: "not_out", label: "Not Out" },
+  { value: "caught", label: "Caught" },
+  { value: "bowled", label: "Bowled" },
+  { value: "lbw", label: "LBW" },
+  { value: "stumped", label: "Stumped" },
+  { value: "run_out", label: "Run Out" },
+  { value: "retired_hurt", label: "Retired Hurt" },
+  { value: "hit_wicket", label: "Hit Wicket" },
+];
+
+interface CreateSquadPlayerDraft {
+  name: string;
+  role: string;
+  jerseyNumber: string;
+  avatarUrl: string;
+  isCaptain: boolean;
+  isViceCaptain: boolean;
+  isWicketkeeper: boolean;
+}
+
+function emptyCreatePlayerDraft(): CreateSquadPlayerDraft {
+  return {
+    name: "",
+    role: "Batter",
+    jerseyNumber: "",
+    avatarUrl: "",
+    isCaptain: false,
+    isViceCaptain: false,
+    isWicketkeeper: false,
+  };
+}
 
 type MatchesDeskTab = "fixtures" | "scorecard" | "squads";
 
@@ -169,8 +211,23 @@ export function AdminMatchesDeskClient() {
   const [playingXIKeeperA, setPlayingXIKeeperA] = useState("");
   const [playingXICaptainB, setPlayingXICaptainB] = useState("");
   const [playingXIKeeperB, setPlayingXIKeeperB] = useState("");
+  const [supportStaffA, setSupportStaffA] = useState<MatchSupportStaffMember[]>(
+    []
+  );
+  const [supportStaffB, setSupportStaffB] = useState<MatchSupportStaffMember[]>(
+    []
+  );
   const [bulkTextA, setBulkTextA] = useState("");
   const [bulkTextB, setBulkTextB] = useState("");
+  const [createDraftA, setCreateDraftA] = useState<CreateSquadPlayerDraft>(
+    emptyCreatePlayerDraft
+  );
+  const [createDraftB, setCreateDraftB] = useState<CreateSquadPlayerDraft>(
+    emptyCreatePlayerDraft
+  );
+  const [creatingPlayerSide, setCreatingPlayerSide] = useState<
+    "A" | "B" | null
+  >(null);
   const [savingSquads, setSavingSquads] = useState(false);
 
   useEffect(() => {
@@ -206,9 +263,22 @@ export function AdminMatchesDeskClient() {
       Array.isArray(m.innings)
         ? m.innings.map((inn) => ({
             ...inn,
+            extras: inn.extras
+              ? { ...inn.extras }
+              : { byes: 0, legByes: 0, wides: 0, noBalls: 0, penalty: 0, total: 0 },
+            didNotBat: [...(inn.didNotBat ?? [])],
             fallOfWickets: [...(inn.fallOfWickets ?? [])],
+            fallOfWicketsList: (inn.fallOfWicketsList ?? []).map((f) => ({
+              ...f,
+            })),
+            powerplays: (inn.powerplays ?? []).map((pp) => ({ ...pp })),
+            partnerships: (inn.partnerships ?? []).map((pt) => ({ ...pt })),
             batting: [...(inn.batting ?? [])],
-            bowling: [...(inn.bowling ?? [])],
+            bowling: (inn.bowling ?? []).map((bw) => ({
+              ...bw,
+              noBalls: bw.noBalls ?? 0,
+              wides: bw.wides ?? 0,
+            })),
           }))
         : []
     );
@@ -222,13 +292,20 @@ export function AdminMatchesDeskClient() {
         ? [...m.teamBSquadPool]
         : [...(m.teamBSquad ?? [])];
 
+    const xiSetA = new Set(m.playingXIA ?? []);
+    const xiSetB = new Set(m.playingXIB ?? []);
+
     const xiA =
-      m.playingXIA && m.playingXIA.length > 0
-        ? [...m.playingXIA]
+      xiSetA.size > 0
+        ? poolA
+            .filter((p) => xiSetA.has(p.id) || xiSetA.has(p.name))
+            .map((p) => p.id)
         : poolA.filter((p) => p.isPlayingXI).map((p) => p.id);
     const xiB =
-      m.playingXIB && m.playingXIB.length > 0
-        ? [...m.playingXIB]
+      xiSetB.size > 0
+        ? poolB
+            .filter((p) => xiSetB.has(p.id) || xiSetB.has(p.name))
+            .map((p) => p.id)
         : poolB.filter((p) => p.isPlayingXI).map((p) => p.id);
 
     setSquadDeclared(Boolean(m.squadDeclared));
@@ -236,26 +313,28 @@ export function AdminMatchesDeskClient() {
     setTeamBSquad(poolB);
     setPlayingXIA(xiA);
     setPlayingXIB(xiB);
+    const capA = m.playingXICaptainA ?? "";
+    const wkA = m.playingXIKeeperA ?? "";
+    const capB = m.playingXICaptainB ?? "";
+    const wkB = m.playingXIKeeperB ?? "";
     setPlayingXICaptainA(
-      m.playingXICaptainA ??
-        poolA.find((p) => p.isCaptain)?.id ??
+      poolA.find((p) => p.id === capA || p.name === capA || p.isCaptain)?.id ??
         ""
     );
     setPlayingXIKeeperA(
-      m.playingXIKeeperA ??
-        poolA.find((p) => p.isWicketkeeper)?.id ??
-        ""
+      poolA.find((p) => p.id === wkA || p.name === wkA || p.isWicketkeeper)
+        ?.id ?? ""
     );
     setPlayingXICaptainB(
-      m.playingXICaptainB ??
-        poolB.find((p) => p.isCaptain)?.id ??
+      poolB.find((p) => p.id === capB || p.name === capB || p.isCaptain)?.id ??
         ""
     );
     setPlayingXIKeeperB(
-      m.playingXIKeeperB ??
-        poolB.find((p) => p.isWicketkeeper)?.id ??
-        ""
+      poolB.find((p) => p.id === wkB || p.name === wkB || p.isWicketkeeper)
+        ?.id ?? ""
     );
+    setSupportStaffA((m.supportStaffA ?? []).map((s) => ({ ...s })));
+    setSupportStaffB((m.supportStaffB ?? []).map((s) => ({ ...s })));
   }
 
   async function handleSyncOfficialSchedules() {
@@ -405,11 +484,191 @@ export function AdminMatchesDeskClient() {
         wickets: 0,
         overs: "0.0",
         note: "",
+        extras: {
+          byes: 0,
+          legByes: 0,
+          wides: 0,
+          noBalls: 0,
+          penalty: 0,
+          total: 0,
+        },
+        didNotBat: [],
         fallOfWickets: [],
+        fallOfWicketsList: [],
+        powerplays: [],
+        partnerships: [],
         batting: [],
         bowling: [],
       },
     ]);
+  }
+
+  function updateInningsExtras(innIdx: number, patch: Partial<MatchExtras>) {
+    setScoreInnings((prev) =>
+      prev.map((inn, i) => {
+        if (i !== innIdx) return inn;
+        const next: MatchExtras = {
+          byes: inn.extras?.byes ?? 0,
+          legByes: inn.extras?.legByes ?? 0,
+          wides: inn.extras?.wides ?? 0,
+          noBalls: inn.extras?.noBalls ?? 0,
+          penalty: inn.extras?.penalty ?? 0,
+          ...patch,
+        };
+        next.total =
+          (next.byes ?? 0) +
+          (next.legByes ?? 0) +
+          (next.wides ?? 0) +
+          (next.noBalls ?? 0) +
+          (next.penalty ?? 0);
+        return { ...inn, extras: next };
+      })
+    );
+  }
+
+  function addFowRow(innIdx: number) {
+    const row: MatchFallOfWicketEntry = { player: "", score: "", over: "" };
+    setScoreInnings((prev) =>
+      prev.map((inn, i) =>
+        i === innIdx
+          ? {
+              ...inn,
+              fallOfWicketsList: [...(inn.fallOfWicketsList ?? []), row],
+            }
+          : inn
+      )
+    );
+  }
+
+  function updateFowRow(
+    innIdx: number,
+    rowIdx: number,
+    patch: Partial<MatchFallOfWicketEntry>
+  ) {
+    setScoreInnings((prev) =>
+      prev.map((inn, i) =>
+        i === innIdx
+          ? {
+              ...inn,
+              fallOfWicketsList: (inn.fallOfWicketsList ?? []).map((f, fi) =>
+                fi === rowIdx ? { ...f, ...patch } : f
+              ),
+            }
+          : inn
+      )
+    );
+  }
+
+  function removeFowRow(innIdx: number, rowIdx: number) {
+    setScoreInnings((prev) =>
+      prev.map((inn, i) =>
+        i === innIdx
+          ? {
+              ...inn,
+              fallOfWicketsList: (inn.fallOfWicketsList ?? []).filter(
+                (_, fi) => fi !== rowIdx
+              ),
+            }
+          : inn
+      )
+    );
+  }
+
+  function addPowerplayRow(innIdx: number) {
+    const row: MatchPowerplayEntry = { label: "Mandatory", overs: "", runs: 0 };
+    setScoreInnings((prev) =>
+      prev.map((inn, i) =>
+        i === innIdx
+          ? { ...inn, powerplays: [...(inn.powerplays ?? []), row] }
+          : inn
+      )
+    );
+  }
+
+  function updatePowerplayRow(
+    innIdx: number,
+    rowIdx: number,
+    patch: Partial<MatchPowerplayEntry>
+  ) {
+    setScoreInnings((prev) =>
+      prev.map((inn, i) =>
+        i === innIdx
+          ? {
+              ...inn,
+              powerplays: (inn.powerplays ?? []).map((pp, pi) =>
+                pi === rowIdx ? { ...pp, ...patch } : pp
+              ),
+            }
+          : inn
+      )
+    );
+  }
+
+  function removePowerplayRow(innIdx: number, rowIdx: number) {
+    setScoreInnings((prev) =>
+      prev.map((inn, i) =>
+        i === innIdx
+          ? {
+              ...inn,
+              powerplays: (inn.powerplays ?? []).filter((_, pi) => pi !== rowIdx),
+            }
+          : inn
+      )
+    );
+  }
+
+  function addPartnershipRow(innIdx: number) {
+    const row: MatchPartnershipEntry = {
+      batter1Name: "",
+      batter1Runs: 0,
+      batter1Balls: 0,
+      totalRuns: 0,
+      totalBalls: 0,
+      batter2Name: "",
+      batter2Runs: 0,
+      batter2Balls: 0,
+    };
+    setScoreInnings((prev) =>
+      prev.map((inn, i) =>
+        i === innIdx
+          ? { ...inn, partnerships: [...(inn.partnerships ?? []), row] }
+          : inn
+      )
+    );
+  }
+
+  function updatePartnershipRow(
+    innIdx: number,
+    rowIdx: number,
+    patch: Partial<MatchPartnershipEntry>
+  ) {
+    setScoreInnings((prev) =>
+      prev.map((inn, i) =>
+        i === innIdx
+          ? {
+              ...inn,
+              partnerships: (inn.partnerships ?? []).map((pt, pi) =>
+                pi === rowIdx ? { ...pt, ...patch } : pt
+              ),
+            }
+          : inn
+      )
+    );
+  }
+
+  function removePartnershipRow(innIdx: number, rowIdx: number) {
+    setScoreInnings((prev) =>
+      prev.map((inn, i) =>
+        i === innIdx
+          ? {
+              ...inn,
+              partnerships: (inn.partnerships ?? []).filter(
+                (_, pi) => pi !== rowIdx
+              ),
+            }
+          : inn
+      )
+    );
   }
 
   function updateInningsField(
@@ -424,8 +683,13 @@ export function AdminMatchesDeskClient() {
   function addBatterRow(innIdx: number) {
     const newRow: MatchBatterLine = {
       id: `bat-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      playerId: "",
       name: "",
       status: "not out",
+      dismissalType: "not_out",
+      dismissedByFielder: "",
+      dismissedByBowler: "",
+      dismissalText: "not out",
       runs: 0,
       balls: 0,
       fours: 0,
@@ -448,13 +712,169 @@ export function AdminMatchesDeskClient() {
         i === innIdx
           ? {
               ...inn,
-              batting: inn.batting.map((b, bi) =>
-                bi === batIdx ? { ...b, ...patch } : b
-              ),
+              batting: inn.batting.map((b, bi) => {
+                if (bi !== batIdx) return b;
+                const merged: MatchBatterLine = { ...b, ...patch };
+                const touchedDismissalStruct =
+                  "dismissalType" in patch ||
+                  "dismissedByFielder" in patch ||
+                  "dismissedByBowler" in patch;
+                if (touchedDismissalStruct) {
+                  const formatted = formatDismissalLine(merged);
+                  merged.dismissalText = formatted;
+                  merged.status = formatted;
+                } else if ("dismissalText" in patch) {
+                  merged.status = (patch.dismissalText ?? "").trim() || "not out";
+                }
+                return merged;
+              }),
             }
           : inn
       )
     );
+  }
+
+  function getRosterOptionsForInnings(battingTeamCode: string): {
+    battingOptions: MatchSquadMember[];
+    fieldingOptions: MatchSquadMember[];
+  } {
+    const cleanCode = battingTeamCode.trim().toUpperCase();
+    const isTeamABatting =
+      !selectedMatch ||
+      cleanCode === selectedMatch.teamACode.trim().toUpperCase() ||
+      cleanCode !== selectedMatch.teamBCode.trim().toUpperCase();
+
+    const batPool = isTeamABatting ? teamASquad : teamBSquad;
+    const batXiIds = new Set(isTeamABatting ? playingXIA : playingXIB);
+    const bowlPool = isTeamABatting ? teamBSquad : teamASquad;
+    const bowlXiIds = new Set(isTeamABatting ? playingXIB : playingXIA);
+
+    const batXI = batPool.filter(
+      (p) => batXiIds.has(p.id) || batXiIds.has(p.name) || p.isPlayingXI
+    );
+    const bowlXI = bowlPool.filter(
+      (p) => bowlXiIds.has(p.id) || bowlXiIds.has(p.name) || p.isPlayingXI
+    );
+
+    return {
+      battingOptions: batXI.length > 0 ? batXI : batPool,
+      fieldingOptions: bowlXI.length > 0 ? bowlXI : bowlPool,
+    };
+  }
+
+  async function handleCreateSquadPlayer(side: "A" | "B") {
+    if (!db || !selectedMatch) return;
+    const draft = side === "A" ? createDraftA : createDraftB;
+    const cleanName = draft.name.trim();
+    if (!cleanName) {
+      setNotice({
+        kind: "error",
+        text: "Enter a player name before adding to the squad.",
+      });
+      return;
+    }
+
+    const newMember: MatchSquadMember = {
+      id: `sq-${side.toLowerCase()}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: cleanName,
+      role: draft.role || "Batter",
+      ...(draft.jerseyNumber.trim()
+        ? { jerseyNumber: draft.jerseyNumber.trim() }
+        : {}),
+      ...(draft.avatarUrl.trim() ? { avatarUrl: draft.avatarUrl.trim() } : {}),
+      isCaptain: draft.isCaptain,
+      isViceCaptain: draft.isViceCaptain,
+      isWicketkeeper: draft.isWicketkeeper,
+      isPlayingXI: false,
+    };
+
+    const nextA = side === "A" ? [...teamASquad, newMember] : teamASquad;
+    const nextB = side === "B" ? [...teamBSquad, newMember] : teamBSquad;
+
+    setCreatingPlayerSide(side);
+    setNotice(null);
+    try {
+      if (side === "A") {
+        setTeamASquad(nextA);
+        setCreateDraftA(emptyCreatePlayerDraft());
+      } else {
+        setTeamBSquad(nextB);
+        setCreateDraftB(emptyCreatePlayerDraft());
+      }
+
+      await saveMatchSquads(db, selectedMatch.id, {
+        squadDeclared,
+        teamASquadPool: nextA,
+        teamBSquadPool: nextB,
+        playingXIA,
+        playingXIB,
+        playingXICaptainA:
+          side === "A" && newMember.isCaptain
+            ? newMember.id
+            : playingXICaptainA,
+        playingXIKeeperA:
+          side === "A" && newMember.isWicketkeeper
+            ? newMember.id
+            : playingXIKeeperA,
+        playingXICaptainB:
+          side === "B" && newMember.isCaptain
+            ? newMember.id
+            : playingXICaptainB,
+        playingXIKeeperB:
+          side === "B" && newMember.isWicketkeeper
+            ? newMember.id
+            : playingXIKeeperB,
+        supportStaffA,
+        supportStaffB,
+      });
+
+      setNotice({
+        kind: "success",
+        text: `Added ${cleanName} to ${side === "A" ? selectedMatch.teamACode : selectedMatch.teamBCode} squad pool and saved to Firestore.`,
+      });
+    } catch (err) {
+      setNotice({
+        kind: "error",
+        text:
+          err instanceof Error ? err.message : "Failed to create squad player.",
+      });
+    } finally {
+      setCreatingPlayerSide(null);
+    }
+  }
+
+  async function handleUploadMemberPhoto(
+    side: "A" | "B",
+    memberIdx: number | "DRAFT",
+    file: File
+  ) {
+    try {
+      const dataUrl = await compressImageFileToDataUrl(file, 200, 0.82);
+      if (memberIdx === "DRAFT") {
+        if (side === "A") {
+          setCreateDraftA((d) => ({ ...d, avatarUrl: dataUrl }));
+        } else {
+          setCreateDraftB((d) => ({ ...d, avatarUrl: dataUrl }));
+        }
+      } else if (side === "A") {
+        setTeamASquad((prev) =>
+          prev.map((p, i) =>
+            i === memberIdx ? { ...p, avatarUrl: dataUrl } : p
+          )
+        );
+      } else {
+        setTeamBSquad((prev) =>
+          prev.map((p, i) =>
+            i === memberIdx ? { ...p, avatarUrl: dataUrl } : p
+          )
+        );
+      }
+    } catch (err) {
+      setNotice({
+        kind: "error",
+        text: err instanceof Error ? err.message : "Image compression failed.",
+      });
+    }
   }
 
   function removeBatterRow(innIdx: number, batIdx: number) {
@@ -475,6 +895,8 @@ export function AdminMatchesDeskClient() {
       maidens: 0,
       runs: 0,
       wickets: 0,
+      noBalls: 0,
+      wides: 0,
     };
     setScoreInnings((prev) =>
       prev.map((inn, i) =>
@@ -629,6 +1051,8 @@ export function AdminMatchesDeskClient() {
         playingXIKeeperA,
         playingXICaptainB,
         playingXIKeeperB,
+        supportStaffA,
+        supportStaffB,
       });
       setNotice({
         kind: "success",
@@ -1598,7 +2022,21 @@ export function AdminMatchesDeskClient() {
               </div>
 
               {/* Innings Editors */}
-              {scoreInnings.map((inn, innIdx) => (
+              {scoreInnings.map((inn, innIdx) => {
+                const { battingOptions, fieldingOptions } =
+                  getRosterOptionsForInnings(inn.battingTeamCode);
+                const keepersFirst = [...fieldingOptions].sort(
+                  (a, b) =>
+                    (b.isWicketkeeper ? 1 : 0) - (a.isWicketkeeper ? 1 : 0)
+                );
+                const battedNameSet = new Set(
+                  inn.batting.map((b) => b.name.trim().toLowerCase())
+                );
+                const unbattedSuggestions = battingOptions.filter(
+                  (p) => !battedNameSet.has(p.name.trim().toLowerCase())
+                );
+
+                return (
                 <div
                   key={inn.id}
                   className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/75 p-4 sm:p-5"
@@ -1716,99 +2154,298 @@ export function AdminMatchesDeskClient() {
                       </button>
                     </div>
 
-                    <div className="space-y-2">
-                      {inn.batting.map((b, batIdx) => (
-                        <div
-                          key={b.id}
-                          className="grid grid-cols-2 gap-2 rounded-xl border border-slate-800 bg-slate-950/75 p-2.5 sm:grid-cols-12 sm:items-center"
-                        >
-                          <input
-                            type="text"
-                            placeholder="Batter Name"
-                            value={b.name}
-                            onChange={(e) =>
-                              updateBatterRow(innIdx, batIdx, {
-                                name: e.target.value,
-                              })
-                            }
-                            className="col-span-2 rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-xs font-semibold text-white sm:col-span-3"
-                          />
-                          <input
-                            type="text"
-                            placeholder="not out / b Starc"
-                            value={b.status}
-                            onChange={(e) =>
-                              updateBatterRow(innIdx, batIdx, {
-                                status: e.target.value,
-                              })
-                            }
-                            className="col-span-2 rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-xs text-slate-300 sm:col-span-3"
-                          />
-                          <input
-                            type="number"
-                            min={0}
-                            aria-label="Runs"
-                            placeholder="R"
-                            value={b.runs}
-                            onChange={(e) =>
-                              updateBatterRow(innIdx, batIdx, {
-                                runs: Number(e.target.value) || 0,
-                              })
-                            }
-                            className="rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-center text-xs font-bold text-emerald-300 sm:col-span-1"
-                          />
-                          <input
-                            type="number"
-                            min={0}
-                            aria-label="Balls"
-                            placeholder="B"
-                            value={b.balls}
-                            onChange={(e) =>
-                              updateBatterRow(innIdx, batIdx, {
-                                balls: Number(e.target.value) || 0,
-                              })
-                            }
-                            className="rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-center text-xs text-white sm:col-span-1"
-                          />
-                          <input
-                            type="number"
-                            min={0}
-                            aria-label="Fours"
-                            placeholder="4s"
-                            value={b.fours}
-                            onChange={(e) =>
-                              updateBatterRow(innIdx, batIdx, {
-                                fours: Number(e.target.value) || 0,
-                              })
-                            }
-                            className="rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-center text-xs text-white sm:col-span-1"
-                          />
-                          <input
-                            type="number"
-                            min={0}
-                            aria-label="Sixes"
-                            placeholder="6s"
-                            value={b.sixes}
-                            onChange={(e) =>
-                              updateBatterRow(innIdx, batIdx, {
-                                sixes: Number(e.target.value) || 0,
-                              })
-                            }
-                            className="rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-center text-xs text-white sm:col-span-1"
-                          />
-                          <span className="text-center font-mono text-[11px] text-slate-400 sm:col-span-1">
-                            {computeBatterStrikeRate(b.runs, b.balls)}
-                          </span>
-                          <button
-                            type="button"
-                            aria-label="Remove batter"
-                            onClick={() => removeBatterRow(innIdx, batIdx)}
-                            className="flex items-center justify-center rounded-lg border border-slate-800 bg-slate-900 p-1.5 text-slate-400 hover:text-rose-300 sm:col-span-1"
+                    <div className="space-y-2.5">
+                      {inn.batting.map((b, batIdx) => {
+                        const dType: DismissalType =
+                          b.dismissalType ??
+                          (b.status &&
+                          b.status.trim().toLowerCase() !== "not out"
+                            ? "caught"
+                            : "not_out");
+                        const previewText =
+                          (b.dismissalText ?? "").trim() ||
+                          formatDismissalLine({
+                            dismissalType: b.dismissalType,
+                            dismissedByFielder: b.dismissedByFielder,
+                            dismissedByBowler: b.dismissedByBowler,
+                            dismissalText: b.dismissalText,
+                            status: b.status,
+                          });
+                        const hasBatterInOptions = battingOptions.some(
+                          (p) => p.name === b.name
+                        );
+                        const hasFielderInOptions = fieldingOptions.some(
+                          (p) => p.name === (b.dismissedByFielder ?? "")
+                        );
+                        const hasBowlerInOptions = fieldingOptions.some(
+                          (p) => p.name === (b.dismissedByBowler ?? "")
+                        );
+
+                        return (
+                          <div
+                            key={b.id}
+                            className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/75 p-3"
                           >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      ))}
+                            <div className="grid grid-cols-2 gap-2 sm:grid-cols-12 sm:items-center">
+                              {/* Batter Select (from Playing XI / Pool) */}
+                              <select
+                                aria-label="Select Batter"
+                                value={b.name}
+                                onChange={(e) => {
+                                  const picked = battingOptions.find(
+                                    (p) => p.name === e.target.value
+                                  );
+                                  updateBatterRow(innIdx, batIdx, {
+                                    name: e.target.value,
+                                    playerId: picked?.id ?? "",
+                                  });
+                                }}
+                                className="col-span-2 rounded-lg border border-slate-800 bg-slate-900 px-2 py-1.5 text-xs font-semibold text-white sm:col-span-3"
+                              >
+                                <option value="">-- Select Batter --</option>
+                                {battingOptions.map((p) => (
+                                  <option key={p.id} value={p.name}>
+                                    {p.name}
+                                    {p.isCaptain ? " (C)" : ""}
+                                    {p.isWicketkeeper ? " (WK)" : ""}
+                                  </option>
+                                ))}
+                                {b.name && !hasBatterInOptions && (
+                                  <option value={b.name}>
+                                    {b.name} (Custom)
+                                  </option>
+                                )}
+                              </select>
+
+                              {/* Dismissal Type Dropdown */}
+                              <select
+                                aria-label="Dismissal Type"
+                                value={dType}
+                                onChange={(e) =>
+                                  updateBatterRow(innIdx, batIdx, {
+                                    dismissalType: e.target.value as DismissalType,
+                                  })
+                                }
+                                className="col-span-2 rounded-lg border border-slate-800 bg-slate-900 px-2 py-1.5 text-xs font-semibold text-amber-200 sm:col-span-3"
+                              >
+                                {DISMISSAL_OPTIONS.map((opt) => (
+                                  <option key={opt.value} value={opt.value}>
+                                    {opt.label}
+                                  </option>
+                                ))}
+                              </select>
+
+                              <input
+                                type="number"
+                                min={0}
+                                aria-label="Runs"
+                                placeholder="R"
+                                value={b.runs}
+                                onChange={(e) =>
+                                  updateBatterRow(innIdx, batIdx, {
+                                    runs: Number(e.target.value) || 0,
+                                  })
+                                }
+                                className="rounded-lg border border-slate-800 bg-slate-900 px-2 py-1.5 text-center text-xs font-bold text-emerald-300 sm:col-span-1"
+                              />
+                              <input
+                                type="number"
+                                min={0}
+                                aria-label="Balls"
+                                placeholder="B"
+                                value={b.balls}
+                                onChange={(e) =>
+                                  updateBatterRow(innIdx, batIdx, {
+                                    balls: Number(e.target.value) || 0,
+                                  })
+                                }
+                                className="rounded-lg border border-slate-800 bg-slate-900 px-2 py-1.5 text-center text-xs text-white sm:col-span-1"
+                              />
+                              <input
+                                type="number"
+                                min={0}
+                                aria-label="Fours"
+                                placeholder="4s"
+                                value={b.fours}
+                                onChange={(e) =>
+                                  updateBatterRow(innIdx, batIdx, {
+                                    fours: Number(e.target.value) || 0,
+                                  })
+                                }
+                                className="rounded-lg border border-slate-800 bg-slate-900 px-2 py-1.5 text-center text-xs text-white sm:col-span-1"
+                              />
+                              <input
+                                type="number"
+                                min={0}
+                                aria-label="Sixes"
+                                placeholder="6s"
+                                value={b.sixes}
+                                onChange={(e) =>
+                                  updateBatterRow(innIdx, batIdx, {
+                                    sixes: Number(e.target.value) || 0,
+                                  })
+                                }
+                                className="rounded-lg border border-slate-800 bg-slate-900 px-2 py-1.5 text-center text-xs text-white sm:col-span-1"
+                              />
+                              <span className="text-center font-mono text-[11px] text-slate-400 sm:col-span-1">
+                                {computeBatterStrikeRate(b.runs, b.balls)}
+                              </span>
+                              <button
+                                type="button"
+                                aria-label="Remove batter"
+                                onClick={() => removeBatterRow(innIdx, batIdx)}
+                                className="flex items-center justify-center rounded-lg border border-slate-800 bg-slate-900 p-1.5 text-slate-400 hover:text-rose-300 sm:col-span-1"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+
+                            {/* Conditional Dismissal Fields + Live Preview */}
+                            <div className="grid grid-cols-1 gap-2 border-t border-slate-800/70 pt-2 sm:grid-cols-12 sm:items-center">
+                              {(dType === "caught" || dType === "stumped") && (
+                                <div className="sm:col-span-4">
+                                  <select
+                                    aria-label={
+                                      dType === "stumped"
+                                        ? "Stumped By"
+                                        : "Caught By"
+                                    }
+                                    value={b.dismissedByFielder ?? ""}
+                                    onChange={(e) =>
+                                      updateBatterRow(innIdx, batIdx, {
+                                        dismissedByFielder: e.target.value,
+                                      })
+                                    }
+                                    className="w-full rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-[11px] text-sky-200"
+                                  >
+                                    <option value="">
+                                      {dType === "stumped"
+                                        ? "-- Stumped By (Keeper) --"
+                                        : "-- Caught By (Fielder) --"}
+                                    </option>
+                                    {(dType === "stumped"
+                                      ? keepersFirst
+                                      : fieldingOptions
+                                    ).map((fp) => (
+                                      <option key={fp.id} value={fp.name}>
+                                        {fp.name}
+                                        {fp.isWicketkeeper ? " (WK)" : ""}
+                                      </option>
+                                    ))}
+                                    {b.dismissedByFielder &&
+                                      !hasFielderInOptions && (
+                                        <option value={b.dismissedByFielder}>
+                                          {b.dismissedByFielder} (Custom)
+                                        </option>
+                                      )}
+                                  </select>
+                                </div>
+                              )}
+
+                              {dType === "run_out" && (
+                                <div className="flex gap-1.5 sm:col-span-6">
+                                  <select
+                                    aria-label="Run Out Fielder Picker"
+                                    value=""
+                                    onChange={(e) => {
+                                      if (!e.target.value) return;
+                                      const prevF = (
+                                        b.dismissedByFielder ?? ""
+                                      ).trim();
+                                      updateBatterRow(innIdx, batIdx, {
+                                        dismissedByFielder: prevF
+                                          ? `${prevF}/${e.target.value}`
+                                          : e.target.value,
+                                      });
+                                    }}
+                                    className="w-1/2 rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-[11px] text-sky-200"
+                                  >
+                                    <option value="">
+                                      + Add Fielder...
+                                    </option>
+                                    {fieldingOptions.map((fp) => (
+                                      <option key={fp.id} value={fp.name}>
+                                        {fp.name}
+                                      </option>
+                                    ))}
+                                  </select>
+                                  <input
+                                    type="text"
+                                    placeholder="Fielder(s) e.g. Jadeja/Rahul"
+                                    value={b.dismissedByFielder ?? ""}
+                                    onChange={(e) =>
+                                      updateBatterRow(innIdx, batIdx, {
+                                        dismissedByFielder: e.target.value,
+                                      })
+                                    }
+                                    className="w-1/2 rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-[11px] text-white"
+                                  />
+                                </div>
+                              )}
+
+                              {(dType === "caught" ||
+                                dType === "stumped" ||
+                                dType === "bowled" ||
+                                dType === "lbw" ||
+                                dType === "hit_wicket") && (
+                                <div className="sm:col-span-4">
+                                  <select
+                                    aria-label="Bowler"
+                                    value={b.dismissedByBowler ?? ""}
+                                    onChange={(e) =>
+                                      updateBatterRow(innIdx, batIdx, {
+                                        dismissedByBowler: e.target.value,
+                                      })
+                                    }
+                                    className="w-full rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-[11px] text-emerald-200"
+                                  >
+                                    <option value="">
+                                      -- Bowler (Fielding XI) --
+                                    </option>
+                                    {fieldingOptions.map((fp) => (
+                                      <option key={fp.id} value={fp.name}>
+                                        {fp.name}
+                                      </option>
+                                    ))}
+                                    {b.dismissedByBowler &&
+                                      !hasBowlerInOptions && (
+                                        <option value={b.dismissedByBowler}>
+                                          {b.dismissedByBowler} (Custom)
+                                        </option>
+                                      )}
+                                  </select>
+                                </div>
+                              )}
+
+                              <div
+                                className={
+                                  dType === "not_out" ||
+                                  dType === "retired_hurt"
+                                    ? "sm:col-span-12"
+                                    : dType === "caught" || dType === "stumped"
+                                      ? "sm:col-span-4"
+                                      : dType === "run_out"
+                                        ? "sm:col-span-6"
+                                        : "sm:col-span-8"
+                                }
+                              >
+                                <input
+                                  type="text"
+                                  aria-label="Dismissal Text Preview"
+                                  value={b.dismissalText ?? previewText}
+                                  onChange={(e) =>
+                                    updateBatterRow(innIdx, batIdx, {
+                                      dismissalText: e.target.value,
+                                    })
+                                  }
+                                  placeholder="Auto-formatted dismissal string..."
+                                  className="w-full rounded-lg border border-slate-800 bg-slate-900/90 px-2.5 py-1 text-[11px] font-medium text-slate-300"
+                                />
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
 
@@ -1833,6 +2470,103 @@ export function AdminMatchesDeskClient() {
                     />
                   </div>
 
+                  {/* Extras & Did Not Bat */}
+                  <div className="grid grid-cols-1 gap-3 rounded-xl border border-slate-800 bg-slate-950/65 p-3 lg:grid-cols-2">
+                    <div>
+                      <div className="mb-1.5 flex items-center justify-between text-[11px] font-bold text-emerald-300">
+                        <span>Extras Breakdown</span>
+                        <span className="font-mono text-white">
+                          Total:{" "}
+                          {(inn.extras?.byes ?? 0) +
+                            (inn.extras?.legByes ?? 0) +
+                            (inn.extras?.wides ?? 0) +
+                            (inn.extras?.noBalls ?? 0) +
+                            (inn.extras?.penalty ?? 0)}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-5 gap-1.5">
+                        {(
+                          [
+                            { key: "byes", label: "B" },
+                            { key: "legByes", label: "LB" },
+                            { key: "wides", label: "WD" },
+                            { key: "noBalls", label: "NB" },
+                            { key: "penalty", label: "P" },
+                          ] as const
+                        ).map((field) => (
+                          <div key={field.key}>
+                            <label className="text-[9px] font-bold text-slate-400">
+                              {field.label}
+                            </label>
+                            <input
+                              type="number"
+                              min={0}
+                              value={inn.extras?.[field.key] ?? 0}
+                              onChange={(e) =>
+                                updateInningsExtras(innIdx, {
+                                  [field.key]: Number(e.target.value) || 0,
+                                })
+                              }
+                              className="mt-0.5 w-full rounded-lg border border-slate-800 bg-slate-900 px-1.5 py-1 text-center text-xs text-white"
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="text-[11px] font-bold text-slate-300">
+                        Did not Bat (comma-separated or tap below)
+                      </label>
+                      <input
+                        type="text"
+                        value={(inn.didNotBat ?? []).join(", ")}
+                        onChange={(e) =>
+                          updateInningsField(innIdx, {
+                            didNotBat: e.target.value
+                              .split(",")
+                              .map((s) => s.trim())
+                              .filter(Boolean),
+                          })
+                        }
+                        placeholder="e.g. Jasprit Bumrah, Mohammed Siraj"
+                        className="mt-1.5 w-full rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-white"
+                      />
+                      {unbattedSuggestions.length > 0 && (
+                        <div className="mt-1.5 flex flex-wrap gap-1">
+                          {unbattedSuggestions.map((sp) => {
+                            const alreadyDnb = (inn.didNotBat ?? []).includes(
+                              sp.name
+                            );
+                            return (
+                              <button
+                                key={sp.id}
+                                type="button"
+                                onClick={() =>
+                                  updateInningsField(innIdx, {
+                                    didNotBat: alreadyDnb
+                                      ? (inn.didNotBat ?? []).filter(
+                                          (n) => n !== sp.name
+                                        )
+                                      : [...(inn.didNotBat ?? []), sp.name],
+                                  })
+                                }
+                                className={`rounded border px-2 py-0.5 text-[10px] font-semibold ${
+                                  alreadyDnb
+                                    ? "border-amber-400 bg-amber-500/20 text-amber-200"
+                                    : "border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500"
+                                }`}
+                              >
+                                {alreadyDnb ? "✓ " : "+ "}
+                                {sp.name}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
                   {/* Bowling Rows */}
                   <div>
                     <div className="mb-2 flex items-center justify-between">
@@ -1850,32 +2584,47 @@ export function AdminMatchesDeskClient() {
                     </div>
 
                     <div className="space-y-2">
-                      {inn.bowling.map((bw, bowlIdx) => (
-                        <div
-                          key={bw.id}
-                          className="grid grid-cols-2 gap-2 rounded-xl border border-slate-800 bg-slate-950/75 p-2.5 sm:grid-cols-12 sm:items-center"
-                        >
+                      {inn.bowling.map((bw, bowlIdx) => {
+                        const hasBowlerOpt = fieldingOptions.some(
+                          (p) => p.name === bw.name
+                        );
+                        return (
+                          <div
+                            key={bw.id}
+                            className="grid grid-cols-2 gap-2 rounded-xl border border-slate-800 bg-slate-950/75 p-2.5 sm:grid-cols-12 sm:items-center"
+                          >
+                            <select
+                              aria-label="Select Bowler"
+                              value={bw.name}
+                              onChange={(e) =>
+                                updateBowlerRow(innIdx, bowlIdx, {
+                                  name: e.target.value,
+                                })
+                              }
+                              className="col-span-2 rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-xs font-semibold text-white sm:col-span-3"
+                            >
+                              <option value="">-- Select Bowler --</option>
+                              {fieldingOptions.map((fp) => (
+                                <option key={fp.id} value={fp.name}>
+                                  {fp.name}
+                                </option>
+                              ))}
+                              {bw.name && !hasBowlerOpt && (
+                                <option value={bw.name}>
+                                  {bw.name} (Custom)
+                                </option>
+                              )}
+                            </select>
                           <input
                             type="text"
-                            placeholder="Bowler Name"
-                            value={bw.name}
-                            onChange={(e) =>
-                              updateBowlerRow(innIdx, bowlIdx, {
-                                name: e.target.value,
-                              })
-                            }
-                            className="col-span-2 rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-xs font-semibold text-white sm:col-span-4"
-                          />
-                          <input
-                            type="text"
-                            placeholder="Overs (4.0)"
+                            placeholder="O"
                             value={bw.overs}
                             onChange={(e) =>
                               updateBowlerRow(innIdx, bowlIdx, {
                                 overs: e.target.value,
                               })
                             }
-                            className="rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-center text-xs text-white sm:col-span-2"
+                            className="rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-center text-xs text-white sm:col-span-1"
                           />
                           <input
                             type="number"
@@ -1916,8 +2665,34 @@ export function AdminMatchesDeskClient() {
                             }
                             className="rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-center text-xs font-bold text-amber-300 sm:col-span-1"
                           />
+                          <input
+                            type="number"
+                            min={0}
+                            aria-label="No Balls"
+                            placeholder="NB"
+                            value={bw.noBalls ?? 0}
+                            onChange={(e) =>
+                              updateBowlerRow(innIdx, bowlIdx, {
+                                noBalls: Number(e.target.value) || 0,
+                              })
+                            }
+                            className="rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-center text-xs text-white sm:col-span-1"
+                          />
+                          <input
+                            type="number"
+                            min={0}
+                            aria-label="Wides"
+                            placeholder="WD"
+                            value={bw.wides ?? 0}
+                            onChange={(e) =>
+                              updateBowlerRow(innIdx, bowlIdx, {
+                                wides: Number(e.target.value) || 0,
+                              })
+                            }
+                            className="rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-center text-xs text-white sm:col-span-1"
+                          />
                           <span className="text-center font-mono text-[11px] text-slate-400 sm:col-span-2">
-                            Econ {computeBowlerEconomy(bw.runs, bw.overs)}
+                            {computeBowlerEconomy(bw.runs, bw.overs)}
                           </span>
                           <button
                             type="button"
@@ -1928,11 +2703,312 @@ export function AdminMatchesDeskClient() {
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
                         </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Structured Fall of Wickets Rows */}
+                  <div>
+                    <div className="mb-2 flex items-center justify-between">
+                      <span className="text-xs font-bold text-amber-300">
+                        Fall of Wickets Rows ({(inn.fallOfWicketsList ?? []).length})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => addFowRow(innIdx)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-[11px] font-bold text-slate-200 hover:border-amber-400"
+                      >
+                        <Plus className="h-3 w-3" />
+                        Add FOW
+                      </button>
+                    </div>
+                    <div className="space-y-1.5">
+                      {(inn.fallOfWicketsList ?? []).map((fow, fi) => (
+                        <div
+                          key={`fow-${fi}`}
+                          className="grid grid-cols-1 gap-2 rounded-xl border border-slate-800 bg-slate-950/75 p-2 sm:grid-cols-12 sm:items-center"
+                        >
+                          <select
+                            aria-label="FOW Batter"
+                            value={fow.player}
+                            onChange={(e) =>
+                              updateFowRow(innIdx, fi, { player: e.target.value })
+                            }
+                            className="rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-xs text-white sm:col-span-5"
+                          >
+                            <option value="">-- Select Batter --</option>
+                            {battingOptions.map((bp) => (
+                              <option key={bp.id} value={bp.name}>
+                                {bp.name}
+                              </option>
+                            ))}
+                            {fow.player &&
+                              !battingOptions.some(
+                                (bp) => bp.name === fow.player
+                              ) && (
+                                <option value={fow.player}>
+                                  {fow.player} (Custom)
+                                </option>
+                              )}
+                          </select>
+                          <input
+                            type="text"
+                            placeholder="Score (e.g. 143-1)"
+                            value={fow.score}
+                            onChange={(e) =>
+                              updateFowRow(innIdx, fi, { score: e.target.value })
+                            }
+                            className="rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-xs text-white sm:col-span-3"
+                          />
+                          <input
+                            type="text"
+                            placeholder="Over (e.g. 19.1)"
+                            value={fow.over}
+                            onChange={(e) =>
+                              updateFowRow(innIdx, fi, { over: e.target.value })
+                            }
+                            className="rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-xs text-white sm:col-span-3"
+                          />
+                          <button
+                            type="button"
+                            aria-label="Remove FOW row"
+                            onClick={() => removeFowRow(innIdx, fi)}
+                            className="flex items-center justify-center rounded-lg border border-slate-800 bg-slate-900 p-1.5 text-slate-400 hover:text-rose-300 sm:col-span-1"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Powerplays Rows */}
+                  <div>
+                    <div className="mb-2 flex items-center justify-between">
+                      <span className="text-xs font-bold text-emerald-300">
+                        Powerplays ({(inn.powerplays ?? []).length})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => addPowerplayRow(innIdx)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-[11px] font-bold text-slate-200 hover:border-emerald-400"
+                      >
+                        <Plus className="h-3 w-3" />
+                        Add Powerplay
+                      </button>
+                    </div>
+                    <div className="space-y-1.5">
+                      {(inn.powerplays ?? []).map((pp, pi) => (
+                        <div
+                          key={`pp-${pi}`}
+                          className="grid grid-cols-1 gap-2 rounded-xl border border-slate-800 bg-slate-950/75 p-2 sm:grid-cols-12 sm:items-center"
+                        >
+                          <input
+                            type="text"
+                            placeholder="Label (Mandatory)"
+                            value={pp.label}
+                            onChange={(e) =>
+                              updatePowerplayRow(innIdx, pi, {
+                                label: e.target.value,
+                              })
+                            }
+                            className="rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-xs text-white sm:col-span-5"
+                          />
+                          <input
+                            type="text"
+                            placeholder="Overs (0.1 - 10)"
+                            value={pp.overs}
+                            onChange={(e) =>
+                              updatePowerplayRow(innIdx, pi, {
+                                overs: e.target.value,
+                              })
+                            }
+                            className="rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-xs text-white sm:col-span-4"
+                          />
+                          <input
+                            type="number"
+                            min={0}
+                            placeholder="Runs"
+                            value={pp.runs}
+                            onChange={(e) =>
+                              updatePowerplayRow(innIdx, pi, {
+                                runs: Number(e.target.value) || 0,
+                              })
+                            }
+                            className="rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-center text-xs text-white sm:col-span-2"
+                          />
+                          <button
+                            type="button"
+                            aria-label="Remove powerplay row"
+                            onClick={() => removePowerplayRow(innIdx, pi)}
+                            className="flex items-center justify-center rounded-lg border border-slate-800 bg-slate-900 p-1.5 text-slate-400 hover:text-rose-300 sm:col-span-1"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Partnerships Rows */}
+                  <div>
+                    <div className="mb-2 flex items-center justify-between">
+                      <span className="text-xs font-bold text-purple-300">
+                        Partnerships ({(inn.partnerships ?? []).length})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => addPartnershipRow(innIdx)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-[11px] font-bold text-slate-200 hover:border-purple-400"
+                      >
+                        <Plus className="h-3 w-3" />
+                        Add Partnership
+                      </button>
+                    </div>
+                    <div className="space-y-2">
+                      {(inn.partnerships ?? []).map((pt, pi) => (
+                        <div
+                          key={`pt-${pi}`}
+                          className="grid grid-cols-2 gap-1.5 rounded-xl border border-slate-800 bg-slate-950/75 p-2 sm:grid-cols-12 sm:items-center"
+                        >
+                          <select
+                            aria-label="Partnership Batter 1"
+                            value={pt.batter1Name}
+                            onChange={(e) =>
+                              updatePartnershipRow(innIdx, pi, {
+                                batter1Name: e.target.value,
+                              })
+                            }
+                            className="col-span-2 rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-xs text-white sm:col-span-2"
+                          >
+                            <option value="">-- Batter 1 --</option>
+                            {battingOptions.map((bp) => (
+                              <option key={bp.id} value={bp.name}>
+                                {bp.name}
+                              </option>
+                            ))}
+                            {pt.batter1Name &&
+                              !battingOptions.some(
+                                (bp) => bp.name === pt.batter1Name
+                              ) && (
+                                <option value={pt.batter1Name}>
+                                  {pt.batter1Name} (Custom)
+                                </option>
+                              )}
+                          </select>
+                          <input
+                            type="number"
+                            min={0}
+                            placeholder="B1 R"
+                            value={pt.batter1Runs}
+                            onChange={(e) =>
+                              updatePartnershipRow(innIdx, pi, {
+                                batter1Runs: Number(e.target.value) || 0,
+                              })
+                            }
+                            className="rounded-lg border border-slate-800 bg-slate-900 px-1.5 py-1 text-center text-xs text-white sm:col-span-1"
+                          />
+                          <input
+                            type="number"
+                            min={0}
+                            placeholder="B1 B"
+                            value={pt.batter1Balls}
+                            onChange={(e) =>
+                              updatePartnershipRow(innIdx, pi, {
+                                batter1Balls: Number(e.target.value) || 0,
+                              })
+                            }
+                            className="rounded-lg border border-slate-800 bg-slate-900 px-1.5 py-1 text-center text-xs text-white sm:col-span-1"
+                          />
+                          <input
+                            type="number"
+                            min={0}
+                            placeholder="Tot R"
+                            value={pt.totalRuns}
+                            onChange={(e) =>
+                              updatePartnershipRow(innIdx, pi, {
+                                totalRuns: Number(e.target.value) || 0,
+                              })
+                            }
+                            className="rounded-lg border border-slate-800 bg-slate-900 px-1.5 py-1 text-center text-xs font-bold text-emerald-300 sm:col-span-1"
+                          />
+                          <input
+                            type="number"
+                            min={0}
+                            placeholder="Tot B"
+                            value={pt.totalBalls}
+                            onChange={(e) =>
+                              updatePartnershipRow(innIdx, pi, {
+                                totalBalls: Number(e.target.value) || 0,
+                              })
+                            }
+                            className="rounded-lg border border-slate-800 bg-slate-900 px-1.5 py-1 text-center text-xs text-white sm:col-span-1"
+                          />
+                          <select
+                            aria-label="Partnership Batter 2"
+                            value={pt.batter2Name}
+                            onChange={(e) =>
+                              updatePartnershipRow(innIdx, pi, {
+                                batter2Name: e.target.value,
+                              })
+                            }
+                            className="col-span-2 rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-xs text-white sm:col-span-3"
+                          >
+                            <option value="">-- Batter 2 --</option>
+                            {battingOptions.map((bp) => (
+                              <option key={bp.id} value={bp.name}>
+                                {bp.name}
+                              </option>
+                            ))}
+                            {pt.batter2Name &&
+                              !battingOptions.some(
+                                (bp) => bp.name === pt.batter2Name
+                              ) && (
+                                <option value={pt.batter2Name}>
+                                  {pt.batter2Name} (Custom)
+                                </option>
+                              )}
+                          </select>
+                          <input
+                            type="number"
+                            min={0}
+                            placeholder="B2 R"
+                            value={pt.batter2Runs}
+                            onChange={(e) =>
+                              updatePartnershipRow(innIdx, pi, {
+                                batter2Runs: Number(e.target.value) || 0,
+                              })
+                            }
+                            className="rounded-lg border border-slate-800 bg-slate-900 px-1.5 py-1 text-center text-xs text-white sm:col-span-1"
+                          />
+                          <input
+                            type="number"
+                            min={0}
+                            placeholder="B2 B"
+                            value={pt.batter2Balls}
+                            onChange={(e) =>
+                              updatePartnershipRow(innIdx, pi, {
+                                batter2Balls: Number(e.target.value) || 0,
+                              })
+                            }
+                            className="rounded-lg border border-slate-800 bg-slate-900 px-1.5 py-1 text-center text-xs text-white sm:col-span-1"
+                          />
+                          <button
+                            type="button"
+                            aria-label="Remove partnership row"
+                            onClick={() => removePartnershipRow(innIdx, pi)}
+                            className="flex items-center justify-center rounded-lg border border-slate-800 bg-slate-900 p-1.5 text-slate-400 hover:text-rose-300 sm:col-span-1"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
                       ))}
                     </div>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </form>
           )}
         </div>
@@ -2009,6 +3085,8 @@ export function AdminMatchesDeskClient() {
                         setKeeperId: setPlayingXIKeeperA,
                         bulk: bulkTextA,
                         setBulk: setBulkTextA,
+                        draft: createDraftA,
+                        setDraft: setCreateDraftA,
                       },
                       {
                         sideKey: "B" as const,
@@ -2023,6 +3101,8 @@ export function AdminMatchesDeskClient() {
                         setKeeperId: setPlayingXIKeeperB,
                         bulk: bulkTextB,
                         setBulk: setBulkTextB,
+                        draft: createDraftB,
+                        setDraft: setCreateDraftB,
                       },
                     ] as const
                   ).map((side) => (
@@ -2035,9 +3115,24 @@ export function AdminMatchesDeskClient() {
                           <h3 className="text-sm font-black text-white">
                             {side.label} ({side.list.length} pool)
                           </h3>
-                          <p className="text-[11px] font-bold text-emerald-300">
-                            Playing XI Selected: {side.xiIds.length} / 11
-                          </p>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-2">
+                            <p
+                              className={`text-[11px] font-bold ${
+                                side.xiIds.length === 11
+                                  ? "text-emerald-300"
+                                  : "text-amber-300"
+                              }`}
+                            >
+                              Playing XI Selected: {side.xiIds.length} / 11
+                            </p>
+                            {side.xiIds.length !== 11 && (
+                              <span className="rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-black uppercase text-amber-200">
+                                {side.xiIds.length < 11
+                                  ? `Need ${11 - side.xiIds.length} more`
+                                  : `${side.xiIds.length - 11} over 11`}
+                              </span>
+                            )}
+                          </div>
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5">
                           <button
@@ -2129,6 +3224,149 @@ export function AdminMatchesDeskClient() {
                           </div>
                         </div>
                       )}
+
+                      {/* Create Squad Player Form */}
+                      <div className="space-y-2 rounded-xl border border-emerald-500/30 bg-emerald-950/20 p-3">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11px] font-black uppercase tracking-wider text-emerald-300">
+                            Create Squad Player
+                          </span>
+                          <span className="text-[10px] text-slate-400">
+                            Appends to pool &amp; saves
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+                          <input
+                            type="text"
+                            placeholder="Player Name *"
+                            value={side.draft.name}
+                            onChange={(e) =>
+                              side.setDraft((d) => ({
+                                ...d,
+                                name: e.target.value,
+                              }))
+                            }
+                            className="rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs text-white sm:col-span-5"
+                          />
+                          <select
+                            value={side.draft.role}
+                            onChange={(e) =>
+                              side.setDraft((d) => ({
+                                ...d,
+                                role: e.target.value,
+                              }))
+                            }
+                            className="rounded-lg border border-slate-800 bg-slate-950 px-2 py-1.5 text-xs text-slate-200 sm:col-span-4"
+                          >
+                            <option value="Batter">Batter</option>
+                            <option value="All-Rounder">All-Rounder</option>
+                            <option value="Wicketkeeper">Wicketkeeper</option>
+                            <option value="Bowler">Bowler</option>
+                          </select>
+                          <input
+                            type="text"
+                            placeholder="Jersey #"
+                            value={side.draft.jerseyNumber}
+                            onChange={(e) =>
+                              side.setDraft((d) => ({
+                                ...d,
+                                jerseyNumber: e.target.value,
+                              }))
+                            }
+                            className="rounded-lg border border-slate-800 bg-slate-950 px-2 py-1.5 text-xs text-white sm:col-span-3"
+                          />
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <input
+                            type="text"
+                            placeholder="Photo URL (or upload)..."
+                            value={side.draft.avatarUrl}
+                            onChange={(e) =>
+                              side.setDraft((d) => ({
+                                ...d,
+                                avatarUrl: e.target.value,
+                              }))
+                            }
+                            className="min-w-[160px] flex-1 rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-[11px] text-slate-200"
+                          />
+                          <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/15 px-2.5 py-1.5 text-[11px] font-bold text-sky-200 hover:bg-sky-500/25">
+                            <Upload className="h-3 w-3" />
+                            <span>Upload Photo</span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              className="hidden"
+                              onChange={(e) => {
+                                const file = e.target.files?.[0];
+                                if (file) {
+                                  void handleUploadMemberPhoto(
+                                    side.sideKey,
+                                    "DRAFT",
+                                    file
+                                  );
+                                }
+                              }}
+                            />
+                          </label>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                          <div className="flex items-center gap-3">
+                            <label className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-300">
+                              <input
+                                type="checkbox"
+                                checked={side.draft.isCaptain}
+                                onChange={(e) =>
+                                  side.setDraft((d) => ({
+                                    ...d,
+                                    isCaptain: e.target.checked,
+                                  }))
+                                }
+                              />
+                              C
+                            </label>
+                            <label className="inline-flex items-center gap-1 text-[11px] font-bold text-sky-300">
+                              <input
+                                type="checkbox"
+                                checked={side.draft.isViceCaptain}
+                                onChange={(e) =>
+                                  side.setDraft((d) => ({
+                                    ...d,
+                                    isViceCaptain: e.target.checked,
+                                  }))
+                                }
+                              />
+                              VC
+                            </label>
+                            <label className="inline-flex items-center gap-1 text-[11px] font-bold text-purple-300">
+                              <input
+                                type="checkbox"
+                                checked={side.draft.isWicketkeeper}
+                                onChange={(e) =>
+                                  side.setDraft((d) => ({
+                                    ...d,
+                                    isWicketkeeper: e.target.checked,
+                                  }))
+                                }
+                              />
+                              WK
+                            </label>
+                          </div>
+
+                          <button
+                            type="button"
+                            disabled={creatingPlayerSide === side.sideKey}
+                            onClick={() => handleCreateSquadPlayer(side.sideKey)}
+                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-3 py-1.5 text-[11px] font-black text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                            {creatingPlayerSide === side.sideKey
+                              ? "Saving..."
+                              : "Add & Save Player"}
+                          </button>
+                        </div>
+                      </div>
 
                       {/* Quick Bulk Paste */}
                       <div className="flex gap-2">
@@ -2277,9 +3515,182 @@ export function AdminMatchesDeskClient() {
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </button>
+
+                            <div className="flex w-full flex-wrap items-center gap-2">
+                              <input
+                                type="text"
+                                value={player.jerseyNumber ?? ""}
+                                placeholder="#"
+                                title="Jersey Number"
+                                onChange={(e) =>
+                                  side.setList((prev) =>
+                                    prev.map((p, i) =>
+                                      i === idx
+                                        ? {
+                                            ...p,
+                                            jerseyNumber: e.target.value,
+                                          }
+                                        : p
+                                    )
+                                  )
+                                }
+                                className="w-12 rounded-lg border border-slate-800/80 bg-slate-900 px-2 py-1 text-center text-[11px] text-slate-200 placeholder:text-slate-600"
+                              />
+                              <input
+                                type="text"
+                                value={player.avatarUrl ?? ""}
+                                placeholder="Optional avatar/photo URL..."
+                                onChange={(e) =>
+                                  side.setList((prev) =>
+                                    prev.map((p, i) =>
+                                      i === idx
+                                        ? { ...p, avatarUrl: e.target.value }
+                                        : p
+                                    )
+                                  )
+                                }
+                                className="min-w-[140px] flex-1 rounded-lg border border-slate-800/80 bg-slate-900 px-2.5 py-1 text-[11px] text-slate-300 placeholder:text-slate-600"
+                              />
+                              <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] font-bold text-sky-300 hover:border-sky-400">
+                                <Upload className="h-3 w-3" />
+                                <span>Photo</span>
+                                <input
+                                  type="file"
+                                  accept="image/*"
+                                  className="hidden"
+                                  onChange={(e) => {
+                                    const file = e.target.files?.[0];
+                                    if (file) {
+                                      void handleUploadMemberPhoto(
+                                        side.sideKey,
+                                        idx,
+                                        file
+                                      );
+                                    }
+                                  }}
+                                />
+                              </label>
+                            </div>
                           </div>
                         ))}
                       </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Support Staff Editor (Team A & Team B) */}
+              {selectedMatch && (
+                <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                  {(
+                    [
+                      {
+                        label: `${selectedMatch.teamAName} (${selectedMatch.teamACode}) Support Staff`,
+                        staffList: supportStaffA,
+                        setStaffList: setSupportStaffA,
+                      },
+                      {
+                        label: `${selectedMatch.teamBName} (${selectedMatch.teamBCode}) Support Staff`,
+                        staffList: supportStaffB,
+                        setStaffList: setSupportStaffB,
+                      },
+                    ] as const
+                  ).map((stSide) => (
+                    <div
+                      key={stSide.label}
+                      className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/75 p-4"
+                    >
+                      <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
+                        <h3 className="text-sm font-black text-amber-300">
+                          {stSide.label} ({stSide.staffList.length})
+                        </h3>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            stSide.setStaffList((prev) => [
+                              ...prev,
+                              { name: "", role: "Head Coach", avatarUrl: "" },
+                            ])
+                          }
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-[11px] font-bold text-slate-200 hover:border-amber-400"
+                        >
+                          <Plus className="h-3 w-3" />
+                          Add Staff
+                        </button>
+                      </div>
+
+                      {stSide.staffList.length === 0 ? (
+                        <p className="text-xs text-slate-500">
+                          No support staff added yet.
+                        </p>
+                      ) : (
+                        <div className="space-y-2">
+                          {stSide.staffList.map((member, si) => (
+                            <div
+                              key={`staff-${si}`}
+                              className="grid grid-cols-1 gap-2 rounded-xl border border-slate-800 bg-slate-950/75 p-2.5 sm:grid-cols-12 sm:items-center"
+                            >
+                              <input
+                                type="text"
+                                placeholder="Coach / Staff Name"
+                                value={member.name}
+                                onChange={(e) =>
+                                  stSide.setStaffList((prev) =>
+                                    prev.map((m, idx) =>
+                                      idx === si
+                                        ? { ...m, name: e.target.value }
+                                        : m
+                                    )
+                                  )
+                                }
+                                className="rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1 text-xs font-semibold text-white sm:col-span-4"
+                              />
+                              <input
+                                type="text"
+                                placeholder="Role (e.g. Head Coach)"
+                                value={member.role}
+                                onChange={(e) =>
+                                  stSide.setStaffList((prev) =>
+                                    prev.map((m, idx) =>
+                                      idx === si
+                                        ? { ...m, role: e.target.value }
+                                        : m
+                                    )
+                                  )
+                                }
+                                className="rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1 text-xs text-slate-200 sm:col-span-4"
+                              />
+                              <input
+                                type="text"
+                                placeholder="Avatar URL (optional)"
+                                value={member.avatarUrl ?? ""}
+                                onChange={(e) =>
+                                  stSide.setStaffList((prev) =>
+                                    prev.map((m, idx) =>
+                                      idx === si
+                                        ? { ...m, avatarUrl: e.target.value }
+                                        : m
+                                    )
+                                  )
+                                }
+                                className="rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1 text-xs text-slate-300 sm:col-span-3"
+                              />
+                              <button
+                                type="button"
+                                aria-label="Remove support staff"
+                                onClick={() =>
+                                  stSide.setStaffList((prev) =>
+                                    prev.filter((_, idx) => idx !== si)
+                                  )
+                                }
+                                className="flex items-center justify-center rounded-lg border border-slate-800 bg-slate-900 p-1.5 text-slate-400 hover:text-rose-300 sm:col-span-1"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>

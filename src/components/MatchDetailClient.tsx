@@ -21,6 +21,7 @@ import {
   computeBatterStrikeRate,
   computeBowlerEconomy,
   computeInningsRunRate,
+  formatDismissalLine,
   getMatchSeriesSlug,
   isIndiaCricketMatch,
   OFFICIAL_SEEDED_CRICKET_MATCHES,
@@ -34,6 +35,93 @@ import { TradeSpotlightBanner } from "@/components/TradeSpotlightBanner";
 
 type DetailTab = "summary" | "scorecard" | "squads";
 
+function ordinalInningsLabel(num: number): string {
+  if (num === 1) return "1st Inn";
+  if (num === 2) return "2nd Inn";
+  if (num === 3) return "3rd Inn";
+  return `${num}th Inn`;
+}
+
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "?";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+function PersonAvatar({
+  name,
+  avatarUrl,
+  accent = "emerald",
+}: {
+  name: string;
+  avatarUrl?: string;
+  accent?: "emerald" | "sky" | "slate";
+}) {
+  const [imgErr, setImgErr] = useState(false);
+  if (avatarUrl?.trim() && !imgErr) {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={avatarUrl.trim()}
+        alt={name}
+        onError={() => setImgErr(true)}
+        className="h-9 w-9 shrink-0 rounded-full border border-slate-700 bg-slate-900 object-cover"
+      />
+    );
+  }
+  const tone =
+    accent === "sky"
+      ? "border-sky-500/40 bg-sky-500/15 text-sky-200"
+      : accent === "slate"
+        ? "border-slate-700 bg-slate-800 text-slate-300"
+        : "border-emerald-500/40 bg-emerald-500/15 text-emerald-200";
+  return (
+    <div
+      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border text-[11px] font-black ${tone}`}
+    >
+      {getInitials(name)}
+    </div>
+  );
+}
+
+function resolveTeamSquadSplit(
+  members: MatchSquadMember[],
+  poolMembers?: MatchSquadMember[],
+  playingXIIds?: string[],
+  captainIdOrName?: string,
+  keeperIdOrName?: string
+) {
+  const basePool = poolMembers && poolMembers.length > 0 ? poolMembers : members;
+  const xiSet = new Set((playingXIIds ?? []).map((v) => v.trim()).filter(Boolean));
+  const cap = captainIdOrName?.trim() ?? "";
+  const wk = keeperIdOrName?.trim() ?? "";
+
+  const decorate = (p: MatchSquadMember, inXI: boolean): MatchSquadMember => ({
+    ...p,
+    isPlayingXI: inXI,
+    isCaptain: cap ? p.id === cap || p.name === cap : p.isCaptain,
+    isWicketkeeper: wk ? p.id === wk || p.name === wk : p.isWicketkeeper,
+  });
+
+  const playingXI: MatchSquadMember[] =
+    xiSet.size > 0
+      ? basePool
+          .filter((p) => xiSet.has(p.id) || xiSet.has(p.name))
+          .map((p) => decorate(p, true))
+      : basePool.filter((p) => p.isPlayingXI).map((p) => decorate(p, true));
+
+  const xiKeys = new Set(playingXI.flatMap((p) => [p.id, p.name]));
+  const bench: MatchSquadMember[] =
+    playingXI.length > 0
+      ? basePool
+          .filter((p) => !xiKeys.has(p.id) && !xiKeys.has(p.name))
+          .map((p) => decorate(p, false))
+      : basePool.map((p) => decorate(p, false));
+
+  return { basePool, playingXI, bench };
+}
+
 export function MatchDetailClient() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
@@ -45,6 +133,7 @@ export function MatchDetailClient() {
   const [tradeBanner, setTradeBanner] = useState<TradeBannerDoc | null>(null);
   const [nowMs, setNowMs] = useState<number | null>(null);
   const [activeTab, setActiveTab] = useState<DetailTab>("scorecard");
+  const [selectedInningsIdx, setSelectedInningsIdx] = useState<number>(0);
 
   useEffect(() => {
     const initTimer = window.setTimeout(() => setNowMs(Date.now()), 0);
@@ -108,129 +197,89 @@ export function MatchDetailClient() {
   const isCompleted = effectiveStatus === "COMPLETED";
   const isIndia = match ? isIndiaCricketMatch(match) : false;
 
-  const renderSquadCard = (
-    teamCode: string,
-    teamName: string,
-    members: MatchSquadMember[],
-    poolMembers?: MatchSquadMember[],
-    playingXIIds?: string[],
-    captainId?: string,
-    keeperId?: string
-  ) => {
-    const basePool =
-      poolMembers && poolMembers.length > 0 ? poolMembers : members;
-    const xiIdSet = new Set(playingXIIds ?? []);
-
-    const effectiveXI: MatchSquadMember[] =
-      xiIdSet.size > 0
-        ? basePool
-            .filter((p) => xiIdSet.has(p.id))
-            .map((p) => ({
-              ...p,
-              isPlayingXI: true,
-              isCaptain: captainId ? p.id === captainId : p.isCaptain,
-              isWicketkeeper: keeperId ? p.id === keeperId : p.isWicketkeeper,
-            }))
-        : basePool.filter((p) => p.isPlayingXI);
-
-    const benchMembers: MatchSquadMember[] =
-      effectiveXI.length > 0
-        ? basePool.filter(
-            (p) => !effectiveXI.some((xi) => xi.id === p.id)
-          )
-        : basePool;
-
-    if (!match?.squadDeclared || basePool.length === 0) {
-      return (
-        <div className="rounded-2xl border border-dashed border-slate-800 bg-slate-950/60 p-6 text-center">
-          <Users className="mx-auto h-6 w-6 text-slate-500" />
-          <div className="mt-2 text-sm font-bold text-white">{teamName}</div>
-          <p className="mt-1 text-xs text-slate-400">
-            Squad TBA — awaiting admin selection
-          </p>
-        </div>
-      );
-    }
-
-    const renderRow = (
-      player: MatchSquadMember,
-      idx: number,
-      showXiTag: boolean
-    ) => (
-      <div
-        key={player.id || `${teamCode}-${idx}`}
-        className="flex items-center justify-between gap-2 rounded-xl border border-slate-800/80 bg-slate-900/70 px-3 py-2 text-xs"
-      >
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="font-mono text-[10px] text-slate-500">
-            {idx + 1}.
-          </span>
-          <span className="truncate font-bold text-white">{player.name}</span>
-          {player.isCaptain && (
-            <span className="rounded border border-amber-400/60 bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-black text-amber-300">
-              C
-            </span>
-          )}
-          {player.isViceCaptain && (
-            <span className="rounded border border-sky-400/60 bg-sky-500/20 px-1.5 py-0.5 text-[9px] font-black text-sky-300">
-              VC
-            </span>
-          )}
-          {player.isWicketkeeper && (
-            <span className="rounded border border-purple-400/60 bg-purple-500/20 px-1.5 py-0.5 text-[9px] font-black text-purple-200">
-              WK
-            </span>
-          )}
-        </div>
-
-        <div className="flex shrink-0 items-center gap-1.5">
-          {showXiTag && (
-            <span className="rounded border border-emerald-500/35 bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-bold text-emerald-300">
-              XI
-            </span>
-          )}
-          <span className="text-[11px] text-slate-400">{player.role}</span>
-        </div>
-      </div>
+  const leadershipRoleByName = new Map<
+    string,
+    { isCaptain?: boolean; isWicketkeeper?: boolean }
+  >();
+  if (match) {
+    const splitA = resolveTeamSquadSplit(
+      match.teamASquad,
+      match.teamASquadPool,
+      match.playingXIA,
+      match.playingXICaptainA,
+      match.playingXIKeeperA
     );
+    const splitB = resolveTeamSquadSplit(
+      match.teamBSquad,
+      match.teamBSquadPool,
+      match.playingXIB,
+      match.playingXICaptainB,
+      match.playingXIKeeperB
+    );
+    for (const p of [...splitA.basePool, ...splitA.playingXI, ...splitB.basePool, ...splitB.playingXI]) {
+      const existing = leadershipRoleByName.get(p.name.toLowerCase());
+      leadershipRoleByName.set(p.name.toLowerCase(), {
+        isCaptain: Boolean(existing?.isCaptain || p.isCaptain),
+        isWicketkeeper: Boolean(existing?.isWicketkeeper || p.isWicketkeeper),
+      });
+    }
+  }
+
+  const renderSquadPlayerRow = (
+    player: MatchSquadMember,
+    idx: number,
+    alignRight: boolean,
+    accent: "emerald" | "sky"
+  ) => {
+    const tags = [
+      player.isCaptain ? "C" : "",
+      player.isViceCaptain ? "VC" : "",
+      player.isWicketkeeper ? "WK" : "",
+    ]
+      .filter(Boolean)
+      .join(", ");
 
     return (
-      <div className="rounded-2xl border border-slate-800 bg-slate-950/75 p-4">
-        <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
-          <div>
-            <h3 className="text-sm font-extrabold text-white">{teamName}</h3>
-            <p className="text-[11px] text-slate-400">
-              {teamCode} • {basePool.length} player
-              {basePool.length === 1 ? "" : "s"}
-              {effectiveXI.length > 0 ? ` (${effectiveXI.length} Playing XI)` : ""}
-            </p>
+      <div
+        key={player.id || `${idx}-${player.name}`}
+        className={`flex items-center justify-between gap-3 rounded-xl border px-3 py-2.5 text-xs transition ${
+          player.isSubstitute || player.roleBadge
+            ? "border-amber-500/35 bg-amber-500/10"
+            : "border-slate-800/80 bg-slate-900/75"
+        } ${alignRight ? "sm:flex-row-reverse sm:text-right" : ""}`}
+      >
+        <div
+          className={`flex min-w-0 items-center gap-2.5 ${
+            alignRight ? "sm:flex-row-reverse" : ""
+          }`}
+        >
+          <PersonAvatar
+            name={player.name}
+            avatarUrl={player.avatarUrl}
+            accent={accent}
+          />
+          <div className="min-w-0">
+            <div className="truncate font-bold text-white">
+              {player.name}
+              {tags ? (
+                <span className="ml-1 text-amber-300">({tags})</span>
+              ) : null}
+            </div>
+            <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400">
+              <span>{player.role}</span>
+              {player.roleBadge && (
+                <span className="rounded border border-amber-400/40 bg-amber-500/15 px-1.5 py-0 text-[9px] font-black uppercase text-amber-200">
+                  {player.roleBadge}
+                </span>
+              )}
+              {player.isSubstitute && (
+                <span className="rounded border border-rose-400/40 bg-rose-500/15 px-1.5 py-0 text-[9px] font-black uppercase text-rose-200">
+                  Sub
+                </span>
+              )}
+            </div>
           </div>
-          <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold uppercase text-emerald-300">
-            Declared
-          </span>
         </div>
-
-        {effectiveXI.length > 0 && (
-          <div className="mt-3">
-            <div className="mb-1.5 text-[10px] font-black uppercase tracking-wider text-emerald-300">
-              Playing XI
-            </div>
-            <div className="space-y-1.5">
-              {effectiveXI.map((player, idx) => renderRow(player, idx, true))}
-            </div>
-          </div>
-        )}
-
-        {benchMembers.length > 0 && (
-          <div className="mt-4">
-            <div className="mb-1.5 text-[10px] font-black uppercase tracking-wider text-slate-400">
-              {effectiveXI.length > 0 ? "Bench / Squad Pool" : "Full Squad"}
-            </div>
-            <div className="space-y-1.5">
-              {benchMembers.map((player, idx) => renderRow(player, idx, false))}
-            </div>
-          </div>
-        )}
       </div>
     );
   };
@@ -515,214 +564,708 @@ export function MatchDetailClient() {
                   .
                 </div>
               ) : (
-                match.innings.map((inn) => {
+                (() => {
+                  const safeIdx = Math.min(
+                    selectedInningsIdx,
+                    Math.max(0, match.innings.length - 1)
+                  );
+                  const inn = match.innings[safeIdx];
                   const rr = computeInningsRunRate(inn.runs, inn.overs);
+                  const ex = inn.extras;
+                  const extrasByes = ex?.byes ?? 0;
+                  const extrasLb = ex?.legByes ?? 0;
+                  const extrasW = ex?.wides ?? 0;
+                  const extrasNb = ex?.noBalls ?? 0;
+                  const extrasP = ex?.penalty ?? 0;
+                  const extrasTotal =
+                    ex?.total ??
+                    extrasByes + extrasLb + extrasW + extrasNb + extrasP;
+                  const hasFowList =
+                    Array.isArray(inn.fallOfWicketsList) &&
+                    inn.fallOfWicketsList.length > 0;
+                  const hasFowStrings =
+                    Array.isArray(inn.fallOfWickets) &&
+                    inn.fallOfWickets.length > 0;
+                  const hasPowerplays =
+                    Array.isArray(inn.powerplays) && inn.powerplays.length > 0;
+                  const hasPartnerships =
+                    Array.isArray(inn.partnerships) &&
+                    inn.partnerships.length > 0;
+
                   return (
-                    <div
-                      key={inn.id}
-                      className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/75 shadow-[0_8px_28px_rgba(0,0,0,0.4)]"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-950/80 px-4 py-3">
-                        <div>
-                          <h2 className="text-sm font-black text-white sm:text-base">
-                            {inn.battingTeamName || inn.battingTeamCode} — Innings{" "}
-                            {inn.inningsNumber}
-                          </h2>
-                          {inn.note && (
-                            <p className="text-[11px] font-semibold text-amber-300">
-                              {inn.note}
-                            </p>
-                          )}
-                        </div>
-                        <div className="text-right font-mono">
-                          <span className="text-base font-black text-emerald-300 sm:text-lg">
-                            {inn.runs}/{inn.wickets}
-                          </span>
-                          <span className="ml-2 text-xs text-slate-400">
-                            ({inn.overs} ov • RR {rr})
-                          </span>
+                    <div className="space-y-4">
+                      {/* Match Result Line + Innings Switcher Pills */}
+                      <div className="rounded-2xl border border-slate-800 bg-slate-900/75 p-3.5 sm:p-4">
+                        {(match.resultSummary || match.liveNote) && (
+                          <p
+                            className={`mb-2.5 text-xs font-extrabold ${
+                              isLive ? "text-rose-300" : "text-emerald-300"
+                            }`}
+                          >
+                            {match.resultSummary || match.liveNote}
+                          </p>
+                        )}
+                        <div className="flex flex-wrap gap-2">
+                          {match.innings.map((item, idx) => {
+                            const active = idx === safeIdx;
+                            return (
+                              <button
+                                key={item.id}
+                                type="button"
+                                onClick={() => setSelectedInningsIdx(idx)}
+                                className={`inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-extrabold transition ${
+                                  active
+                                    ? "border-emerald-500 bg-emerald-600 text-white shadow-[0_0_16px_rgba(16,185,129,0.28)]"
+                                    : "border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-500 hover:text-white"
+                                }`}
+                              >
+                                <span>
+                                  {item.battingTeamCode} (
+                                  {ordinalInningsLabel(item.inningsNumber)})
+                                </span>
+                                <span
+                                  className={`font-mono text-[11px] ${
+                                    active
+                                      ? "text-emerald-100"
+                                      : "text-slate-400"
+                                  }`}
+                                >
+                                  {item.runs}-{item.wickets}
+                                </span>
+                              </button>
+                            );
+                          })}
                         </div>
                       </div>
 
-                      <div className="space-y-5 p-4">
-                        {/* Batting Table */}
-                        <div>
-                          <h3 className="mb-2 text-[11px] font-black uppercase tracking-wider text-slate-400">
-                            Batting
-                          </h3>
-                          {inn.batting.length === 0 ? (
-                            <p className="text-xs text-slate-500">
-                              Batting snapshot not added for this innings yet.
-                            </p>
-                          ) : (
-                            <div className="overflow-x-auto">
-                              <table className="w-full min-w-[460px] text-left text-xs">
-                                <thead>
-                                  <tr className="border-b border-slate-800 text-[10px] uppercase tracking-wider text-slate-400">
-                                    <th className="pb-2 font-semibold">Batter</th>
-                                    <th className="pb-2 font-semibold">
-                                      Dismissal / Status
-                                    </th>
-                                    <th className="pb-2 text-right font-semibold">
-                                      R
-                                    </th>
-                                    <th className="pb-2 text-right font-semibold">
-                                      B
-                                    </th>
-                                    <th className="pb-2 text-right font-semibold">
-                                      4s
-                                    </th>
-                                    <th className="pb-2 text-right font-semibold">
-                                      6s
-                                    </th>
-                                    <th className="pb-2 text-right font-semibold">
-                                      SR
-                                    </th>
-                                  </tr>
-                                </thead>
-                                <tbody className="divide-y divide-slate-800/70">
-                                  {inn.batting.map((b) => (
-                                    <tr key={b.id}>
-                                      <td className="py-2 font-bold text-white">
-                                        {b.name}
-                                      </td>
-                                      <td className="py-2 text-slate-400">
-                                        {b.status}
-                                      </td>
-                                      <td className="py-2 text-right font-black tabular-nums text-emerald-300">
-                                        {b.runs}
-                                      </td>
-                                      <td className="py-2 text-right tabular-nums text-slate-300">
-                                        {b.balls}
-                                      </td>
-                                      <td className="py-2 text-right tabular-nums text-slate-300">
-                                        {b.fours}
-                                      </td>
-                                      <td className="py-2 text-right tabular-nums text-slate-300">
-                                        {b.sixes}
-                                      </td>
-                                      <td className="py-2 text-right tabular-nums text-slate-300">
-                                        {computeBatterStrikeRate(b.runs, b.balls)}
-                                      </td>
-                                    </tr>
-                                  ))}
-                                </tbody>
-                              </table>
-                            </div>
-                          )}
-                          {inn.fallOfWickets && inn.fallOfWickets.length > 0 && (
-                            <div className="mt-3 rounded-xl border border-slate-800/80 bg-slate-950/65 px-3 py-2">
-                              <div className="text-[10px] font-black uppercase tracking-wider text-slate-400">
-                                Fall of Wickets
-                              </div>
-                              <p className="mt-1 text-xs leading-relaxed text-slate-300">
-                                {inn.fallOfWickets.join(" • ")}
-                              </p>
-                            </div>
-                          )}
+                      {/* Innings Card */}
+                      <div className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/80 shadow-[0_10px_32px_rgba(0,0,0,0.45)]">
+                        {/* Solid Emerald Innings Header Bar */}
+                        <div className="flex flex-wrap items-center justify-between gap-2 bg-emerald-700 px-4 py-3 text-white">
+                          <h2 className="text-sm font-black sm:text-base">
+                            {inn.battingTeamName || inn.battingTeamCode}
+                          </h2>
+                          <div className="font-mono text-sm font-black sm:text-base">
+                            {inn.runs}-{inn.wickets}{" "}
+                            <span className="font-semibold text-emerald-100">
+                              ({inn.overs} Ov)
+                            </span>
+                          </div>
                         </div>
 
-                        {/* Bowling Table */}
-                        <div>
-                          <h3 className="mb-2 text-[11px] font-black uppercase tracking-wider text-slate-400">
-                            Bowling
-                          </h3>
-                          {inn.bowling.length === 0 ? (
-                            <p className="text-xs text-slate-500">
-                              Bowling snapshot not added for this innings yet.
-                            </p>
-                          ) : (
-                            <div className="overflow-x-auto">
-                              <table className="w-full min-w-[440px] text-left text-xs">
-                                <thead>
-                                  <tr className="border-b border-slate-800 text-[10px] uppercase tracking-wider text-slate-400">
-                                    <th className="pb-2 font-semibold">Bowler</th>
-                                    <th className="pb-2 text-right font-semibold">
-                                      O
-                                    </th>
-                                    <th className="pb-2 text-right font-semibold">
-                                      M
-                                    </th>
-                                    <th className="pb-2 text-right font-semibold">
-                                      R
-                                    </th>
-                                    <th className="pb-2 text-right font-semibold">
-                                      W
-                                    </th>
-                                    <th className="pb-2 text-right font-semibold">
-                                      Econ
-                                    </th>
-                                  </tr>
-                                </thead>
-                                <tbody className="divide-y divide-slate-800/70">
-                                  {inn.bowling.map((bw) => (
-                                    <tr key={bw.id}>
-                                      <td className="py-2 font-bold text-white">
-                                        {bw.name}
-                                      </td>
-                                      <td className="py-2 text-right tabular-nums text-slate-300">
-                                        {bw.overs}
-                                      </td>
-                                      <td className="py-2 text-right tabular-nums text-slate-300">
-                                        {bw.maidens}
-                                      </td>
-                                      <td className="py-2 text-right tabular-nums text-slate-300">
-                                        {bw.runs}
-                                      </td>
-                                      <td className="py-2 text-right font-black tabular-nums text-amber-300">
-                                        {bw.wickets}
-                                      </td>
-                                      <td className="py-2 text-right tabular-nums text-slate-300">
-                                        {computeBowlerEconomy(bw.runs, bw.overs)}
-                                      </td>
+                        <div className="space-y-6 p-4">
+                          {/* Batting Table */}
+                          <div>
+                            {inn.batting.length === 0 ? (
+                              <p className="text-xs text-slate-500">
+                                Batting snapshot not added for this innings yet.
+                              </p>
+                            ) : (
+                              <div className="overflow-x-auto">
+                                <table className="w-full min-w-[520px] text-left text-xs">
+                                  <thead>
+                                    <tr className="border-b border-slate-800 bg-slate-950/70 text-[10px] uppercase tracking-wider text-slate-400">
+                                      <th className="px-2 py-2.5 font-semibold">
+                                        Batter
+                                      </th>
+                                      <th className="px-2 py-2.5 text-right font-semibold">
+                                        R
+                                      </th>
+                                      <th className="px-2 py-2.5 text-right font-semibold">
+                                        B
+                                      </th>
+                                      <th className="px-2 py-2.5 text-right font-semibold">
+                                        4s
+                                      </th>
+                                      <th className="px-2 py-2.5 text-right font-semibold">
+                                        6s
+                                      </th>
+                                      <th className="px-2 py-2.5 text-right font-semibold">
+                                        SR
+                                      </th>
                                     </tr>
-                                  ))}
-                                </tbody>
-                              </table>
+                                  </thead>
+                                  <tbody className="divide-y divide-slate-800/70">
+                                    {inn.batting.map((b) => {
+                                      const roleMeta =
+                                        leadershipRoleByName.get(
+                                          b.name.trim().toLowerCase()
+                                        );
+                                      const tagParts = [
+                                        roleMeta?.isCaptain ? "c" : "",
+                                        roleMeta?.isWicketkeeper ? "wk" : "",
+                                      ]
+                                        .filter(Boolean)
+                                        .join(" & ");
+                                      const dismissalDisplay =
+                                        b.dismissalText?.trim() ||
+                                        formatDismissalLine(b);
+                                      return (
+                                        <tr
+                                          key={b.id}
+                                          className="hover:bg-slate-800/35"
+                                        >
+                                          <td className="px-2 py-2.5">
+                                            <div className="whitespace-nowrap font-bold text-sky-300">
+                                              {b.name}
+                                              {tagParts ? (
+                                                <span className="ml-1 text-[11px] font-semibold text-amber-300">
+                                                  ({tagParts})
+                                                </span>
+                                              ) : null}
+                                            </div>
+                                            <div className="mt-0.5 text-[11px] text-slate-400">
+                                              {dismissalDisplay}
+                                            </div>
+                                          </td>
+                                          <td className="px-2 py-2.5 text-right font-black tabular-nums text-white">
+                                            {b.runs}
+                                          </td>
+                                          <td className="px-2 py-2.5 text-right tabular-nums text-slate-300">
+                                            {b.balls}
+                                          </td>
+                                          <td className="px-2 py-2.5 text-right tabular-nums text-slate-300">
+                                            {b.fours}
+                                          </td>
+                                          <td className="px-2 py-2.5 text-right tabular-nums text-slate-300">
+                                            {b.sixes}
+                                          </td>
+                                          <td className="px-2 py-2.5 text-right tabular-nums text-slate-300">
+                                            {computeBatterStrikeRate(
+                                              b.runs,
+                                              b.balls
+                                            )}
+                                          </td>
+                                        </tr>
+                                      );
+                                    })}
+                                  </tbody>
+                                </table>
+                              </div>
+                            )}
+
+                            {/* Summary Rows: Extras, Total, Did not Bat */}
+                            <div className="mt-2 divide-y divide-slate-800/80 rounded-xl border border-slate-800/80 bg-slate-950/70 px-3 text-xs">
+                              {ex && (
+                                <div className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+                                  <span className="font-bold text-slate-300">
+                                    Extras
+                                  </span>
+                                  <span className="font-mono text-slate-200">
+                                    <strong className="text-white">
+                                      {extrasTotal}
+                                    </strong>{" "}
+                                    <span className="text-slate-400">
+                                      (b {extrasByes}, lb {extrasLb}, w{" "}
+                                      {extrasW}, nb {extrasNb}, p {extrasP})
+                                    </span>
+                                  </span>
+                                </div>
+                              )}
+                              <div className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+                                <span className="font-bold text-slate-200">
+                                  Total
+                                </span>
+                                <span className="font-mono text-slate-200">
+                                  <strong className="text-emerald-300">
+                                    {inn.runs}-{inn.wickets}
+                                  </strong>{" "}
+                                  <span className="text-slate-400">
+                                    ({inn.overs} Overs, RR: {rr})
+                                  </span>
+                                </span>
+                              </div>
+                              {inn.didNotBat && inn.didNotBat.length > 0 && (
+                                <div className="flex flex-wrap items-baseline justify-between gap-2 py-2.5">
+                                  <span className="font-bold text-slate-300">
+                                    Did not Bat
+                                  </span>
+                                  <span className="text-sky-300">
+                                    {inn.didNotBat.join(", ")}
+                                  </span>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Bowling Table */}
+                          <div>
+                            <h3 className="mb-2 text-[11px] font-black uppercase tracking-wider text-slate-400">
+                              Bowling
+                            </h3>
+                            {inn.bowling.length === 0 ? (
+                              <p className="text-xs text-slate-500">
+                                Bowling snapshot not added for this innings yet.
+                              </p>
+                            ) : (
+                              <div className="overflow-x-auto">
+                                <table className="w-full min-w-[520px] text-left text-xs">
+                                  <thead>
+                                    <tr className="border-b border-slate-800 bg-slate-950/70 text-[10px] uppercase tracking-wider text-slate-400">
+                                      <th className="px-2 py-2.5 font-semibold">
+                                        Bowler
+                                      </th>
+                                      <th className="px-2 py-2.5 text-right font-semibold">
+                                        O
+                                      </th>
+                                      <th className="px-2 py-2.5 text-right font-semibold">
+                                        M
+                                      </th>
+                                      <th className="px-2 py-2.5 text-right font-semibold">
+                                        R
+                                      </th>
+                                      <th className="px-2 py-2.5 text-right font-semibold">
+                                        W
+                                      </th>
+                                      <th className="px-2 py-2.5 text-right font-semibold">
+                                        NB
+                                      </th>
+                                      <th className="px-2 py-2.5 text-right font-semibold">
+                                        WD
+                                      </th>
+                                      <th className="px-2 py-2.5 text-right font-semibold">
+                                        ECO
+                                      </th>
+                                    </tr>
+                                  </thead>
+                                  <tbody className="divide-y divide-slate-800/70">
+                                    {inn.bowling.map((bw) => (
+                                      <tr
+                                        key={bw.id}
+                                        className="hover:bg-slate-800/35"
+                                      >
+                                        <td className="whitespace-nowrap px-2 py-2.5 font-bold text-sky-300">
+                                          {bw.name}
+                                        </td>
+                                        <td className="px-2 py-2.5 text-right tabular-nums text-slate-300">
+                                          {bw.overs}
+                                        </td>
+                                        <td className="px-2 py-2.5 text-right tabular-nums text-slate-300">
+                                          {bw.maidens}
+                                        </td>
+                                        <td className="px-2 py-2.5 text-right tabular-nums text-slate-300">
+                                          {bw.runs}
+                                        </td>
+                                        <td className="px-2 py-2.5 text-right font-black tabular-nums text-amber-300">
+                                          {bw.wickets}
+                                        </td>
+                                        <td className="px-2 py-2.5 text-right tabular-nums text-slate-300">
+                                          {bw.noBalls ?? 0}
+                                        </td>
+                                        <td className="px-2 py-2.5 text-right tabular-nums text-slate-300">
+                                          {bw.wides ?? 0}
+                                        </td>
+                                        <td className="px-2 py-2.5 text-right tabular-nums text-slate-300">
+                                          {computeBowlerEconomy(
+                                            bw.runs,
+                                            bw.overs
+                                          )}
+                                        </td>
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Fall of Wickets */}
+                          {(hasFowList || hasFowStrings) && (
+                            <div>
+                              <h3 className="mb-2 text-[11px] font-black uppercase tracking-wider text-slate-400">
+                                Fall of Wickets
+                              </h3>
+                              {hasFowList ? (
+                                <div className="overflow-x-auto rounded-xl border border-slate-800/80 bg-slate-950/65">
+                                  <table className="w-full min-w-[360px] text-left text-xs">
+                                    <thead>
+                                      <tr className="border-b border-slate-800 text-[10px] uppercase tracking-wider text-slate-400">
+                                        <th className="px-3 py-2 font-semibold">
+                                          Player
+                                        </th>
+                                        <th className="px-3 py-2 text-right font-semibold">
+                                          Score
+                                        </th>
+                                        <th className="px-3 py-2 text-right font-semibold">
+                                          Over
+                                        </th>
+                                      </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-slate-800/70">
+                                      {inn.fallOfWicketsList!.map((fow, idx) => (
+                                        <tr key={`${fow.player}-${idx}`}>
+                                          <td className="px-3 py-2 font-bold text-sky-300">
+                                            {fow.player}
+                                          </td>
+                                          <td className="px-3 py-2 text-right font-mono font-bold text-white">
+                                            {fow.score}
+                                          </td>
+                                          <td className="px-3 py-2 text-right font-mono text-slate-300">
+                                            {fow.over}
+                                          </td>
+                                        </tr>
+                                      ))}
+                                    </tbody>
+                                  </table>
+                                </div>
+                              ) : (
+                                <div className="rounded-xl border border-slate-800/80 bg-slate-950/65 px-3 py-2.5 text-xs leading-relaxed text-slate-300">
+                                  {inn.fallOfWickets!.join(" • ")}
+                                </div>
+                              )}
                             </div>
                           )}
-                          {inn.fallOfWickets && inn.fallOfWickets.length > 0 && (
-                            <div className="mt-3 rounded-xl border border-slate-800/80 bg-slate-950/65 px-3 py-2">
-                              <div className="text-[10px] font-black uppercase tracking-wider text-slate-400">
-                                Fall of Wickets
+
+                          {/* Powerplays */}
+                          {hasPowerplays && (
+                            <div>
+                              <h3 className="mb-2 text-[11px] font-black uppercase tracking-wider text-slate-400">
+                                Powerplays
+                              </h3>
+                              <div className="overflow-x-auto rounded-xl border border-slate-800/80 bg-slate-950/65">
+                                <table className="w-full min-w-[320px] text-left text-xs">
+                                  <thead>
+                                    <tr className="border-b border-slate-800 text-[10px] uppercase tracking-wider text-slate-400">
+                                      <th className="px-3 py-2 font-semibold">
+                                        Powerplays
+                                      </th>
+                                      <th className="px-3 py-2 text-center font-semibold">
+                                        Overs
+                                      </th>
+                                      <th className="px-3 py-2 text-right font-semibold">
+                                        Runs
+                                      </th>
+                                    </tr>
+                                  </thead>
+                                  <tbody className="divide-y divide-slate-800/70">
+                                    {inn.powerplays!.map((pp, idx) => (
+                                      <tr key={`${pp.label}-${idx}`}>
+                                        <td className="px-3 py-2 font-bold text-white">
+                                          {pp.label}
+                                        </td>
+                                        <td className="px-3 py-2 text-center font-mono text-slate-300">
+                                          {pp.overs}
+                                        </td>
+                                        <td className="px-3 py-2 text-right font-mono font-bold text-emerald-300">
+                                          {pp.runs}
+                                        </td>
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
                               </div>
-                              <p className="mt-1 text-xs leading-relaxed text-slate-300">
-                                {inn.fallOfWickets.join(" • ")}
-                              </p>
+                            </div>
+                          )}
+
+                          {/* Partnerships */}
+                          {hasPartnerships && (
+                            <div>
+                              <h3 className="mb-2 text-[11px] font-black uppercase tracking-wider text-slate-400">
+                                Partnerships
+                              </h3>
+                              <div className="overflow-x-auto rounded-xl border border-slate-800/80 bg-slate-950/65">
+                                <table className="w-full min-w-[500px] text-xs">
+                                  <thead>
+                                    <tr className="border-b border-slate-800 text-[10px] uppercase tracking-wider text-slate-400">
+                                      <th className="px-3 py-2 text-left font-semibold">
+                                        Batter 1
+                                      </th>
+                                      <th className="px-3 py-2 text-center font-semibold">
+                                        Partnership
+                                      </th>
+                                      <th className="px-3 py-2 text-right font-semibold">
+                                        Batter 2
+                                      </th>
+                                    </tr>
+                                  </thead>
+                                  <tbody className="divide-y divide-slate-800/70">
+                                    {inn.partnerships!.map((pt, idx) => {
+                                      const denom = Math.max(
+                                        1,
+                                        pt.batter1Runs + pt.batter2Runs
+                                      );
+                                      const leftPct = Math.round(
+                                        (pt.batter1Runs / denom) * 100
+                                      );
+                                      return (
+                                        <tr
+                                          key={`${pt.batter1Name}-${pt.batter2Name}-${idx}`}
+                                        >
+                                          <td className="px-3 py-2.5 text-left">
+                                            <div className="font-bold text-sky-300">
+                                              {pt.batter1Name}
+                                            </div>
+                                            <div className="font-mono text-[11px] text-slate-300">
+                                              {pt.batter1Runs}({pt.batter1Balls})
+                                            </div>
+                                          </td>
+                                          <td className="px-3 py-2.5 text-center">
+                                            <div className="font-mono font-extrabold text-white">
+                                              {pt.totalRuns}({pt.totalBalls})
+                                            </div>
+                                            <div className="mx-auto mt-1 flex h-1.5 w-28 overflow-hidden rounded-full bg-slate-800">
+                                              <div
+                                                className="bg-emerald-500"
+                                                style={{
+                                                  width: `${leftPct}%`,
+                                                }}
+                                              />
+                                              <div
+                                                className="bg-sky-500"
+                                                style={{
+                                                  width: `${100 - leftPct}%`,
+                                                }}
+                                              />
+                                            </div>
+                                          </td>
+                                          <td className="px-3 py-2.5 text-right">
+                                            <div className="font-bold text-sky-300">
+                                              {pt.batter2Name}
+                                            </div>
+                                            <div className="font-mono text-[11px] text-slate-300">
+                                              {pt.batter2Runs}({pt.batter2Balls})
+                                            </div>
+                                          </td>
+                                        </tr>
+                                      );
+                                    })}
+                                  </tbody>
+                                </table>
+                              </div>
                             </div>
                           )}
                         </div>
                       </div>
                     </div>
                   );
-                })
+                })()
               )}
             </section>
           )}
 
           {/* TAB: SQUADS */}
-          {activeTab === "squads" && (
-            <section className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              {renderSquadCard(
-                match.teamACode,
-                match.teamAName,
+          {activeTab === "squads" &&
+            (() => {
+              const splitA = resolveTeamSquadSplit(
                 match.teamASquad,
                 match.teamASquadPool,
                 match.playingXIA,
                 match.playingXICaptainA,
                 match.playingXIKeeperA
-              )}
-              {renderSquadCard(
-                match.teamBCode,
-                match.teamBName,
+              );
+              const splitB = resolveTeamSquadSplit(
                 match.teamBSquad,
                 match.teamBSquadPool,
                 match.playingXIB,
                 match.playingXICaptainB,
                 match.playingXIKeeperB
-              )}
-            </section>
-          )}
+              );
+
+              if (
+                !match.squadDeclared ||
+                (splitA.basePool.length === 0 && splitB.basePool.length === 0)
+              ) {
+                return (
+                  <div className="rounded-2xl border border-dashed border-slate-800 bg-slate-950/60 p-8 text-center">
+                    <Users className="mx-auto h-7 w-7 text-slate-500" />
+                    <div className="mt-2 text-sm font-bold text-white">
+                      {match.teamAName} vs {match.teamBName}
+                    </div>
+                    <p className="mt-1 text-xs text-slate-400">
+                      Squad TBA — awaiting admin selection
+                    </p>
+                  </div>
+                );
+              }
+
+              const staffA = match.supportStaffA ?? [];
+              const staffB = match.supportStaffB ?? [];
+              const hasSupportStaff = staffA.length > 0 || staffB.length > 0;
+              const maxXiLen = Math.max(
+                splitA.playingXI.length,
+                splitB.playingXI.length
+              );
+              const maxBenchLen = Math.max(
+                splitA.bench.length,
+                splitB.bench.length
+              );
+
+              return (
+                <section className="space-y-5">
+                  {/* Soft Mint / Emerald Header Strip */}
+                  <div className="flex items-center justify-between rounded-2xl border border-emerald-500/30 bg-emerald-950/45 px-4 py-3">
+                    <div className="flex items-center gap-2.5">
+                      <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-sky-400/50 bg-sky-500/20 text-[11px] font-black text-sky-100">
+                        {match.teamACode}
+                      </span>
+                      <div>
+                        <div className="text-sm font-black text-white">
+                          {match.teamAName}
+                        </div>
+                        <div className="text-[10px] font-semibold text-emerald-300">
+                          {splitA.playingXI.length > 0
+                            ? `${splitA.playingXI.length} Playing XI`
+                            : `${splitA.basePool.length} Squad`}
+                        </div>
+                      </div>
+                    </div>
+
+                    <span className="rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-emerald-200">
+                      Squads
+                    </span>
+
+                    <div className="flex items-center gap-2.5 text-right">
+                      <div>
+                        <div className="text-sm font-black text-white">
+                          {match.teamBName}
+                        </div>
+                        <div className="text-[10px] font-semibold text-emerald-300">
+                          {splitB.playingXI.length > 0
+                            ? `${splitB.playingXI.length} Playing XI`
+                            : splitB.basePool.length > 0
+                              ? `${splitB.basePool.length} Squad`
+                              : "TBA"}
+                        </div>
+                      </div>
+                      <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-amber-400/50 bg-amber-500/20 text-[11px] font-black text-amber-100">
+                        {match.teamBCode}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Playing XI (2-column grid) */}
+                  {maxXiLen > 0 && (
+                    <div>
+                      <h3 className="mb-3 text-center text-xs font-black uppercase tracking-wider text-emerald-300">
+                        Playing XI
+                      </h3>
+                      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                        <div className="space-y-2">
+                          {splitA.playingXI.length === 0 ? (
+                            <p className="rounded-xl border border-dashed border-slate-800 p-4 text-center text-xs text-slate-500">
+                              {match.teamACode} Playing XI TBA
+                            </p>
+                          ) : (
+                            splitA.playingXI.map((player, idx) =>
+                              renderSquadPlayerRow(player, idx, false, "sky")
+                            )
+                          )}
+                        </div>
+                        <div className="space-y-2">
+                          {splitB.playingXI.length === 0 ? (
+                            <p className="rounded-xl border border-dashed border-slate-800 p-4 text-center text-xs text-slate-500">
+                              {match.teamBCode} Playing XI TBA
+                            </p>
+                          ) : (
+                            splitB.playingXI.map((player, idx) =>
+                              renderSquadPlayerRow(
+                                player,
+                                idx,
+                                true,
+                                "emerald"
+                              )
+                            )
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Bench Section (2-column grid) */}
+                  {maxBenchLen > 0 && (
+                    <div>
+                      <h3 className="mb-3 text-center text-xs font-black uppercase tracking-wider text-slate-400">
+                        {maxXiLen > 0 ? "Bench" : "Declared Squad"}
+                      </h3>
+                      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                        <div className="space-y-2">
+                          {splitA.bench.length === 0 ? (
+                            <p className="rounded-xl border border-dashed border-slate-800 p-4 text-center text-xs text-slate-500">
+                              No bench players listed for {match.teamACode}
+                            </p>
+                          ) : (
+                            splitA.bench.map((player, idx) =>
+                              renderSquadPlayerRow(player, idx, false, "sky")
+                            )
+                          )}
+                        </div>
+                        <div className="space-y-2">
+                          {splitB.bench.length === 0 ? (
+                            <p className="rounded-xl border border-dashed border-slate-800 p-4 text-center text-xs text-slate-500">
+                              {match.teamBCode} squad TBA
+                            </p>
+                          ) : (
+                            splitB.bench.map((player, idx) =>
+                              renderSquadPlayerRow(
+                                player,
+                                idx,
+                                true,
+                                "emerald"
+                              )
+                            )
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Support Staff Section */}
+                  {hasSupportStaff && (
+                    <div>
+                      <h3 className="mb-3 text-center text-xs font-black uppercase tracking-wider text-amber-300">
+                        Support Staff
+                      </h3>
+                      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                        <div className="space-y-2">
+                          {staffA.map((s, idx) => (
+                            <div
+                              key={`sa-${idx}-${s.name}`}
+                              className="flex items-center gap-3 rounded-xl border border-slate-800 bg-slate-900/75 px-3 py-2.5 text-xs"
+                            >
+                              <PersonAvatar
+                                name={s.name || s.role}
+                                avatarUrl={s.avatarUrl}
+                                accent="slate"
+                              />
+                              <div className="min-w-0">
+                                <div className="truncate font-bold text-white">
+                                  {s.name || "TBA"}
+                                </div>
+                                <div className="text-[11px] text-slate-400">
+                                  {s.role}
+                                </div>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                        <div className="space-y-2">
+                          {staffB.map((s, idx) => (
+                            <div
+                              key={`sb-${idx}-${s.name}`}
+                              className="flex items-center gap-3 rounded-xl border border-slate-800 bg-slate-900/75 px-3 py-2.5 text-xs sm:flex-row-reverse sm:text-right"
+                            >
+                              <PersonAvatar
+                                name={s.name || s.role}
+                                avatarUrl={s.avatarUrl}
+                                accent="slate"
+                              />
+                              <div className="min-w-0">
+                                <div className="truncate font-bold text-white">
+                                  {s.name || "TBA"}
+                                </div>
+                                <div className="text-[11px] text-slate-400">
+                                  {s.role}
+                                </div>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </section>
+              );
+            })()}
         </div>
       )}
     </div>
