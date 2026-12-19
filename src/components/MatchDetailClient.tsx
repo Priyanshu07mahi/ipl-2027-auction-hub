@@ -44,6 +44,7 @@ import {
   deriveInningsExtrasTotal,
   derivePartnershipsFromInnings,
   derivePowerplaysFromInnings,
+  enrichMatchesWithSeriesMediaAndDefaults,
   formatDismissalDisplay,
   formatFielderDismissalLabel,
   formatPowerplayOversRange,
@@ -1784,14 +1785,21 @@ export function MatchDetailClient() {
       query(collection(db, "cricket_matches"), orderBy("startTimeMs", "asc")),
       (snap) => {
         if (snap.docs.length > 0) {
-          setSeriesMatches(
+          const enriched = enrichMatchesWithSeriesMediaAndDefaults(
             snap.docs.map((d) => ({
               ...(d.data() as CricketMatchDoc),
               id: d.id,
             }))
           );
+          setSeriesMatches(enriched);
+          const matched = enriched.find((m) => m.id === matchId);
+          if (matched) setMatch(matched);
         } else {
-          setSeriesMatches(OFFICIAL_SEEDED_CRICKET_MATCHES);
+          setSeriesMatches(
+            enrichMatchesWithSeriesMediaAndDefaults(
+              OFFICIAL_SEEDED_CRICKET_MATCHES
+            )
+          );
         }
       },
       () => {

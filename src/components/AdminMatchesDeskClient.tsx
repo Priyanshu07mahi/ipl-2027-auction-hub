@@ -62,6 +62,7 @@ import {
   deriveInningsExtrasTotal,
   derivePartnershipsFromInnings,
   derivePowerplaysFromInnings,
+  enrichMatchesWithSeriesMediaAndDefaults,
   forceRefreshMatchSquadPreset,
   forceReseedSl2026Matches,
   formatDismissalDisplay,
@@ -662,7 +663,7 @@ export function AdminMatchesDeskClient() {
         ...(d.data() as CricketMatchDoc),
         id: d.id,
       }));
-      setMatches(list);
+      setMatches(enrichMatchesWithSeriesMediaAndDefaults(list));
     });
     return () => unsub();
   }, []);

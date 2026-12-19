@@ -470,6 +470,195 @@ export function buildMatchPlayerAvatarLookup(
   return { resolve, findMentioned, entries };
 }
 
+export interface CanonicalSeriesMediaMaps {
+  playerPhotoByName: Map<string, string>;
+  teamLogoByCode: Map<string, string>;
+  resolvePlayerPhoto: (name?: string) => string | undefined;
+  resolveTeamLogo: (code?: string) => string | undefined;
+}
+
+/**
+ * Build canonical player-photo and team-logo maps from all matches, prioritizing
+ * the 3rd ODI (sl-ind-2026-odi-3) and most recently updated fixtures so photos
+ * and logos propagate cleanly to earlier ODIs and T20Is without overwriting custom per-match media.
+ */
+export function buildCanonicalSeriesMediaMaps(
+  matches: CricketMatchDoc[]
+): CanonicalSeriesMediaMaps {
+  const playerPhotoByName = new Map<string, string>();
+  const teamLogoByCode = new Map<string, string>();
+  const entries: Array<{ name: string; avatarUrl: string }> = [];
+
+  const prioritized = [...matches].sort((a, b) => {
+    const aOdi3 =
+      a.id === "sl-ind-2026-odi-3" ||
+      (getMatchSeriesSlug(a) === "sl-in-ind-2026" &&
+        a.format === "ODI" &&
+        /3rd/i.test(a.matchTitle))
+        ? 1
+        : 0;
+    const bOdi3 =
+      b.id === "sl-ind-2026-odi-3" ||
+      (getMatchSeriesSlug(b) === "sl-in-ind-2026" &&
+        b.format === "ODI" &&
+        /3rd/i.test(b.matchTitle))
+        ? 1
+        : 0;
+    if (aOdi3 !== bOdi3) return bOdi3 - aOdi3;
+    return (b.updatedAt || 0) - (a.updatedAt || 0);
+  });
+
+  for (const m of prioritized) {
+    const codeA = (m.teamACode ?? "").trim().toUpperCase();
+    const codeB = (m.teamBCode ?? "").trim().toUpperCase();
+    if (codeA && m.teamALogoUrl?.trim() && !teamLogoByCode.has(codeA)) {
+      teamLogoByCode.set(codeA, m.teamALogoUrl.trim());
+    }
+    if (codeB && m.teamBLogoUrl?.trim() && !teamLogoByCode.has(codeB)) {
+      teamLogoByCode.set(codeB, m.teamBLogoUrl.trim());
+    }
+
+    const squads = [
+      ...(m.teamASquadPool ?? []),
+      ...(m.teamASquad ?? []),
+      ...(m.teamBSquadPool ?? []),
+      ...(m.teamBSquad ?? []),
+    ];
+    for (const p of squads) {
+      const name = p.name?.trim();
+      const url = p.avatarUrl?.trim();
+      if (!name || !url) continue;
+      const lower = name.toLowerCase();
+      if (!playerPhotoByName.has(lower)) {
+        playerPhotoByName.set(lower, url);
+        entries.push({ name, avatarUrl: url });
+      }
+    }
+  }
+
+  const resolvePlayerPhoto = (name?: string): string | undefined => {
+    const clean = (name ?? "").trim();
+    if (!clean) return undefined;
+    const exact = playerPhotoByName.get(clean.toLowerCase());
+    if (exact) return exact;
+    return entries.find((e) => isSameCricketer(e.name, clean))?.avatarUrl;
+  };
+
+  const resolveTeamLogo = (code?: string): string | undefined => {
+    const clean = (code ?? "").trim().toUpperCase();
+    if (!clean) return undefined;
+    return teamLogoByCode.get(clean);
+  };
+
+  return {
+    playerPhotoByName,
+    teamLogoByCode,
+    resolvePlayerPhoto,
+    resolveTeamLogo,
+  };
+}
+
+function applyPhotosToSquad(
+  squad: MatchSquadMember[] | undefined,
+  resolvePlayerPhoto: (name?: string) => string | undefined
+): MatchSquadMember[] {
+  if (!squad || squad.length === 0) return [];
+  return squad.map((p) => {
+    if (p.avatarUrl?.trim()) return p;
+    const propagated = resolvePlayerPhoto(p.name);
+    return propagated ? { ...p, avatarUrl: propagated } : p;
+  });
+}
+
+/**
+ * Normalize IND vs SL 2026 ODI series grouping (ensuring 3rd ODI is always present
+ * under ODI SERIES with seriesLength = 3) and propagate missing player photos and
+ * team logos from the canonical series maps without overwriting custom per-match media.
+ */
+export function enrichMatchesWithSeriesMediaAndDefaults(
+  rawMatches: CricketMatchDoc[]
+): CricketMatchDoc[] {
+  const list = [...rawMatches];
+  const hasSlIndOdi1Or2 = list.some(
+    (m) =>
+      getMatchSeriesSlug(m) === "sl-in-ind-2026" &&
+      (m.format ?? "").toUpperCase() === "ODI"
+  );
+  const hasSlIndOdi3 = list.some(
+    (m) =>
+      m.id === "sl-ind-2026-odi-3" ||
+      (getMatchSeriesSlug(m) === "sl-in-ind-2026" &&
+        (m.format ?? "").toUpperCase() === "ODI" &&
+        /3rd/i.test(m.matchTitle))
+  );
+
+  if (hasSlIndOdi1Or2 && !hasSlIndOdi3) {
+    const seedOdi3 = OFFICIAL_SEEDED_CRICKET_MATCHES.find(
+      (m) => m.id === "sl-ind-2026-odi-3"
+    );
+    if (seedOdi3) {
+      list.push(seedOdi3);
+    }
+  }
+
+  const media = buildCanonicalSeriesMediaMaps(list);
+
+  return list.map((m) => {
+    const slug = getMatchSeriesSlug(m);
+    const fmt = (m.format ?? "").toUpperCase();
+    const isSlIndOdi = slug === "sl-in-ind-2026" && fmt === "ODI";
+
+    let matchNumber = m.matchNumber;
+    let seriesLength = m.seriesLength;
+    let isSeriesFinale = m.isSeriesFinale;
+    if (isSlIndOdi) {
+      seriesLength = 3;
+      if (/1st/i.test(m.matchTitle) || m.id === "sl-ind-2026-odi-1") {
+        matchNumber = 1;
+        isSeriesFinale = false;
+      } else if (/2nd/i.test(m.matchTitle) || m.id === "sl-ind-2026-odi-2") {
+        matchNumber = 2;
+        isSeriesFinale = false;
+      } else if (/3rd/i.test(m.matchTitle) || m.id === "sl-ind-2026-odi-3") {
+        matchNumber = 3;
+        isSeriesFinale = true;
+      }
+    }
+
+    const teamALogoUrl =
+      m.teamALogoUrl?.trim() || media.resolveTeamLogo(m.teamACode);
+    const teamBLogoUrl =
+      m.teamBLogoUrl?.trim() || media.resolveTeamLogo(m.teamBCode);
+
+    return {
+      ...m,
+      ...(typeof matchNumber === "number" ? { matchNumber } : {}),
+      ...(typeof seriesLength === "number" ? { seriesLength } : {}),
+      ...(typeof isSeriesFinale === "boolean" ? { isSeriesFinale } : {}),
+      ...(teamALogoUrl ? { teamALogoUrl } : {}),
+      ...(teamBLogoUrl ? { teamBLogoUrl } : {}),
+      teamASquad: applyPhotosToSquad(m.teamASquad, media.resolvePlayerPhoto),
+      teamBSquad: applyPhotosToSquad(m.teamBSquad, media.resolvePlayerPhoto),
+      ...(m.teamASquadPool
+        ? {
+            teamASquadPool: applyPhotosToSquad(
+              m.teamASquadPool,
+              media.resolvePlayerPhoto
+            ),
+          }
+        : {}),
+      ...(m.teamBSquadPool
+        ? {
+            teamBSquadPool: applyPhotosToSquad(
+              m.teamBSquadPool,
+              media.resolvePlayerPhoto
+            ),
+          }
+        : {}),
+    };
+  });
+}
+
 export function formatFielderDismissalLabel(
   fielderName: string,
   isSubstitute?: boolean
@@ -3024,7 +3213,8 @@ export const OFFICIAL_SEEDED_CRICKET_MATCHES: CricketMatchDoc[] = [
     teamBName: "Sri Lanka",
     venue: "Narendra Modi Stadium, Ahmedabad",
     startTimeIsoInput: "2026-12-19T14:00:00+05:30",
-    status: "UPCOMING",
+    status: "COMPLETED",
+    resultSummary: "India won by 9 wickets",
     matchNumber: 3,
     seriesLength: 3,
     isSeriesFinale: true,
@@ -3210,6 +3400,28 @@ export const OFFICIAL_SEEDED_CRICKET_MATCHES: CricketMatchDoc[] = [
           bat("o3-s6", "Charith Asalanka", "not out", 87, 61, 8, 3),
           bat("o3-s7", "Dasun Shanaka", "not out", 6, 3, 1, 0),
         ],
+        bowling: [],
+      },
+      {
+        id: "sl-ind-odi3-inn2",
+        inningsNumber: 2,
+        battingTeamCode: "IND",
+        battingTeamName: "India",
+        runs: 314,
+        wickets: 1,
+        overs: "47.2",
+        note: "Target 312",
+        extras: {
+          byes: 0,
+          legByes: 0,
+          wides: 0,
+          noBalls: 0,
+          penalty: 0,
+          total: 0,
+        },
+        fallOfWickets: [],
+        fallOfWicketsList: [],
+        batting: [],
         bowling: [],
       },
     ],

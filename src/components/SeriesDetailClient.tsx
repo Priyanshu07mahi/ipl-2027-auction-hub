@@ -16,6 +16,7 @@ import {
 import { collection, onSnapshot, orderBy, query } from "firebase/firestore";
 import { db, isFirebaseConfigured } from "@/lib/firebase";
 import {
+  enrichMatchesWithSeriesMediaAndDefaults,
   getMatchSeriesSlug,
   INDIA_ODI_SQUAD_TEMPLATE,
   INDIA_T20I_SQUAD_TEMPLATE,
@@ -152,11 +153,12 @@ export function SeriesDetailClient() {
   }, [configured]);
 
   const effectiveMatches = useMemo(() => {
-    if (!configured) return OFFICIAL_SEEDED_CRICKET_MATCHES;
-    if (hasLoadedMatches && firestoreMatches.length === 0) {
-      return OFFICIAL_SEEDED_CRICKET_MATCHES;
-    }
-    return firestoreMatches;
+    const raw = !configured
+      ? OFFICIAL_SEEDED_CRICKET_MATCHES
+      : hasLoadedMatches && firestoreMatches.length === 0
+        ? OFFICIAL_SEEDED_CRICKET_MATCHES
+        : firestoreMatches;
+    return enrichMatchesWithSeriesMediaAndDefaults(raw);
   }, [configured, hasLoadedMatches, firestoreMatches]);
 
   const seriesMatches = useMemo(
