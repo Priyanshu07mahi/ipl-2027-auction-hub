@@ -729,6 +729,71 @@ export function buildProjectedScoreLadder(params: {
   };
 }
 
+export interface SecondInningsChaseMetrics {
+  target: number;
+  runsNeeded: number;
+  ballsRemaining: number;
+  legalBallsBowled: number;
+  maxBalls: number;
+  crr: number;
+  crrFormatted: string;
+  rrr: number | null;
+  rrrFormatted: string | null;
+  equationText: string;
+}
+
+export function computeSecondInningsChaseMetrics(params: {
+  innings: MatchInningsSnapshot[];
+  inningsIndex: number;
+  format?: CricketFormat | string;
+  oversPerInnings?: number;
+  isMatchCompleted?: boolean;
+  targetOverride?: number;
+}): SecondInningsChaseMetrics | null {
+  if (params.inningsIndex !== 1 || params.isMatchCompleted) {
+    return null;
+  }
+  const inn0 = params.innings[0];
+  const inn1 = params.innings[1];
+  if (!inn1) return null;
+
+  const target = inn0
+    ? Math.max(1, Math.round(inn0.runs || 0) + 1)
+    : params.targetOverride && params.targetOverride > 0
+      ? Math.round(params.targetOverride)
+      : 0;
+  if (target <= 0) return null;
+
+  const maxInningsOvers = getMaxInningsOvers(
+    params.format,
+    params.oversPerInnings
+  );
+  const maxBalls = maxInningsOvers > 0 ? maxInningsOvers * 6 : 0;
+  const legalBallsBowled = oversStringToTotalBalls(inn1.overs);
+  const runsNeeded = Math.max(0, target - Math.round(inn1.runs || 0));
+  const ballsRemaining =
+    maxBalls > 0 ? Math.max(0, maxBalls - legalBallsBowled) : 0;
+  const crr =
+    legalBallsBowled > 0
+      ? (Math.round(inn1.runs || 0) * 6) / legalBallsBowled
+      : 0;
+  const rrr =
+    ballsRemaining > 0 ? (runsNeeded * 6) / ballsRemaining : null;
+
+  return {
+    target,
+    runsNeeded,
+    ballsRemaining,
+    legalBallsBowled,
+    maxBalls,
+    crr,
+    crrFormatted: crr.toFixed(2),
+    rrr,
+    rrrFormatted: rrr !== null ? rrr.toFixed(2) : null,
+    equationText: `${runsNeeded} needed off ${ballsRemaining} ball${ballsRemaining === 1 ? "" : "s"}`,
+  };
+}
+
 export function deriveInningsExtrasTotal(extras?: MatchExtras): number {
   if (!extras) return 0;
   return (
@@ -4929,8 +4994,8 @@ export function applyLiveBallToMatchState(
     -12
   );
 
-  let nextProjected = input.liveStrip.projectedScore;
-  if (input.format) {
+  let nextProjected = safeIdx === 1 ? "" : input.liveStrip.projectedScore;
+  if (safeIdx !== 1 && input.format) {
     const cfg = getFormatProjectionConfig(input.format);
     if (cfg.maxOvers > 0) {
       const ladder = buildProjectedScoreLadder({

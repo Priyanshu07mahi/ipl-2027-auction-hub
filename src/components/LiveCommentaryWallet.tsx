@@ -5,10 +5,9 @@ import { Radio, Sparkles, Wallet, X } from "lucide-react";
 import { collection, onSnapshot, orderBy, query } from "firebase/firestore";
 import { db, isFirebaseConfigured } from "@/lib/firebase";
 import {
-  getMaxInningsOvers,
+  computeSecondInningsChaseMetrics,
   mergeCommentaryFeed,
   OFFICIAL_SEEDED_CRICKET_MATCHES,
-  oversStringToTotalBalls,
   resolveEffectiveMatchStatus,
 } from "@/lib/matchesEngine";
 import type { CricketMatchDoc, MergedCommentaryItem } from "@/types/matches";
@@ -131,27 +130,21 @@ export function LiveCommentaryWalletPanel({
           "INNINGS BREAK — CHASE BEGINS",
       };
     }
-    if (visibleInnings.length >= 2) {
-      const inn1 = visibleInnings[0];
-      const inn2 = visibleInnings[1];
-      const target =
-        match.liveStrip?.targetRuns && match.liveStrip.targetRuns > 0
-          ? match.liveStrip.targetRuns
-          : inn1
-            ? inn1.runs + 1
-            : 0;
-      if (target > 0) {
-        const needed = Math.max(0, target - inn2.runs);
-        const maxOvers = getMaxInningsOvers(match.format, match.oversPerInnings);
-        const remBalls =
-          maxOvers > 0
-            ? Math.max(0, maxOvers * 6 - oversStringToTotalBalls(inn2.overs))
-            : 0;
-        return {
-          tone: "chase" as const,
-          text: `Target ${target} • ${inn2.battingTeamCode} need ${needed} off ${remBalls > 0 ? `${remBalls}b` : "remaining"}`,
-        };
-      }
+    const chase = computeSecondInningsChaseMetrics({
+      innings: visibleInnings,
+      inningsIndex: visibleInnings.length - 1,
+      format: match.format,
+      oversPerInnings: match.oversPerInnings,
+      isMatchCompleted: match.status === "COMPLETED",
+      targetOverride: match.liveStrip?.targetRuns,
+    });
+    if (chase) {
+      const rrrPart =
+        chase.rrrFormatted !== null ? ` • RRR ${chase.rrrFormatted}` : "";
+      return {
+        tone: "chase" as const,
+        text: `Target ${chase.target} • CRR ${chase.crrFormatted}${rrrPart} • ${chase.equationText}`,
+      };
     }
     return null;
   }, [match, visibleInnings]);

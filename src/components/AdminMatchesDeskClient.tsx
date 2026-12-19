@@ -1584,11 +1584,12 @@ export function AdminMatchesDeskClient() {
             tossDecision
           ),
       };
+      const activeIdx = Math.max(0, liveInningsIndex);
       const activeInn =
-        scoreInnings[Math.max(0, liveInningsIndex)] ??
+        scoreInnings[activeIdx] ??
         scoreInnings[scoreInnings.length - 1];
-      let nextProjectedScore = liveStrip.projectedScore ?? "";
-      if (activeInn) {
+      let nextProjectedScore = activeIdx === 1 ? "" : liveStrip.projectedScore ?? "";
+      if (activeIdx !== 1 && activeInn) {
         const cfg = getFormatProjectionConfig(selectedMatch.format);
         if (cfg.maxOvers > 0 && activeInn.wickets < 10) {
           const ladder = buildProjectedScoreLadder({
@@ -1605,7 +1606,7 @@ export function AdminMatchesDeskClient() {
       const nextStrip: MatchLiveStrip = {
         ...liveStrip,
         scoringMode,
-        ...(nextProjectedScore ? { projectedScore: nextProjectedScore } : {}),
+        projectedScore: nextProjectedScore,
       };
       setLiveStrip(nextStrip);
 
@@ -1707,8 +1708,8 @@ export function AdminMatchesDeskClient() {
       const nextLiveNote = cpUpdateLiveNote ? synced.liveNote : scoreLiveNote;
 
       const cpInn = synced.inningsList[cleanIdx];
-      let cpProjectedScore = liveStrip.projectedScore ?? "";
-      if (cpInn) {
+      let cpProjectedScore = cleanIdx === 1 ? "" : liveStrip.projectedScore ?? "";
+      if (cleanIdx !== 1 && cpInn) {
         const cfg = getFormatProjectionConfig(selectedMatch.format);
         if (cfg.maxOvers > 0 && cpInn.wickets < 10) {
           const ladder = buildProjectedScoreLadder({
@@ -1725,7 +1726,7 @@ export function AdminMatchesDeskClient() {
       const nextStrip: MatchLiveStrip = {
         ...liveStrip,
         scoringMode: "checkpoints",
-        ...(cpProjectedScore ? { projectedScore: cpProjectedScore } : {}),
+        projectedScore: cpProjectedScore,
       };
 
       await saveMatchLiveCenter(db, selectedMatch.id, {
@@ -2547,6 +2548,7 @@ export function AdminMatchesDeskClient() {
 
     if (
       selectedMatch &&
+      innIdx !== 1 &&
       innIdx === Math.min(Math.max(0, liveInningsIndex), Math.max(0, scoreInnings.length - 1)) &&
       ("runs" in patch || "overs" in patch || "wickets" in patch)
     ) {
@@ -4808,23 +4810,25 @@ export function AdminMatchesDeskClient() {
                                 />
                               </div>
 
-                              <div>
-                                <label className="text-[10px] font-semibold text-slate-400">
-                                  Projected Score
-                                </label>
-                                <input
-                                  type="text"
-                                  value={liveStrip.projectedScore ?? ""}
-                                  onChange={(e) =>
-                                    setLiveStrip((ls) => ({
-                                      ...ls,
-                                      projectedScore: e.target.value,
-                                    }))
-                                  }
-                                  placeholder="e.g. 328 (at 6.56)"
-                                  className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
-                                />
-                              </div>
+                              {safeIdx !== 1 && (
+                                <div>
+                                  <label className="text-[10px] font-semibold text-slate-400">
+                                    Projected Score
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={liveStrip.projectedScore ?? ""}
+                                    onChange={(e) =>
+                                      setLiveStrip((ls) => ({
+                                        ...ls,
+                                        projectedScore: e.target.value,
+                                      }))
+                                    }
+                                    placeholder="e.g. 328 (at 6.56)"
+                                    className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                                  />
+                                </div>
+                              )}
                             </div>
 
                             {/* Last Completed Over Summary Chip + Quick Ball Buttons + Undo + Recent Balls */}
@@ -7403,7 +7407,7 @@ export function AdminMatchesDeskClient() {
                   </div>
 
                   {/* Live Run Rate & Projected Score Ladder Preview */}
-                  {selectedMatch && (() => {
+                  {selectedMatch && innIdx !== 1 && (() => {
                     const cfg = getFormatProjectionConfig(selectedMatch.format);
                     if (cfg.maxOvers <= 0) return null;
                     const ladder = buildProjectedScoreLadder({

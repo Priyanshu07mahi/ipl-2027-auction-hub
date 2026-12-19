@@ -37,6 +37,7 @@ import {
   computeBowlerEconomy,
   computeInningsRunRate,
   computePlayingXIChanges,
+  computeSecondInningsChaseMetrics,
   deriveFallOfWicketsFromInnings,
   deriveInningsExtrasTotal,
   derivePartnershipsFromInnings,
@@ -1017,13 +1018,22 @@ function ProjectedScoreStrip({
   format,
   isMatchCompleted,
   isInningsFinished,
+  isChase,
 }: {
   innings?: MatchInningsSnapshot;
   format: CricketFormat;
   isMatchCompleted: boolean;
   isInningsFinished?: boolean;
+  isChase?: boolean;
 }) {
-  if (!innings || isMatchCompleted || isInningsFinished || innings.wickets >= 10) {
+  if (
+    !innings ||
+    isMatchCompleted ||
+    isInningsFinished ||
+    isChase ||
+    innings.inningsNumber === 2 ||
+    innings.wickets >= 10
+  ) {
     return null;
   }
   const cfg = getFormatProjectionConfig(format);
@@ -2177,13 +2187,6 @@ export function MatchDetailClient() {
                 chaseTarget > 0 && ballsRemaining > 0 && runsNeeded > 0
                   ? ((runsNeeded * 6) / ballsRemaining).toFixed(2)
                   : match.liveStrip?.requiredRunRate || "0.00";
-              const isApproachingTarget =
-                !isCompleted &&
-                Boolean(inn2) &&
-                chaseTarget > 0 &&
-                !isInningsBreak &&
-                runsNeeded > 0 &&
-                runsNeeded <= 24;
               const victoryText =
                 match.resultSummary || match.liveStrip?.completedMatchSummary;
 
@@ -2251,30 +2254,52 @@ export function MatchDetailClient() {
                   {!isCompleted &&
                     !isInningsBreak &&
                     inn2 &&
-                    chaseTarget > 0 &&
-                    (inn2.runs > 0 || inn2Balls > 0 || inn2.wickets > 0) && (
-                      <div
-                        className={`mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-extrabold ${
-                          isApproachingTarget
-                            ? "border-emerald-400/70 bg-emerald-950/45 text-emerald-100 shadow-[0_0_20px_rgba(16,185,129,0.2)]"
-                            : "border-sky-500/40 bg-sky-950/30 text-sky-100"
-                        }`}
-                      >
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="rounded bg-sky-400/20 px-2 py-0.5 text-[10px] font-black uppercase text-sky-200">
-                            Chase Target {chaseTarget}
-                          </span>
-                          <span>
-                            {inn2.battingTeamCode} need {runsNeeded} run
-                            {runsNeeded === 1 ? "" : "s"} off{" "}
-                            {maxBalls > 0 ? `${ballsRemaining} ball${ballsRemaining === 1 ? "" : "s"}` : "remaining overs"}
+                    (() => {
+                      const chase = computeSecondInningsChaseMetrics({
+                        innings: visibleInnings,
+                        inningsIndex: 1,
+                        format: match.format,
+                        oversPerInnings: match.oversPerInnings,
+                        isMatchCompleted: isCompleted,
+                        targetOverride: match.liveStrip?.targetRuns,
+                      });
+                      if (
+                        !chase ||
+                        (inn2.runs === 0 &&
+                          chase.legalBallsBowled === 0 &&
+                          inn2.wickets === 0)
+                      ) {
+                        return null;
+                      }
+                      const approaching =
+                        chase.runsNeeded > 0 && chase.runsNeeded <= 24;
+                      return (
+                        <div
+                          className={`mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-extrabold ${
+                            approaching
+                              ? "border-emerald-400/70 bg-emerald-950/45 text-emerald-100 shadow-[0_0_20px_rgba(16,185,129,0.2)]"
+                              : "border-sky-500/40 bg-sky-950/30 text-sky-100"
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="rounded bg-amber-400/20 px-2 py-0.5 font-mono text-[10px] font-black uppercase text-amber-200">
+                              Target {chase.target}
+                            </span>
+                            <span className="rounded bg-emerald-500/20 px-2 py-0.5 font-mono text-[10px] font-black uppercase text-emerald-200">
+                              CRR {chase.crrFormatted}
+                            </span>
+                            {chase.rrrFormatted !== null && (
+                              <span className="rounded bg-rose-500/20 px-2 py-0.5 font-mono text-[10px] font-black uppercase text-rose-200">
+                                RRR {chase.rrrFormatted}
+                              </span>
+                            )}
+                          </div>
+                          <span className="text-xs font-black text-white">
+                            {chase.equationText}
                           </span>
                         </div>
-                        <span className="font-mono text-amber-300">
-                          RRR {liveRrr}
-                        </span>
-                      </div>
-                    )}
+                      );
+                    })()}
 
                   {victoryText && (isCompleted || Boolean(match.liveStrip?.completedMatchSummary)) && (
                     <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-400/60 bg-gradient-to-r from-emerald-950/75 via-slate-900/90 to-emerald-950/50 px-4 py-3 text-xs shadow-[0_0_24px_rgba(16,185,129,0.18)]">
@@ -2376,10 +2401,18 @@ export function MatchDetailClient() {
               match.format === "Test"
                 ? match.innings
                 : match.innings.slice(0, 2);
+            const activeInnIdx = visibleLiveInnings.length - 1;
             const activeInn =
-              visibleLiveInnings.length > 0
-                ? visibleLiveInnings[visibleLiveInnings.length - 1]
-                : undefined;
+              activeInnIdx >= 0 ? visibleLiveInnings[activeInnIdx] : undefined;
+            const activeChaseMetrics = computeSecondInningsChaseMetrics({
+              innings: visibleLiveInnings,
+              inningsIndex: activeInnIdx,
+              format: match.format,
+              oversPerInnings: match.oversPerInnings,
+              isMatchCompleted: isCompleted,
+              targetOverride: strip?.targetRuns,
+            });
+            const isActiveChase = Boolean(activeChaseMetrics);
             const strikerStats = activeInn?.batting.find(
               (b) =>
                 b.name.toLowerCase() ===
@@ -2500,6 +2533,7 @@ export function MatchDetailClient() {
                         innings={activeInn}
                         format={match.format}
                         isMatchCompleted={isCompleted}
+                        isChase={isActiveChase}
                       />
                     </div>
                   ) : (
@@ -2570,27 +2604,48 @@ export function MatchDetailClient() {
                         </div>
                       </div>
 
-                      {(strip?.targetRuns ||
-                        strip?.requiredRunRate ||
-                        strip?.projectedScore) && (
-                        <div className="flex flex-wrap gap-2 text-xs font-bold">
-                          {typeof strip?.targetRuns === "number" &&
-                            strip.targetRuns > 0 && (
-                              <span className="rounded-lg border border-amber-500/35 bg-amber-500/15 px-3 py-1 text-amber-200">
-                                Target: {strip.targetRuns}
+                      {activeChaseMetrics ? (
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-500/40 bg-sky-950/25 px-3 py-2 text-xs font-bold">
+                          <div className="flex flex-wrap gap-2">
+                            <span className="rounded-lg border border-amber-500/35 bg-amber-500/15 px-2.5 py-1 font-mono text-amber-200">
+                              Target: {activeChaseMetrics.target}
+                            </span>
+                            <span className="rounded-lg border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-1 font-mono text-emerald-200">
+                              CRR: {activeChaseMetrics.crrFormatted}
+                            </span>
+                            {activeChaseMetrics.rrrFormatted !== null && (
+                              <span className="rounded-lg border border-rose-500/35 bg-rose-500/15 px-2.5 py-1 font-mono text-rose-200">
+                                RRR: {activeChaseMetrics.rrrFormatted}
                               </span>
                             )}
-                          {strip?.requiredRunRate && (
-                            <span className="rounded-lg border border-rose-500/35 bg-rose-500/15 px-3 py-1 text-rose-200">
-                              RRR: {strip.requiredRunRate}
-                            </span>
-                          )}
-                          {strip?.projectedScore && (
-                            <span className="rounded-lg border border-emerald-500/35 bg-emerald-500/15 px-3 py-1 text-emerald-200">
-                              Projected: {strip.projectedScore}
-                            </span>
-                          )}
+                          </div>
+                          <span className="font-extrabold text-white">
+                            {activeChaseMetrics.equationText}
+                          </span>
                         </div>
+                      ) : (
+                        (strip?.targetRuns ||
+                          strip?.requiredRunRate ||
+                          strip?.projectedScore) && (
+                          <div className="flex flex-wrap gap-2 text-xs font-bold">
+                            {typeof strip?.targetRuns === "number" &&
+                              strip.targetRuns > 0 && (
+                                <span className="rounded-lg border border-amber-500/35 bg-amber-500/15 px-3 py-1 text-amber-200">
+                                  Target: {strip.targetRuns}
+                                </span>
+                              )}
+                            {strip?.requiredRunRate && (
+                              <span className="rounded-lg border border-rose-500/35 bg-rose-500/15 px-3 py-1 text-rose-200">
+                                RRR: {strip.requiredRunRate}
+                              </span>
+                            )}
+                            {strip?.projectedScore && !isActiveChase && (
+                              <span className="rounded-lg border border-emerald-500/35 bg-emerald-500/15 px-3 py-1 text-emerald-200">
+                                Projected: {strip.projectedScore}
+                              </span>
+                            )}
+                          </div>
+                        )
                       )}
 
                       {strip?.recentBalls && strip.recentBalls.length > 0 && (
@@ -2635,6 +2690,7 @@ export function MatchDetailClient() {
                         innings={activeInn}
                         format={match.format}
                         isMatchCompleted={isCompleted}
+                        isChase={isActiveChase}
                       />
                     </div>
                   )}
@@ -3234,7 +3290,8 @@ export function MatchDetailClient() {
                             innings={inn}
                             format={match.format}
                             isMatchCompleted={isCompleted}
-                            isInningsFinished={safeIdx < match.innings.length - 1}
+                            isInningsFinished={safeIdx < visibleScorecardInnings.length - 1}
+                            isChase={safeIdx === 1}
                           />
 
                           {/* Batting Table */}
