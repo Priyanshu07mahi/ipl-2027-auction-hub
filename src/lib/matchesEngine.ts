@@ -477,6 +477,22 @@ export interface CanonicalSeriesMediaMaps {
   resolveTeamLogo: (code?: string) => string | undefined;
 }
 
+export function canonicalizeTeamLogoCode(code?: string): string {
+  const clean = (code ?? "").trim().toUpperCase().replace(/\s+/g, " ");
+  if (
+    clean === "IND" ||
+    clean === "IND-W" ||
+    clean === "INDIA-W" ||
+    clean === "IND-U19" ||
+    clean === "INDIA-U19" ||
+    clean === "INDIA U19" ||
+    clean === "INDIA"
+  ) {
+    return "IND";
+  }
+  return clean;
+}
+
 /**
  * Build canonical player-photo and team-logo maps from all matches, prioritizing
  * the 3rd ODI (sl-ind-2026-odi-3) and most recently updated fixtures so photos
@@ -509,8 +525,8 @@ export function buildCanonicalSeriesMediaMaps(
   });
 
   for (const m of prioritized) {
-    const codeA = (m.teamACode ?? "").trim().toUpperCase();
-    const codeB = (m.teamBCode ?? "").trim().toUpperCase();
+    const codeA = canonicalizeTeamLogoCode(m.teamACode);
+    const codeB = canonicalizeTeamLogoCode(m.teamBCode);
     if (codeA && m.teamALogoUrl?.trim() && !teamLogoByCode.has(codeA)) {
       teamLogoByCode.set(codeA, m.teamALogoUrl.trim());
     }
@@ -556,7 +572,7 @@ export function buildCanonicalSeriesMediaMaps(
   };
 
   const resolveTeamLogo = (code?: string): string | undefined => {
-    const clean = (code ?? "").trim().toUpperCase();
+    const clean = canonicalizeTeamLogoCode(code);
     if (!clean) return undefined;
     return teamLogoByCode.get(clean);
   };
@@ -1016,6 +1032,9 @@ export function isIndiaCricketMatch(
   if (
     codes.includes("IND") ||
     codes.includes("IND-W") ||
+    codes.includes("INDIA-W") ||
+    codes.includes("IND-U19") ||
+    codes.includes("INDIA U19") ||
     codes.includes("INDIA")
   ) {
     return true;
@@ -2833,6 +2852,7 @@ function makeSeedMatch(params: {
   matchNumber?: number;
   seriesLength?: number;
   isSeriesFinale?: boolean;
+  isLocked?: boolean;
   checkpoints?: MatchCheckpoint[];
 }): CricketMatchDoc {
   const { startTimeIso, startTimeMs, startTimeDisplayIst } =
@@ -2882,6 +2902,9 @@ function makeSeedMatch(params: {
       : {}),
     ...(typeof params.isSeriesFinale === "boolean"
       ? { isSeriesFinale: params.isSeriesFinale }
+      : {}),
+    ...(typeof params.isLocked === "boolean"
+      ? { isLocked: params.isLocked }
       : {}),
     ...(params.checkpoints ? { checkpoints: params.checkpoints } : {}),
     ...(completedAt ? { completedAt } : {}),
@@ -3366,7 +3389,8 @@ export const OFFICIAL_SEEDED_CRICKET_MATCHES: CricketMatchDoc[] = [
     venue: "Narendra Modi Stadium, Ahmedabad",
     startTimeIsoInput: "2026-12-19T14:00:00+05:30",
     status: "COMPLETED",
-    resultSummary: "India won by 9 wickets",
+    isLocked: true,
+    resultSummary: "India won by 9 wickets (series 2-1)",
     playerOfTheMatch: "Shubman Gill",
     manOfTheMatch: {
       name: "Shubman Gill",
@@ -3405,7 +3429,7 @@ export const OFFICIAL_SEEDED_CRICKET_MATCHES: CricketMatchDoc[] = [
         teamScore: "198/4",
         wickets: 4,
         runRate: "4.95",
-        note: "Middle Overs (11 - 40)",
+        note: "Middle Overs (10.1 - 40.0)",
         updatedAt: "2026-12-19T16:45:00+05:30",
       },
       {
@@ -3414,7 +3438,7 @@ export const OFFICIAL_SEEDED_CRICKET_MATCHES: CricketMatchDoc[] = [
         teamScore: "311/5",
         wickets: 5,
         runRate: "6.22",
-        note: "Death Overs (41 - 50)",
+        note: "Death Overs (40.1 - 50.0)",
         updatedAt: "2026-12-19T17:30:00+05:30",
       },
     ],
@@ -3430,11 +3454,11 @@ export const OFFICIAL_SEEDED_CRICKET_MATCHES: CricketMatchDoc[] = [
         note: "Innings Complete",
         extras: {
           byes: 0,
-          legByes: 0,
-          wides: 0,
-          noBalls: 0,
+          legByes: 6,
+          wides: 8,
+          noBalls: 1,
           penalty: 0,
-          total: 0,
+          total: 15,
         },
         fallOfWickets: [
           "70-1 (Kamindu Mendis, 12.2)",
@@ -3451,120 +3475,23 @@ export const OFFICIAL_SEEDED_CRICKET_MATCHES: CricketMatchDoc[] = [
           { player: "Kusal Mendis", score: "289-5", over: "48.3" },
         ],
         powerplays: [{ label: "Mandatory", overs: "0.1 - 10.0", runs: 63 }],
-        partnerships: [
-          {
-            batter1Name: "Pathum Nissanka",
-            batter1Runs: 34,
-            batter1Balls: 36,
-            totalRuns: 70,
-            totalBalls: 74,
-            batter2Name: "Kamindu Mendis",
-            batter2Runs: 36,
-            batter2Balls: 38,
-            batterRuns: 70,
-            wides: 0,
-            noBalls: 0,
-            byes: 0,
-            legByes: 0,
-            penalty: 0,
-            extrasIncluded: 0,
-          },
-          {
-            batter1Name: "Pathum Nissanka",
-            batter1Runs: 14,
-            batter1Balls: 18,
-            totalRuns: 25,
-            totalBalls: 37,
-            batter2Name: "Kusal Mendis",
-            batter2Runs: 11,
-            batter2Balls: 19,
-            batterRuns: 25,
-            wides: 0,
-            noBalls: 0,
-            byes: 0,
-            legByes: 0,
-            penalty: 0,
-            extrasIncluded: 0,
-          },
-          {
-            batter1Name: "Pavan Rathnayake",
-            batter1Runs: 0,
-            batter1Balls: 3,
-            totalRuns: 0,
-            totalBalls: 3,
-            batter2Name: "Kusal Mendis",
-            batter2Runs: 0,
-            batter2Balls: 0,
-            batterRuns: 0,
-            wides: 0,
-            noBalls: 0,
-            byes: 0,
-            legByes: 0,
-            penalty: 0,
-            extrasIncluded: 0,
-          },
-          {
-            batter1Name: "Janith Liyanage",
-            batter1Runs: 22,
-            batter1Balls: 26,
-            totalRuns: 45,
-            totalBalls: 54,
-            batter2Name: "Kusal Mendis",
-            batter2Runs: 23,
-            batter2Balls: 28,
-            batterRuns: 45,
-            wides: 0,
-            noBalls: 0,
-            byes: 0,
-            legByes: 0,
-            penalty: 0,
-            extrasIncluded: 0,
-          },
-          {
-            batter1Name: "Kusal Mendis",
-            batter1Runs: 78,
-            batter1Balls: 68,
-            totalRuns: 149,
-            totalBalls: 123,
-            batter2Name: "Charith Asalanka",
-            batter2Runs: 71,
-            batter2Balls: 55,
-            batterRuns: 149,
-            wides: 0,
-            noBalls: 0,
-            byes: 0,
-            legByes: 0,
-            penalty: 0,
-            extrasIncluded: 0,
-          },
-          {
-            batter1Name: "Charith Asalanka",
-            batter1Runs: 16,
-            batter1Balls: 6,
-            totalRuns: 22,
-            totalBalls: 9,
-            batter2Name: "Dasun Shanaka",
-            batter2Runs: 6,
-            batter2Balls: 3,
-            batterRuns: 22,
-            wides: 0,
-            noBalls: 0,
-            byes: 0,
-            legByes: 0,
-            penalty: 0,
-            extrasIncluded: 0,
-          },
-        ],
         batting: [
-          bat("o3-s1", "Pathum Nissanka", "b Jasprit Bumrah", 48, 54, 5, 0),
-          bat("o3-s2", "Kamindu Mendis", "c & b Ravindra Jadeja", 36, 38, 4, 1),
-          bat("o3-s3", "Kusal Mendis", "c KL Rahul b Mohammed Siraj", 112, 115, 10, 3),
-          bat("o3-s4", "Pavan Rathnayake", "lbw b Jasprit Bumrah", 0, 3, 0, 0),
-          bat("o3-s5", "Janith Liyanage", "b Kuldeep Yadav", 22, 26, 2, 0),
-          bat("o3-s6", "Charith Asalanka", "not out", 87, 61, 8, 3),
-          bat("o3-s7", "Dasun Shanaka", "not out", 6, 3, 1, 0),
+          bat("o3-s1", "Pathum Nissanka", "c & b Ravindra Jadeja", 63, 72, 8, 0),
+          bat("o3-s2", "Kamindu Mendis", "c KL Rahul b Jasprit Bumrah", 20, 22, 0, 1),
+          bat("o3-s3", "Kusal Mendis", "c KL Rahul b Jasprit Bumrah", 108, 113, 8, 2),
+          bat("o3-s4", "Pavan Rathnayake", "lbw b Washington Sundar", 0, 3, 0, 0),
+          bat("o3-s5", "Janith Liyanage", "b Nitish Kumar Reddy", 14, 23, 0, 1),
+          bat("o3-s6", "Dasun Shanaka", "not out", 79, 61, 5, 4),
+          bat("o3-s7", "Wanindu Hasaranga", "not out", 12, 7, 2, 0),
         ],
-        bowling: [],
+        bowling: [
+          bowl("o3-ib1", "Jasprit Bumrah", "10", 63, 2, 1, 0, 0),
+          bowl("o3-ib2", "Mohammed Siraj", "10", 87, 0, 0, 0, 0),
+          bowl("o3-ib3", "Ravindra Jadeja", "10", 30, 1, 1, 0, 0),
+          bowl("o3-ib4", "Washington Sundar", "9", 46, 1, 0, 0, 0),
+          bowl("o3-ib5", "Gurnoor Brar", "9", 61, 0, 0, 0, 0),
+          bowl("o3-ib6", "Nitish Kumar Reddy", "2", 18, 1, 0, 0, 0),
+        ],
       },
       {
         id: "sl-ind-odi3-inn2",
@@ -3576,21 +3503,157 @@ export const OFFICIAL_SEEDED_CRICKET_MATCHES: CricketMatchDoc[] = [
         overs: "47.2",
         note: "Target 312",
         extras: {
-          byes: 0,
+          byes: 8,
           legByes: 0,
-          wides: 0,
+          wides: 2,
           noBalls: 0,
           penalty: 0,
-          total: 0,
+          total: 10,
         },
-        fallOfWickets: ["44-1 (Rohit Sharma, 5.2)"],
+        fallOfWickets: ["41-1 (Rohit Sharma, 4.1)"],
         fallOfWicketsList: [
-          { player: "Rohit Sharma", score: "44-1", over: "5.2" },
+          { player: "Rohit Sharma", score: "41-1", over: "4.1" },
         ],
         batting: [
-          bat("o3-i1", "Rohit Sharma", "b Asitha Fernando", 25, 16, 4, 1),
+          bat("o3-i1", "Rohit Sharma", "b Asitha Fernando", 25, 16, 5, 0),
           bat("o3-i2", "Shubman Gill", "not out", 172, 157, 22, 3),
-          bat("o3-i3", "Virat Kohli", "not out", 107, 111, 10, 1),
+          bat("o3-i3", "Virat Kohli", "not out", 107, 111, 9, 0),
+        ],
+        bowling: [
+          bowl("o3-sb1", "Asitha Fernando", "7", 54, 1, 0, 0, 0),
+          bowl("o3-sb2", "Dilshan Madushanka", "5", 40, 0, 0, 0, 0),
+          bowl("o3-sb3", "Dunith Wellalage", "10", 62, 0, 0, 0, 0),
+          bowl("o3-sb4", "Dushmantha Chameera", "8.2", 42, 0, 0, 0, 0),
+          bowl("o3-sb5", "Wanindu Hasaranga", "10", 64, 0, 0, 0, 0),
+          bowl("o3-sb6", "Dasun Shanaka", "3", 14, 0, 0, 0, 0),
+          bowl("o3-sb7", "Janith Liyanage", "4", 30, 0, 0, 0, 0),
+        ],
+      },
+    ],
+  }),
+
+  // 3B. India Women in South Africa 2026 — 2nd ODI (Dec 19, Newlands, Cape Town)
+  makeSeedMatch({
+    id: "sa-w-ind-w-2026-odi-2",
+    seriesName: "India Women in South Africa 2026",
+    seriesSlug: "ind-w-in-sa-2026",
+    gender: "WOMEN",
+    matchTitle: "2nd ODI",
+    format: "ODI",
+    teamACode: "IND-W",
+    teamAName: "India Women",
+    teamBCode: "SA-W",
+    teamBName: "South Africa Women",
+    venue: "Newlands, Cape Town",
+    startTimeIsoInput: "2026-12-19T13:30:00+05:30",
+    status: "COMPLETED",
+    isLocked: true,
+    resultSummary: "India Women won by 130 runs",
+    playerOfTheMatch: "Sayali Satghare",
+    manOfTheMatch: {
+      name: "Sayali Satghare",
+      teamCode: "IND-W",
+    },
+    matchNumber: 2,
+    seriesLength: 3,
+    isSeriesFinale: false,
+    squadDeclared: false,
+    innings: [
+      {
+        id: "indw-saw-odi2-inn1",
+        inningsNumber: 1,
+        battingTeamCode: "IND-W",
+        battingTeamName: "India Women",
+        runs: 366,
+        wickets: 5,
+        overs: "50.0",
+        note: "Innings Complete",
+        extras: {
+          byes: 0,
+          legByes: 0,
+          wides: 14,
+          noBalls: 0,
+          penalty: 0,
+          total: 14,
+        },
+        fallOfWickets: [
+          "98-1 (Pratika Rawal, 13.5)",
+          "107-2 (Smriti Mandhana, 15.3)",
+          "229-3 (Shafali Verma, 33.4)",
+          "242-4 (Jemimah Rodrigues, 36.2)",
+          "357-5 (Harmanpreet Kaur, 48.6)",
+        ],
+        fallOfWicketsList: [
+          { player: "Pratika Rawal", score: "98-1", over: "13.5" },
+          { player: "Smriti Mandhana", score: "107-2", over: "15.3" },
+          { player: "Shafali Verma", score: "229-3", over: "33.4" },
+          { player: "Jemimah Rodrigues", score: "242-4", over: "36.2" },
+          { player: "Harmanpreet Kaur", score: "357-5", over: "48.6" },
+        ],
+        batting: [
+          bat("iw-o2-b1", "Pratika Rawal", "out", 24, 41),
+          bat("iw-o2-b2", "Smriti Mandhana", "out", 66, 46),
+          bat("iw-o2-b3", "Shafali Verma", "out", 75, 56),
+          bat("iw-o2-b4", "Harmanpreet Kaur", "out", 98, 98),
+          bat("iw-o2-b5", "Jemimah Rodrigues", "out", 9, 11),
+          bat("iw-o2-b6", "Richa Ghosh", "not out", 79, 47),
+          bat("iw-o2-b7", "Deepti Sharma", "not out", 1, 1),
+        ],
+        bowling: [],
+      },
+      {
+        id: "indw-saw-odi2-inn2",
+        inningsNumber: 2,
+        battingTeamCode: "SA-W",
+        battingTeamName: "South Africa Women",
+        runs: 236,
+        wickets: 10,
+        overs: "46.0",
+        note: "Target 367",
+        extras: {
+          byes: 0,
+          legByes: 4,
+          wides: 5,
+          noBalls: 0,
+          penalty: 0,
+          total: 9,
+        },
+        fallOfWickets: [
+          "0-1 (Laura Wolvaardt, 0.1)",
+          "16-2 (Tazmin Brits, 2.5)",
+          "29-3 (Anneke Bosch, 6.5)",
+          "65-4 (Marizanne Kapp, 12.5)",
+          "97-5 (Sinalo Jafta, 16.6)",
+          "113-6 (Sune Luus, 21.4)",
+          "171-7 (Annerie Dercksen, 31.6)",
+          "185-8 (Mieke de Klerk / Wyngaard, 34.5)",
+          "225-9 (Nadine de Klerk, 44.3)",
+          "236-10 (Nonkululeko Mlaba, 45.6)",
+        ],
+        fallOfWicketsList: [
+          { player: "Laura Wolvaardt", score: "0-1", over: "0.1" },
+          { player: "Tazmin Brits", score: "16-2", over: "2.5" },
+          { player: "Anneke Bosch", score: "29-3", over: "6.5" },
+          { player: "Marizanne Kapp", score: "65-4", over: "12.5" },
+          { player: "Sinalo Jafta", score: "97-5", over: "16.6" },
+          { player: "Sune Luus", score: "113-6", over: "21.4" },
+          { player: "Annerie Dercksen", score: "171-7", over: "31.6" },
+          { player: "Wyngaard", score: "185-8", over: "34.5" },
+          { player: "Nadine de Klerk", score: "225-9", over: "44.3" },
+          { player: "Nonkululeko Mlaba", score: "236-10", over: "45.6" },
+        ],
+        batting: [
+          bat("sw-o2-b1", "Laura Wolvaardt", "out", 0, 1),
+          bat("sw-o2-b2", "Tazmin Brits", "out", 9, 10),
+          bat("sw-o2-b3", "Anneke Bosch", "out", 10, 16),
+          bat("sw-o2-b4", "Sune Luus", "out", 33, 51),
+          bat("sw-o2-b5", "Marizanne Kapp", "out", 21, 19),
+          bat("sw-o2-b6", "Sinalo Jafta", "out", 22, 15),
+          bat("sw-o2-b7", "Annerie Dercksen", "out", 43, 48),
+          bat("sw-o2-b8", "Nadine de Klerk", "out", 56, 68),
+          bat("sw-o2-b9", "Wyngaard", "out", 6, 8),
+          bat("sw-o2-b10", "Ayabonga Khaka", "not out", 18, 33),
+          bat("sw-o2-b11", "Nonkululeko Mlaba", "out", 9, 7),
         ],
         bowling: [],
       },
