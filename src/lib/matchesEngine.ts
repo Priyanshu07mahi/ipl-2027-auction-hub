@@ -710,10 +710,50 @@ export function enrichMatchesWithSeriesMediaAndDefaults(
     }
   }
 
+  // Ensure India Women in South Africa 2026 seed fixtures are always present
+  const indWSaSeeds = OFFICIAL_SEEDED_CRICKET_MATCHES.filter(
+    (m) => m.seriesSlug === "ind-w-in-sa-2026"
+  );
+  for (const seed of indWSaSeeds) {
+    if (!list.some((m) => m.id === seed.id)) {
+      list.push(seed);
+    }
+  }
+
+  const seedOdi3Inn1 = OFFICIAL_SEEDED_CRICKET_MATCHES.find(
+    (m) => m.id === "sl-ind-2026-odi-3"
+  )?.innings?.[0];
+  const hasStaleOdi3Inn1 = (inn?: MatchInningsSnapshot): boolean => {
+    if (!inn) return true;
+    const blob = JSON.stringify({
+      batting: inn.batting ?? [],
+      bowling: inn.bowling ?? [],
+      fallOfWickets: inn.fallOfWickets ?? [],
+      fallOfWicketsList: inn.fallOfWicketsList ?? [],
+      partnerships: inn.partnerships ?? [],
+    });
+    return /charith asalanka|kuldeep yadav|kl rahul/i.test(blob);
+  };
+
   const media = buildCanonicalSeriesMediaMaps(list);
 
   return list.map((m) => {
     const isSlIndOdi = isSlIndDec2026Odi(m);
+    const isSlIndOdi3 =
+      isSlIndOdi &&
+      (m.id === "sl-ind-2026-odi-3" ||
+        /3rd/i.test(m.matchTitle) ||
+        /ahmedabad/i.test(m.venue ?? "") ||
+        (m.startTimeIso ?? "").startsWith("2026-12-19"));
+
+    // Bypass stale cached/Firestore Innings #1 on 3rd ODI
+    const normalizedInnings =
+      isSlIndOdi3 && seedOdi3Inn1 && hasStaleOdi3Inn1(m.innings?.[0])
+        ? [
+            { ...seedOdi3Inn1 },
+            ...(m.innings && m.innings.length > 1 ? m.innings.slice(1) : []),
+          ]
+        : m.innings;
 
     let seriesSlug = m.seriesSlug;
     let seriesName = m.seriesName;
@@ -769,6 +809,7 @@ export function enrichMatchesWithSeriesMediaAndDefaults(
 
     return {
       ...m,
+      innings: normalizedInnings,
       seriesName,
       ...(seriesSlug ? { seriesSlug } : {}),
       ...(typeof matchNumber === "number" ? { matchNumber } : {}),
@@ -2716,6 +2757,42 @@ export const SL_T20I_SQUAD_2026: MatchSquadMember[] = [
   sq("sl-t20i", 14, "Eshan Malinga", "Bowler"),
 ];
 
+export const IND_W_SA_SQUAD_2026: MatchSquadMember[] = [
+  sq("ind-w-sa", 0, "Harmanpreet Kaur", "All-Rounder", { isCaptain: true }),
+  sq("ind-w-sa", 1, "Smriti Mandhana", "Batter", { isViceCaptain: true }),
+  sq("ind-w-sa", 2, "Pratika Rawal", "Batter"),
+  sq("ind-w-sa", 3, "Shafali Verma", "Batter"),
+  sq("ind-w-sa", 4, "Jemimah Rodrigues", "Batter"),
+  sq("ind-w-sa", 5, "Richa Ghosh", "Wicketkeeper", { isWicketkeeper: true }),
+  sq("ind-w-sa", 6, "Deepti Sharma", "All-Rounder"),
+  sq("ind-w-sa", 7, "Sayali Satghare", "All-Rounder"),
+  sq("ind-w-sa", 8, "Kranti Gaud", "Bowler"),
+  sq("ind-w-sa", 9, "Prema Rawat", "Bowler"),
+  sq("ind-w-sa", 10, "Renuka Singh Thakur", "Bowler"),
+  sq("ind-w-sa", 11, "Arundhati Reddy", "All-Rounder"),
+  sq("ind-w-sa", 12, "Sneh Rana", "All-Rounder"),
+  sq("ind-w-sa", 13, "Yastika Bhatia", "Wicketkeeper", { isWicketkeeper: true }),
+  sq("ind-w-sa", 14, "Radha Yadav", "Bowler"),
+];
+
+export const SA_W_SQUAD_2026: MatchSquadMember[] = [
+  sq("sa-w", 0, "Laura Wolvaardt", "Batter", { isCaptain: true }),
+  sq("sa-w", 1, "Tazmin Brits", "Batter"),
+  sq("sa-w", 2, "Anneke Bosch", "All-Rounder"),
+  sq("sa-w", 3, "Sune Luus", "All-Rounder"),
+  sq("sa-w", 4, "Marizanne Kapp", "All-Rounder"),
+  sq("sa-w", 5, "Sinalo Jafta", "Wicketkeeper", { isWicketkeeper: true }),
+  sq("sa-w", 6, "Annerie Dercksen", "All-Rounder"),
+  sq("sa-w", 7, "Nadine de Klerk", "All-Rounder"),
+  sq("sa-w", 8, "Wyngaard", "Bowler"),
+  sq("sa-w", 9, "Ayabonga Khaka", "Bowler"),
+  sq("sa-w", 10, "Nonkululeko Mlaba", "Bowler"),
+  sq("sa-w", 11, "Chloe Tryon", "All-Rounder"),
+  sq("sa-w", 12, "Masabata Klaas", "Bowler"),
+  sq("sa-w", 13, "Tumi Sekhukhune", "Bowler"),
+  sq("sa-w", 14, "Mieke de Ridder", "Wicketkeeper", { isWicketkeeper: true }),
+];
+
 function bat(
   id: string,
   name: string,
@@ -3474,23 +3551,95 @@ export const OFFICIAL_SEEDED_CRICKET_MATCHES: CricketMatchDoc[] = [
           { player: "Janith Liyanage", score: "140-4", over: "27.6" },
           { player: "Kusal Mendis", score: "289-5", over: "48.3" },
         ],
-        powerplays: [{ label: "Mandatory", overs: "0.1 - 10.0", runs: 63 }],
+        didNotBat: [
+          "Dunith Wellalage",
+          "Dushmantha Chameera",
+          "Asitha Fernando",
+          "Dilshan Madushanka",
+        ],
+        powerplays: [
+          { label: "Mandatory", overs: "0.1 - 10.0", runs: 63 },
+          { label: "Middle Overs", overs: "10.1 - 40.0", runs: 135 },
+          { label: "Death Overs", overs: "40.1 - 50.0", runs: 113 },
+        ],
+        partnerships: [
+          {
+            batter1Name: "Pathum Nissanka",
+            batter1Runs: 45,
+            batter1Balls: 52,
+            totalRuns: 70,
+            totalBalls: 74,
+            batter2Name: "Kamindu Mendis",
+            batter2Runs: 20,
+            batter2Balls: 22,
+          },
+          {
+            batter1Name: "Pathum Nissanka",
+            batter1Runs: 18,
+            batter1Balls: 20,
+            totalRuns: 25,
+            totalBalls: 37,
+            batter2Name: "Kusal Mendis",
+            batter2Runs: 7,
+            batter2Balls: 17,
+          },
+          {
+            batter1Name: "Kusal Mendis",
+            batter1Runs: 0,
+            batter1Balls: 0,
+            totalRuns: 0,
+            totalBalls: 3,
+            batter2Name: "Pavan Rathnayake",
+            batter2Runs: 0,
+            batter2Balls: 3,
+          },
+          {
+            batter1Name: "Kusal Mendis",
+            batter1Runs: 31,
+            batter1Balls: 31,
+            totalRuns: 45,
+            totalBalls: 54,
+            batter2Name: "Janith Liyanage",
+            batter2Runs: 14,
+            batter2Balls: 23,
+          },
+          {
+            batter1Name: "Kusal Mendis",
+            batter1Runs: 70,
+            batter1Balls: 65,
+            totalRuns: 149,
+            totalBalls: 123,
+            batter2Name: "Dasun Shanaka",
+            batter2Runs: 71,
+            batter2Balls: 58,
+          },
+          {
+            batter1Name: "Dasun Shanaka",
+            batter1Runs: 8,
+            batter1Balls: 3,
+            totalRuns: 22,
+            totalBalls: 10,
+            batter2Name: "Wanindu Hasaranga",
+            batter2Runs: 12,
+            batter2Balls: 7,
+          },
+        ],
         batting: [
-          bat("o3-s1", "Pathum Nissanka", "c & b Ravindra Jadeja", 63, 72, 8, 0),
-          bat("o3-s2", "Kamindu Mendis", "c KL Rahul b Jasprit Bumrah", 20, 22, 0, 1),
-          bat("o3-s3", "Kusal Mendis", "c KL Rahul b Jasprit Bumrah", 108, 113, 8, 2),
-          bat("o3-s4", "Pavan Rathnayake", "lbw b Washington Sundar", 0, 3, 0, 0),
-          bat("o3-s5", "Janith Liyanage", "b Nitish Kumar Reddy", 14, 23, 0, 1),
+          bat("o3-s1", "Pathum Nissanka", "c Gurnoor Brar b Jasprit Bumrah", 63, 72, 8, 0),
+          bat("o3-s2", "Kamindu Mendis", "c & b Ravindra Jadeja", 20, 22, 0, 1),
+          bat("o3-s3", "Kusal Mendis", "c Washington Sundar b Nitish Kumar Reddy", 108, 113, 8, 2),
+          bat("o3-s4", "Pavan Rathnayake", "c Shubman Gill b Jasprit Bumrah", 0, 3, 0, 0),
+          bat("o3-s5", "Janith Liyanage", "b Washington Sundar", 14, 23, 0, 1),
           bat("o3-s6", "Dasun Shanaka", "not out", 79, 61, 5, 4),
           bat("o3-s7", "Wanindu Hasaranga", "not out", 12, 7, 2, 0),
         ],
         bowling: [
-          bowl("o3-ib1", "Jasprit Bumrah", "10", 63, 2, 1, 0, 0),
-          bowl("o3-ib2", "Mohammed Siraj", "10", 87, 0, 0, 0, 0),
-          bowl("o3-ib3", "Ravindra Jadeja", "10", 30, 1, 1, 0, 0),
-          bowl("o3-ib4", "Washington Sundar", "9", 46, 1, 0, 0, 0),
-          bowl("o3-ib5", "Gurnoor Brar", "9", 61, 0, 0, 0, 0),
-          bowl("o3-ib6", "Nitish Kumar Reddy", "2", 18, 1, 0, 0, 0),
+          bowl("o3-ib1", "Jasprit Bumrah", "10.0", 63, 2, 1, 0, 0),
+          bowl("o3-ib2", "Mohammed Siraj", "10.0", 87, 0, 0, 0, 0),
+          bowl("o3-ib3", "Ravindra Jadeja", "10.0", 30, 1, 1, 0, 0),
+          bowl("o3-ib4", "Washington Sundar", "9.0", 46, 1, 0, 0, 0),
+          bowl("o3-ib5", "Gurnoor Brar", "9.0", 61, 0, 0, 0, 0),
+          bowl("o3-ib6", "Nitish Kumar Reddy", "2.0", 18, 1, 0, 0, 0),
         ],
       },
       {
@@ -3532,7 +3681,139 @@ export const OFFICIAL_SEEDED_CRICKET_MATCHES: CricketMatchDoc[] = [
     ],
   }),
 
-  // 3B. India Women in South Africa 2026 — 2nd ODI (Dec 19, Newlands, Cape Town)
+  // 3B. India Women in South Africa 2026 — Only Test, ODIs & T20Is
+  makeSeedMatch({
+    id: "sa-w-ind-w-2026-test-1",
+    seriesName: "India Women in South Africa 2026",
+    seriesSlug: "ind-w-in-sa-2026",
+    gender: "WOMEN",
+    matchTitle: "Only Test",
+    format: "Test",
+    teamACode: "IND-W",
+    teamAName: "India Women",
+    teamBCode: "SA-W",
+    teamBName: "South Africa Women",
+    venue: "St George's Park, Gqeberha",
+    startTimeIsoInput: "2026-12-09T13:30:00+05:30",
+    status: "COMPLETED",
+    isLocked: true,
+    resultSummary: "Match drawn",
+    playerOfTheMatch: "Harmanpreet Kaur",
+    manOfTheMatch: {
+      name: "Harmanpreet Kaur",
+      teamCode: "IND-W",
+    },
+    matchNumber: 1,
+    seriesLength: 1,
+    isSeriesFinale: true,
+    squadDeclared: true,
+    teamASquad: IND_W_SA_SQUAD_2026,
+    teamBSquad: SA_W_SQUAD_2026,
+    innings: [
+      {
+        id: "indw-saw-test-inn1",
+        inningsNumber: 1,
+        battingTeamCode: "IND-W",
+        battingTeamName: "India Women",
+        runs: 457,
+        wickets: 10,
+        overs: "120.0",
+        note: "1st Innings",
+        batting: [],
+        bowling: [],
+      },
+      {
+        id: "indw-saw-test-inn2",
+        inningsNumber: 2,
+        battingTeamCode: "SA-W",
+        battingTeamName: "South Africa Women",
+        runs: 276,
+        wickets: 10,
+        overs: "92.0",
+        note: "1st Innings",
+        batting: [],
+        bowling: [],
+      },
+      {
+        id: "indw-saw-test-inn3",
+        inningsNumber: 3,
+        battingTeamCode: "SA-W",
+        battingTeamName: "South Africa Women",
+        runs: 358,
+        wickets: 6,
+        overs: "104.0",
+        note: "2nd Innings (declared)",
+        batting: [],
+        bowling: [],
+      },
+      {
+        id: "indw-saw-test-inn4",
+        inningsNumber: 4,
+        battingTeamCode: "IND-W",
+        battingTeamName: "India Women",
+        runs: 103,
+        wickets: 6,
+        overs: "38.0",
+        note: "2nd Innings",
+        batting: [],
+        bowling: [],
+      },
+    ],
+  }),
+  makeSeedMatch({
+    id: "sa-w-ind-w-2026-odi-1",
+    seriesName: "India Women in South Africa 2026",
+    seriesSlug: "ind-w-in-sa-2026",
+    gender: "WOMEN",
+    matchTitle: "1st ODI",
+    format: "ODI",
+    teamACode: "IND-W",
+    teamAName: "India Women",
+    teamBCode: "SA-W",
+    teamBName: "South Africa Women",
+    venue: "Boland Park, Paarl",
+    startTimeIsoInput: "2026-12-16T13:30:00+05:30",
+    status: "COMPLETED",
+    isLocked: true,
+    resultSummary: "India Women won by 80 runs",
+    playerOfTheMatch: "Harmanpreet Kaur",
+    manOfTheMatch: {
+      name: "Harmanpreet Kaur",
+      teamCode: "IND-W",
+    },
+    matchNumber: 1,
+    seriesLength: 3,
+    isSeriesFinale: false,
+    squadDeclared: true,
+    teamASquad: IND_W_SA_SQUAD_2026,
+    teamBSquad: SA_W_SQUAD_2026,
+    innings: [
+      {
+        id: "indw-saw-odi1-inn1",
+        inningsNumber: 1,
+        battingTeamCode: "IND-W",
+        battingTeamName: "India Women",
+        runs: 286,
+        wickets: 10,
+        overs: "50.0",
+        note: "Innings Complete",
+        batting: [],
+        bowling: [],
+      },
+      {
+        id: "indw-saw-odi1-inn2",
+        inningsNumber: 2,
+        battingTeamCode: "SA-W",
+        battingTeamName: "South Africa Women",
+        runs: 206,
+        wickets: 10,
+        overs: "44.2",
+        note: "Target 287",
+        batting: [],
+        bowling: [],
+      },
+    ],
+  }),
   makeSeedMatch({
     id: "sa-w-ind-w-2026-odi-2",
     seriesName: "India Women in South Africa 2026",
@@ -3557,7 +3838,9 @@ export const OFFICIAL_SEEDED_CRICKET_MATCHES: CricketMatchDoc[] = [
     matchNumber: 2,
     seriesLength: 3,
     isSeriesFinale: false,
-    squadDeclared: false,
+    squadDeclared: true,
+    teamASquad: IND_W_SA_SQUAD_2026,
+    teamBSquad: SA_W_SQUAD_2026,
     innings: [
       {
         id: "indw-saw-odi2-inn1",
@@ -3655,9 +3938,99 @@ export const OFFICIAL_SEEDED_CRICKET_MATCHES: CricketMatchDoc[] = [
           bat("sw-o2-b10", "Ayabonga Khaka", "not out", 18, 33),
           bat("sw-o2-b11", "Nonkululeko Mlaba", "out", 9, 7),
         ],
-        bowling: [],
+        bowling: [
+          bowl("iw-o2-bw1", "Sayali Satghare", "9.0", 43, 4, 0, 0, 0),
+          bowl("iw-o2-bw2", "Kranti Gaud", "9.0", 53, 2, 0, 0, 0),
+          bowl("iw-o2-bw3", "Prema Rawat", "8.0", 35, 1, 0, 0, 0),
+          bowl("iw-o2-bw4", "Deepti Sharma", "10.0", 43, 1, 0, 0, 0),
+          bowl("iw-o2-bw5", "Shafali Verma", "2.0", 10, 1, 0, 0, 0),
+        ],
       },
     ],
+  }),
+  makeSeedMatch({
+    id: "sa-w-ind-w-2026-odi-3",
+    seriesName: "India Women in South Africa 2026",
+    seriesSlug: "ind-w-in-sa-2026",
+    gender: "WOMEN",
+    matchTitle: "3rd ODI",
+    format: "ODI",
+    teamACode: "IND-W",
+    teamAName: "India Women",
+    teamBCode: "SA-W",
+    teamBName: "South Africa Women",
+    venue: "Mangaung Oval, Bloemfontein",
+    startTimeIsoInput: "2026-12-22T13:30:00+05:30",
+    status: "UPCOMING",
+    matchNumber: 3,
+    seriesLength: 3,
+    isSeriesFinale: true,
+    squadDeclared: true,
+    teamASquad: IND_W_SA_SQUAD_2026,
+    teamBSquad: SA_W_SQUAD_2026,
+  }),
+  makeSeedMatch({
+    id: "sa-w-ind-w-2026-t20i-1",
+    seriesName: "India Women in South Africa 2026",
+    seriesSlug: "ind-w-in-sa-2026",
+    gender: "WOMEN",
+    matchTitle: "1st T20I",
+    format: "T20I",
+    teamACode: "IND-W",
+    teamAName: "India Women",
+    teamBCode: "SA-W",
+    teamBName: "South Africa Women",
+    venue: "SuperSport Park, Centurion",
+    startTimeIsoInput: "2026-12-26T18:30:00+05:30",
+    status: "UPCOMING",
+    matchNumber: 1,
+    seriesLength: 3,
+    isSeriesFinale: false,
+    squadDeclared: true,
+    teamASquad: IND_W_SA_SQUAD_2026,
+    teamBSquad: SA_W_SQUAD_2026,
+  }),
+  makeSeedMatch({
+    id: "sa-w-ind-w-2026-t20i-2",
+    seriesName: "India Women in South Africa 2026",
+    seriesSlug: "ind-w-in-sa-2026",
+    gender: "WOMEN",
+    matchTitle: "2nd T20I",
+    format: "T20I",
+    teamACode: "IND-W",
+    teamAName: "India Women",
+    teamBCode: "SA-W",
+    teamBName: "South Africa Women",
+    venue: "Wanderers Stadium, Johannesburg",
+    startTimeIsoInput: "2026-12-29T18:30:00+05:30",
+    status: "UPCOMING",
+    matchNumber: 2,
+    seriesLength: 3,
+    isSeriesFinale: false,
+    squadDeclared: true,
+    teamASquad: IND_W_SA_SQUAD_2026,
+    teamBSquad: SA_W_SQUAD_2026,
+  }),
+  makeSeedMatch({
+    id: "sa-w-ind-w-2026-t20i-3",
+    seriesName: "India Women in South Africa 2026",
+    seriesSlug: "ind-w-in-sa-2026",
+    gender: "WOMEN",
+    matchTitle: "3rd T20I",
+    format: "T20I",
+    teamACode: "IND-W",
+    teamAName: "India Women",
+    teamBCode: "SA-W",
+    teamBName: "South Africa Women",
+    venue: "Willowmoore Park, Benoni",
+    startTimeIsoInput: "2026-12-30T18:30:00+05:30",
+    status: "UPCOMING",
+    matchNumber: 3,
+    seriesLength: 3,
+    isSeriesFinale: true,
+    squadDeclared: true,
+    teamASquad: IND_W_SA_SQUAD_2026,
+    teamBSquad: SA_W_SQUAD_2026,
   }),
 
   // 4-6. Sri Lanka in India 2026 — Remaining T20Is
