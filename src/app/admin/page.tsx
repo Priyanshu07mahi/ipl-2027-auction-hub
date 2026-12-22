@@ -47,7 +47,7 @@ function AdminHubOverview() {
           </div>
           <div>
             <h1 className="text-lg font-black text-white sm:text-xl">
-              Admin Switcher Hub
+              KhelDesk Admin Hub
             </h1>
             <p className="text-xs text-slate-400">
               Choose a dedicated admin desk below. Your Firebase session is

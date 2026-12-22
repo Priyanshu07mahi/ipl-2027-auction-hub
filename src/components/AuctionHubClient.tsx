@@ -943,7 +943,7 @@ export function AuctionHubClient() {
                 Firebase Configuration Required
               </h1>
               <p className="mt-2 text-sm leading-relaxed text-slate-300">
-                To connect IPL 2027 Live Hub to real-time Firestore and Admin
+                To connect KhelDesk to real-time Firestore and Admin
                 Authentication, copy{" "}
                 <code className="rounded bg-slate-800 px-1.5 py-0.5 text-amber-300">
                   .env.example

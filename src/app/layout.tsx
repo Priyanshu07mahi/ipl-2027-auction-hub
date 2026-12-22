@@ -4,9 +4,15 @@ import "./globals.css";
 import { Navbar } from "@/components/Navbar";
 
 export const metadata: Metadata = {
-  title: "IPL 2027 Live Auction & Season Hub",
+  title: "KhelDesk — Live Cricket Scores, Scorecards & Season Hub",
   description:
-    "Live IPL 2027 auction tracker, franchise purses, squads, and match schedule.",
+    "Live cricket scores, ball-by-ball scorecards, India fixtures, series hubs, and the IPL 2027 auction.",
+  openGraph: {
+    title: "KhelDesk",
+    description: "Live Cricket Scores, Scorecards & Season Hub",
+    siteName: "KhelDesk",
+    type: "website",
+  },
   icons: {
     icon: "/IPL-logo.png",
     shortcut: "/IPL-logo.png",

@@ -103,7 +103,7 @@ export function AdminAuthGate({ activeDesk, children }: AdminAuthGateProps) {
             </div>
             <div>
               <h1 className="text-lg font-bold text-white">
-                Cricket &amp; IPL 2027 Admin Login
+                KhelDesk Admin Login
               </h1>
               <p className="text-xs text-slate-400">
                 Sign in once to access both Matches Desk &amp; IPL 2027 Auction

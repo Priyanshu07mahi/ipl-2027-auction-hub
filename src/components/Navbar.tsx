@@ -30,20 +30,20 @@ export function Navbar({ isConnected }: NavbarProps) {
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src="/IPL-logo.png"
-            alt="IPL 2027"
+            alt="KhelDesk"
             className="h-9 w-auto shrink-0 object-contain sm:h-11"
           />
           <div className="min-w-0 border-l border-slate-800 pl-2.5 sm:pl-3">
             <div className="flex items-center gap-2">
               <span className="truncate text-xs font-black tracking-wider text-white sm:text-sm">
-                CRICKET &amp; IPL 2027 HUB
+                KHELDESK
               </span>
               <span className="hidden rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-300 md:inline-block">
-                Matches &amp; Auction
+                Matches &amp; IPL 2027
               </span>
             </div>
             <p className="hidden text-[11px] text-slate-400 sm:block">
-              Live Scorecards, India Fixtures &amp; IPL 2027 Hub
+              Live Cricket Scores, Scorecards &amp; Season Hub
             </p>
           </div>
         </Link>
