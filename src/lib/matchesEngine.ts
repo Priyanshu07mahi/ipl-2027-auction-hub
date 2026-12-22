@@ -812,6 +812,19 @@ export function enrichMatchesWithSeriesMediaAndDefaults(
       m.seriesSlug === "ind-w-in-sa-2026"
         ? indWSaSeeds.find((s) => s.id === m.id)
         : undefined;
+    const isCompletedIndWOdi =
+      m.id === "sa-w-ind-w-2026-odi-1" || m.id === "sa-w-ind-w-2026-odi-2";
+    const needsIndWOdiInningsHydration =
+      isCompletedIndWOdi &&
+      indWSaSeed?.innings &&
+      indWSaSeed.innings.length >= 2 &&
+      (!m.innings ||
+        m.innings.length < 2 ||
+        (m.innings[0]?.batting?.length ?? 0) === 0 ||
+        (m.innings[1]?.bowling?.length ?? 0) === 0);
+    const hydratedInnings = needsIndWOdiInningsHydration
+      ? indWSaSeed!.innings
+      : normalizedInnings;
     const baseTeamASquad =
       m.teamASquad && m.teamASquad.length > 0
         ? m.teamASquad
@@ -831,7 +844,17 @@ export function enrichMatchesWithSeriesMediaAndDefaults(
 
     return {
       ...m,
-      innings: normalizedInnings,
+      innings: hydratedInnings,
+      ...(isCompletedIndWOdi && indWSaSeed
+        ? {
+            status: "COMPLETED" as const,
+            resultSummary: m.resultSummary || indWSaSeed.resultSummary,
+            playerOfTheMatch: m.playerOfTheMatch || indWSaSeed.playerOfTheMatch,
+            manOfTheMatch: m.manOfTheMatch?.matchContribution
+              ? m.manOfTheMatch
+              : indWSaSeed.manOfTheMatch ?? m.manOfTheMatch,
+          }
+        : {}),
       seriesName,
       ...(seriesSlug ? { seriesSlug } : {}),
       ...(typeof matchNumber === "number" ? { matchNumber } : {}),
@@ -3832,13 +3855,14 @@ export const OFFICIAL_SEEDED_CRICKET_MATCHES: CricketMatchDoc[] = [
     manOfTheMatch: {
       name: "Harmanpreet Kaur",
       teamCode: "IND-W",
+      matchContribution: "110 off 103",
     },
     matchNumber: 1,
     seriesLength: 3,
     isSeriesFinale: false,
     squadDeclared: true,
-    teamASquad: IND_W_SA_SQUAD_2026,
-    teamBSquad: SA_W_SQUAD_2026,
+    teamASquad: IND_W_ODI_SQUAD,
+    teamBSquad: SA_W_ODI_SQUAD,
     innings: [
       {
         id: "indw-saw-odi1-inn1",
@@ -3847,9 +3871,24 @@ export const OFFICIAL_SEEDED_CRICKET_MATCHES: CricketMatchDoc[] = [
         battingTeamName: "India Women",
         runs: 286,
         wickets: 10,
-        overs: "50.0",
+        overs: "48.2",
         note: "Innings Complete",
-        batting: [],
+        extras: {
+          byes: 0,
+          legByes: 0,
+          wides: 11,
+          noBalls: 0,
+          penalty: 0,
+          total: 11,
+        },
+        fallOfWickets: ["0-1", "286-10"],
+        fallOfWicketsList: [
+          { player: "Wicket 1", score: "0-1", over: "" },
+          { player: "Wicket 10", score: "286-10", over: "48.2" },
+        ],
+        batting: [
+          bat("iw-o1-b1", "Harmanpreet Kaur", "out", 110, 103),
+        ],
         bowling: [],
       },
       {
@@ -3859,10 +3898,29 @@ export const OFFICIAL_SEEDED_CRICKET_MATCHES: CricketMatchDoc[] = [
         battingTeamName: "South Africa Women",
         runs: 206,
         wickets: 10,
-        overs: "44.2",
+        overs: "44.5",
         note: "Target 287",
+        extras: {
+          byes: 0,
+          legByes: 0,
+          wides: 8,
+          noBalls: 0,
+          penalty: 0,
+          total: 8,
+        },
+        fallOfWickets: ["8-1", "206-10"],
+        fallOfWicketsList: [
+          { player: "Wicket 1", score: "8-1", over: "" },
+          { player: "Wicket 10", score: "206-10", over: "44.5" },
+        ],
         batting: [],
-        bowling: [],
+        bowling: [
+          bowl("iw-o1-bw1", "Sayali Satghare", "9.0", 52, 3, 0, 0, 0),
+          bowl("iw-o1-bw2", "Shree Charani", "9.0", 27, 3, 0, 0, 0),
+          bowl("iw-o1-bw3", "Kranti Gaud", "9.0", 44, 1, 0, 0, 0),
+          bowl("iw-o1-bw4", "Prema Rawat", "8.0", 30, 1, 0, 0, 0),
+          bowl("iw-o1-bw5", "Shafali Verma", "3.0", 14, 1, 0, 0, 0),
+        ],
       },
     ],
   }),
@@ -3886,6 +3944,7 @@ export const OFFICIAL_SEEDED_CRICKET_MATCHES: CricketMatchDoc[] = [
     manOfTheMatch: {
       name: "Sayali Satghare",
       teamCode: "IND-W",
+      matchContribution: "4/43",
     },
     matchNumber: 2,
     seriesLength: 3,
