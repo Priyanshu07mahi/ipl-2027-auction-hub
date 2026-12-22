@@ -5843,9 +5843,16 @@ export function AdminMatchesDeskClient() {
                                           Wide (Stumped / Run Out)
                                         </option>
                                         <option value="no_ball">
-                                          No Ball (Run Out)
+                                          No Ball (Run Out only — Law 21)
                                         </option>
                                       </select>
+                                      {wicketDeliveryKind === "no_ball" &&
+                                        wicketType !== "run_out" &&
+                                        wicketType !== "retired_hurt" && (
+                                          <p className="mt-1 text-[10px] font-semibold text-amber-300">
+                                            Law 21: Only Run Out applies on a No Ball.
+                                          </p>
+                                        )}
                                     </div>
                                   </div>
 

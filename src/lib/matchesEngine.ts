@@ -6726,6 +6726,24 @@ export function applyLiveBallToMatchState(
     deliveryKind === "wide_no_ball_override" ||
     deliveryKind === "penalty";
   const countsAsLegalBall = !isIllegal && !isRetiredHurt;
+  // ICC Law 21.15: No-ball counts as a ball faced by the striker; wide never does.
+  const countsAsBatterBall =
+    (countsAsLegalBall ||
+      deliveryKind === "no_ball" ||
+      deliveryKind === "wide_no_ball_override") &&
+    !isRetiredHurt;
+
+  if (
+    hasWicket &&
+    (deliveryKind === "no_ball" || deliveryKind === "wide_no_ball_override") &&
+    wicketDetails?.dismissalType &&
+    wicketDetails.dismissalType !== "run_out" &&
+    wicketDetails.dismissalType !== "retired_hurt"
+  ) {
+    throw new Error(
+      "Law 21: On a No Ball, a batter cannot be dismissed bowled, caught, lbw, stumped, or hit wicket (only Run Out applies)."
+    );
+  }
 
   const prevLegalBalls = oversStringToTotalBalls(inn.overs);
   const ballOverLabel = `${Math.floor(prevLegalBalls / 6)}.${(prevLegalBalls % 6) + 1}`;
@@ -6744,14 +6762,12 @@ export function applyLiveBallToMatchState(
   const nextLegalBalls = countsAsLegalBall ? prevLegalBalls + 1 : prevLegalBalls;
   inn.overs = totalBallsToOversString(nextLegalBalls);
 
-  if (countsAsLegalBall) {
-    if (strikerRow) {
-      strikerRow.balls += 1;
-    }
-    if (bowlerRow) {
-      const nextBwBalls = oversStringToTotalBalls(bowlerRow.overs) + 1;
-      bowlerRow.overs = totalBallsToOversString(nextBwBalls);
-    }
+  if (countsAsBatterBall && strikerRow) {
+    strikerRow.balls += 1;
+  }
+  if (countsAsLegalBall && bowlerRow) {
+    const nextBwBalls = oversStringToTotalBalls(bowlerRow.overs) + 1;
+    bowlerRow.overs = totalBallsToOversString(nextBwBalls);
   }
 
   let swapForRuns = false;
@@ -6834,12 +6850,27 @@ export function applyLiveBallToMatchState(
         ? `Wide + ${wideExtra}! ${wideTotal} wides signalled against ${bowlLabel}.`
         : `Wide ball! ${bowlLabel} strays down the leg/off channel.`;
   } else if (deliveryKind === "no_ball") {
-    const nbBatRuns = Math.max(0, Math.round(input.batRuns ?? 0));
-    const nbTotal = 1 + nbBatRuns;
+    const nbExtraKind = wicketDetails?.runOutExtraType;
+    const isNbByeOrLegBye =
+      nbExtraKind === "BYE" || nbExtraKind === "LEG_BYE";
+    const nbByeRuns = isNbByeOrLegBye
+      ? Math.max(0, Math.round(input.extraRuns ?? 0))
+      : 0;
+    const nbBatRuns = isNbByeOrLegBye
+      ? 0
+      : Math.max(0, Math.round(input.batRuns ?? 0));
+    const nbTotal = 1 + nbBatRuns + nbByeRuns;
     inn.runs += nbTotal;
     extras.noBalls = (extras.noBalls ?? 0) + 1;
     ballBatRuns = nbBatRuns;
     ballNoBalls = 1;
+    if (nbExtraKind === "BYE" && nbByeRuns > 0) {
+      extras.byes = (extras.byes ?? 0) + nbByeRuns;
+      ballByes = nbByeRuns;
+    } else if (nbExtraKind === "LEG_BYE" && nbByeRuns > 0) {
+      extras.legByes = (extras.legByes ?? 0) + nbByeRuns;
+      ballLegByes = nbByeRuns;
+    }
     if (strikerRow && nbBatRuns > 0) {
       strikerRow.runs += nbBatRuns;
       if (nbBatRuns === 4) strikerRow.fours += 1;
@@ -6847,36 +6878,39 @@ export function applyLiveBallToMatchState(
     }
     if (bowlerRow) {
       bowlerRow.noBalls = (bowlerRow.noBalls ?? 0) + 1;
-      bowlerRow.runs += nbTotal;
+      // Byes / leg-byes on a no-ball do not charge the bowler beyond the 1-run no-ball penalty
+      bowlerRow.runs += 1 + nbBatRuns;
     }
-    if (nbBatRuns % 2 === 1) swapForRuns = true;
-    recentChip = nbBatRuns > 0 ? `${nbTotal}nb` : "NB";
+    if ((nbBatRuns + nbByeRuns) % 2 === 1) swapForRuns = true;
+    recentChip = nbTotal > 1 ? `${nbTotal}nb` : "NB";
     commText =
-      nbBatRuns === 4
-        ? `NO BALL + FOUR! ${batLabel} smashes ${bowlLabel} — 5 runs added and Free Hit!`
-        : nbBatRuns === 6
-          ? `NO BALL + SIX! ${batLabel} launches ${bowlLabel} over the ropes — 7 runs and Free Hit!`
-          : nbBatRuns > 0
-            ? `No ball + ${nbBatRuns}! ${batLabel} takes ${nbBatRuns} off ${bowlLabel}, ${nbTotal} added (Free Hit).`
-            : `No ball called against ${bowlLabel}! Free hit coming up.`;
+      nbByeRuns > 0
+        ? `No ball + ${nbByeRuns} ${nbExtraKind === "BYE" ? "bye" : "leg bye"}${nbByeRuns === 1 ? "" : "s"}! ${nbTotal} added (Free Hit).`
+        : nbBatRuns === 4
+          ? `NO BALL + FOUR! ${batLabel} smashes ${bowlLabel} — 5 runs added and Free Hit!`
+          : nbBatRuns === 6
+            ? `NO BALL + SIX! ${batLabel} launches ${bowlLabel} over the ropes — 7 runs and Free Hit!`
+            : nbBatRuns > 0
+              ? `No ball + ${nbBatRuns}! ${batLabel} takes ${nbBatRuns} off ${bowlLabel}, ${nbTotal} added (Free Hit).`
+              : `No ball called against ${bowlLabel}! Free hit coming up.`;
   } else if (deliveryKind === "wide_no_ball_override") {
+    // Law 21: No-ball overrides wide when both occur on the same delivery
     const overrideExtra = Math.max(0, Math.round(input.extraRuns ?? 0));
-    const overrideTotal = 2 + overrideExtra;
+    const overrideTotal = 1 + overrideExtra;
     inn.runs += overrideTotal;
-    extras.wides = (extras.wides ?? 0) + 1;
     extras.noBalls = (extras.noBalls ?? 0) + 1;
-    extras.penalty = (extras.penalty ?? 0) + overrideExtra;
-    ballWides = 1;
+    if (overrideExtra > 0) {
+      extras.penalty = (extras.penalty ?? 0) + overrideExtra;
+      ballPenalty = overrideExtra;
+    }
     ballNoBalls = 1;
-    ballPenalty = overrideExtra;
     if (bowlerRow) {
-      bowlerRow.wides = (bowlerRow.wides ?? 0) + 1;
       bowlerRow.noBalls = (bowlerRow.noBalls ?? 0) + 1;
       bowlerRow.runs += overrideTotal;
     }
     if (overrideExtra % 2 === 1) swapForRuns = true;
-    recentChip = overrideExtra > 0 ? `WD+NB+${overrideExtra}` : "WD+NB";
-    commText = `Override (${recentChip}): ${overrideTotal} extra runs added against ${bowlLabel} (ball not counted).`;
+    recentChip = overrideExtra > 0 ? `NB+${overrideExtra}` : "NB";
+    commText = `No ball (overrides wide, ${recentChip}): ${overrideTotal} extra run${overrideTotal === 1 ? "" : "s"} against ${bowlLabel} (ball not counted in over).`;
   } else {
     const byeAmt = Math.max(1, Math.round(input.extraRuns ?? 1));
     inn.runs += byeAmt;
