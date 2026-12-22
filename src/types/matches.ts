@@ -47,6 +47,7 @@ export interface MatchOverBallLog {
   id: string;
   overNumber: number;
   bowlerName: string;
+  batterName?: string;
   deliveryKind: LiveDeliveryKind;
   isLegalBall: boolean;
   batRuns: number;
@@ -311,6 +312,14 @@ export type MatchCelebrationKind =
   | "WICKET"
   | "THREE_FOR"
   | "FIVE_FOR"
+  | "SIX_HAT_TRICK"
+  | "FOUR_SIXES"
+  | "FIVE_SIXES"
+  | "SIX_SIXES_OVER"
+  | "SIX_FOURS_OVER"
+  | "ON_HAT_TRICK"
+  | "HAT_TRICK"
+  | "DOUBLE_HAT_TRICK"
   | "MILESTONE_NOTE";
 
 export interface MatchCelebrationEvent {

@@ -6057,15 +6057,219 @@ export interface ApplyLiveBallResult {
 }
 
 const CELEBRATION_PRIORITY: Record<MatchCelebrationKind, number> = {
-  DOUBLE_CENTURY: 1,
-  FIVE_FOR: 2,
-  ONE_FIFTY: 3,
-  CENTURY: 4,
-  THREE_FOR: 5,
-  FIFTY: 6,
-  WICKET: 7,
-  MILESTONE_NOTE: 8,
+  DOUBLE_HAT_TRICK: 1,
+  HAT_TRICK: 2,
+  SIX_SIXES_OVER: 3,
+  SIX_FOURS_OVER: 4,
+  FIVE_SIXES: 5,
+  FOUR_SIXES: 6,
+  SIX_HAT_TRICK: 7,
+  ON_HAT_TRICK: 8,
+  DOUBLE_CENTURY: 9,
+  FIVE_FOR: 10,
+  ONE_FIFTY: 11,
+  CENTURY: 12,
+  THREE_FOR: 13,
+  FIFTY: 14,
+  WICKET: 15,
+  MILESTONE_NOTE: 16,
 };
+
+const BOWLER_HAT_TRICK_ELIGIBLE_DISMISSALS = new Set<DismissalType>([
+  "bowled",
+  "caught",
+  "caught_and_bowled",
+  "lbw",
+  "stumped",
+  "hit_wicket",
+]);
+
+export function detectStreakCelebrations(
+  inningsList: MatchInningsSnapshot[],
+  teamACode: string,
+  seenKeys: Set<string>,
+  nowMs: number
+): MatchCelebrationEvent[] {
+  const results: MatchCelebrationEvent[] = [];
+  const teamAUpper = teamACode.trim().toUpperCase();
+
+  // Cross-innings eligible bowler wicket streak (same match, same bowler)
+  const bowlerWicketStreak = new Map<string, number>();
+
+  // Find the last non-empty innings that just received a delivery
+  let activeInnIdx = -1;
+  for (let i = inningsList.length - 1; i >= 0; i--) {
+    if ((inningsList[i]?.ballLog?.length ?? 0) > 0) {
+      activeInnIdx = i;
+      break;
+    }
+  }
+  if (activeInnIdx < 0) return results;
+
+  for (let innIdx = 0; innIdx <= activeInnIdx; innIdx++) {
+    const inn = inningsList[innIdx];
+    const log = inn?.ballLog ?? [];
+    if (log.length === 0) continue;
+
+    const isTeamABatting =
+      inn.battingTeamCode.trim().toUpperCase() === teamAUpper;
+    const batSide: "A" | "B" = isTeamABatting ? "A" : "B";
+    const bowlSide: "A" | "B" = isTeamABatting ? "B" : "A";
+
+    const batterSixStreak = new Map<string, number>();
+    const batterFourInOver = new Map<string, { over: number; count: number }>();
+
+    for (let bi = 0; bi < log.length; bi++) {
+      const bl = log[bi];
+      const isFinalBallOfMatch = innIdx === activeInnIdx && bi === log.length - 1;
+      const batterName = (bl.batterName ?? "").trim();
+      const bowlerName = (bl.bowlerName ?? "").trim();
+      const normBatter = batterName.toLowerCase();
+      const normBowler = bowlerName.toLowerCase();
+
+      // 1) Consecutive Sixes (across overs) & Six Fours in an Over (strict single-over)
+      const facedDelivery =
+        bl.deliveryKind === "legal" ||
+        bl.deliveryKind === "bye" ||
+        bl.deliveryKind === "leg_bye" ||
+        bl.deliveryKind === "no_ball";
+
+      if (batterName && facedDelivery) {
+        if (bl.batRuns === 6) {
+          const nextSix = (batterSixStreak.get(normBatter) ?? 0) + 1;
+          batterSixStreak.set(normBatter, nextSix);
+          batterFourInOver.set(normBatter, { over: bl.overNumber, count: 0 });
+
+          if (isFinalBallOfMatch && nextSix >= 3) {
+            const kind: MatchCelebrationKind =
+              nextSix >= 6
+                ? "SIX_SIXES_OVER"
+                : nextSix === 5
+                  ? "FIVE_SIXES"
+                  : nextSix === 4
+                    ? "FOUR_SIXES"
+                    : "SIX_HAT_TRICK";
+            const label =
+              nextSix >= 6
+                ? "SIX SIXES IN AN OVER"
+                : nextSix === 5
+                  ? "FIVE SIXES"
+                  : nextSix === 4
+                    ? "FOUR SIXES"
+                    : "HAT-TRICK SIXES";
+            const key = `streak-six-${innIdx}-${normBatter.replace(/[^a-z0-9]+/g, "-")}-${nextSix}-${bl.id}`;
+            if (!seenKeys.has(key)) {
+              seenKeys.add(key);
+              results.push({
+                id: `cel-${key}-${nowMs}`,
+                key,
+                kind,
+                teamSide: batSide,
+                playerName: batterName,
+                statLine: `${nextSix} consecutive sixes!`,
+                over: inn.overs,
+                subtext: label,
+                triggeredAtMs: nowMs,
+                dismissAfterBalls: 2,
+              });
+            }
+          }
+        } else if (bl.batRuns === 4) {
+          batterSixStreak.set(normBatter, 0);
+          const prevFour = batterFourInOver.get(normBatter);
+          const nextFourCount =
+            prevFour && prevFour.over === bl.overNumber ? prevFour.count + 1 : 1;
+          batterFourInOver.set(normBatter, {
+            over: bl.overNumber,
+            count: nextFourCount,
+          });
+          // Strict single-over gate: ONLY fire at exactly 6 consecutive fours in the same over
+          if (isFinalBallOfMatch && nextFourCount === 6) {
+            const key = `streak-four-over-${innIdx}-${normBatter.replace(/[^a-z0-9]+/g, "-")}-ov${bl.overNumber}`;
+            if (!seenKeys.has(key)) {
+              seenKeys.add(key);
+              results.push({
+                id: `cel-${key}-${nowMs}`,
+                key,
+                kind: "SIX_FOURS_OVER",
+                teamSide: batSide,
+                playerName: batterName,
+                statLine: `6 fours in over ${bl.overNumber}!`,
+                over: inn.overs,
+                subtext: "SIX FOURS IN AN OVER",
+                triggeredAtMs: nowMs,
+                dismissAfterBalls: 2,
+              });
+            }
+          }
+        } else {
+          batterSixStreak.set(normBatter, 0);
+          batterFourInOver.set(normBatter, { over: bl.overNumber, count: 0 });
+        }
+      }
+
+      // 2) Hat-Trick Wickets & On-Hat-Trick Alert (strict cricket rules)
+      // Wides and no-balls do NOT break the streak; non-bowler dismissals do NOT reset it.
+      if (bowlerName) {
+        const isExtraNoLegal =
+          bl.deliveryKind === "wide" ||
+          bl.deliveryKind === "no_ball" ||
+          bl.deliveryKind === "wide_no_ball_override";
+        const isEligibleWicket = Boolean(
+          bl.isWicket &&
+            bl.dismissalType &&
+            BOWLER_HAT_TRICK_ELIGIBLE_DISMISSALS.has(bl.dismissalType)
+        );
+        const isNonBowlerWicket = Boolean(
+          bl.isWicket &&
+            (!bl.dismissalType ||
+              !BOWLER_HAT_TRICK_ELIGIBLE_DISMISSALS.has(bl.dismissalType))
+        );
+
+        if (isEligibleWicket) {
+          const nextHt = (bowlerWicketStreak.get(normBowler) ?? 0) + 1;
+          bowlerWicketStreak.set(normBowler, nextHt);
+
+          if (isFinalBallOfMatch && nextHt >= 2) {
+            const kind: MatchCelebrationKind =
+              nextHt >= 4
+                ? "DOUBLE_HAT_TRICK"
+                : nextHt === 3
+                  ? "HAT_TRICK"
+                  : "ON_HAT_TRICK";
+            const label =
+              nextHt >= 4
+                ? "DOUBLE HAT-TRICK"
+                : nextHt === 3
+                  ? "HAT-TRICK"
+                  : "ON HAT-TRICK";
+            const key = `streak-ht-${normBowler.replace(/[^a-z0-9]+/g, "-")}-${nextHt}-${bl.id}`;
+            if (!seenKeys.has(key)) {
+              seenKeys.add(key);
+              results.push({
+                id: `cel-${key}-${nowMs}`,
+                key,
+                kind,
+                teamSide: bowlSide,
+                playerName: bowlerName,
+                statLine: `${nextHt} consecutive wickets!`,
+                over: inn.overs,
+                subtext: label,
+                triggeredAtMs: nowMs,
+                dismissAfterBalls: 2,
+              });
+            }
+          }
+        } else if (!isExtraNoLegal && !isNonBowlerWicket && bl.isLegalBall) {
+          // Legal dot/run delivery breaks the bowler's wicket streak
+          bowlerWicketStreak.set(normBowler, 0);
+        }
+      }
+    }
+  }
+
+  return results;
+}
 
 export function sanitizeCelebrationEvent(
   ev: MatchCelebrationEvent
@@ -6264,6 +6468,14 @@ export function detectScorecardCelebrations(
       }
     }
   });
+
+  const streakEvents = detectStreakCelebrations(
+    nextMatch.innings ?? [],
+    nextMatch.teamACode || prevMatch.teamACode || "",
+    seenKeys,
+    nowMs
+  );
+  detected.push(...streakEvents);
 
   return detected.sort(
     (a, b) => CELEBRATION_PRIORITY[a.kind] - CELEBRATION_PRIORITY[b.kind]
@@ -6820,6 +7032,7 @@ export function applyLiveBallToMatchState(
     id: entryId,
     overNumber: Math.floor(prevLegalBalls / 6) + 1,
     bowlerName: bowlerName || "Bowler",
+    batterName: batLabel || undefined,
     deliveryKind,
     isLegalBall: countsAsLegalBall,
     batRuns: ballBatRuns,

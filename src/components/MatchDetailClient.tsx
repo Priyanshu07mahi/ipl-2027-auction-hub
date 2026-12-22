@@ -1424,6 +1424,22 @@ function celebrationKindBadge(kind: MatchCelebrationKind): string {
       return "3-WICKET HAUL";
     case "FIVE_FOR":
       return "5-WICKET HAUL";
+    case "SIX_HAT_TRICK":
+      return "HAT-TRICK SIXES";
+    case "FOUR_SIXES":
+      return "FOUR SIXES";
+    case "FIVE_SIXES":
+      return "FIVE SIXES";
+    case "SIX_SIXES_OVER":
+      return "SIX SIXES IN AN OVER";
+    case "SIX_FOURS_OVER":
+      return "SIX FOURS IN AN OVER";
+    case "ON_HAT_TRICK":
+      return "ON HAT-TRICK";
+    case "HAT_TRICK":
+      return "HAT-TRICK";
+    case "DOUBLE_HAT_TRICK":
+      return "DOUBLE HAT-TRICK";
     case "MILESTONE_NOTE":
       return "MILESTONE";
   }
@@ -1445,6 +1461,22 @@ function celebrationShortChip(kind: MatchCelebrationKind): string {
       return "3W";
     case "FIVE_FOR":
       return "5W";
+    case "SIX_HAT_TRICK":
+      return "6×3";
+    case "FOUR_SIXES":
+      return "6×4";
+    case "FIVE_SIXES":
+      return "6×5";
+    case "SIX_SIXES_OVER":
+      return "6×6";
+    case "SIX_FOURS_OVER":
+      return "4×6";
+    case "ON_HAT_TRICK":
+      return "HT?";
+    case "HAT_TRICK":
+      return "HT";
+    case "DOUBLE_HAT_TRICK":
+      return "2HT";
     case "MILESTONE_NOTE":
       return "★";
   }
@@ -1472,7 +1504,10 @@ function ActiveCelebrationBanner({
   const isWicketOrBowling =
     event.kind === "WICKET" ||
     event.kind === "THREE_FOR" ||
-    event.kind === "FIVE_FOR";
+    event.kind === "FIVE_FOR" ||
+    event.kind === "ON_HAT_TRICK" ||
+    event.kind === "HAT_TRICK" ||
+    event.kind === "DOUBLE_HAT_TRICK";
   const isCustom = event.kind === "MILESTONE_NOTE";
   const teamCode = event.teamSide === "A" ? teamACode : teamBCode;
 
