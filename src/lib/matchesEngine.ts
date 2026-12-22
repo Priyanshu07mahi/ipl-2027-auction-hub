@@ -807,6 +807,28 @@ export function enrichMatchesWithSeriesMediaAndDefaults(
         ? media.resolvePlayerPhoto(m.manOfTheSeries.name)
         : undefined);
 
+    // Ensure IND-W vs SA-W fixtures have format-appropriate squads and default XIs if empty
+    const indWSaSeed =
+      m.seriesSlug === "ind-w-in-sa-2026"
+        ? indWSaSeeds.find((s) => s.id === m.id)
+        : undefined;
+    const baseTeamASquad =
+      m.teamASquad && m.teamASquad.length > 0
+        ? m.teamASquad
+        : indWSaSeed?.teamASquad ?? m.teamASquad;
+    const baseTeamBSquad =
+      m.teamBSquad && m.teamBSquad.length > 0
+        ? m.teamBSquad
+        : indWSaSeed?.teamBSquad ?? m.teamBSquad;
+    const resolvedPlayingXIA =
+      m.playingXIA && m.playingXIA.length > 0
+        ? m.playingXIA
+        : indWSaSeed?.playingXIA;
+    const resolvedPlayingXIB =
+      m.playingXIB && m.playingXIB.length > 0
+        ? m.playingXIB
+        : indWSaSeed?.playingXIB;
+
     return {
       ...m,
       innings: normalizedInnings,
@@ -817,8 +839,14 @@ export function enrichMatchesWithSeriesMediaAndDefaults(
       ...(typeof isSeriesFinale === "boolean" ? { isSeriesFinale } : {}),
       ...(teamALogoUrl ? { teamALogoUrl } : {}),
       ...(teamBLogoUrl ? { teamBLogoUrl } : {}),
-      teamASquad: applyPhotosToSquad(m.teamASquad, media.resolvePlayerPhoto),
-      teamBSquad: applyPhotosToSquad(m.teamBSquad, media.resolvePlayerPhoto),
+      ...(resolvedPlayingXIA && resolvedPlayingXIA.length > 0
+        ? { playingXIA: resolvedPlayingXIA }
+        : {}),
+      ...(resolvedPlayingXIB && resolvedPlayingXIB.length > 0
+        ? { playingXIB: resolvedPlayingXIB }
+        : {}),
+      teamASquad: applyPhotosToSquad(baseTeamASquad, media.resolvePlayerPhoto),
+      teamBSquad: applyPhotosToSquad(baseTeamBSquad, media.resolvePlayerPhoto),
       ...(m.teamASquadPool
         ? {
             teamASquadPool: applyPhotosToSquad(
@@ -2757,41 +2785,65 @@ export const SL_T20I_SQUAD_2026: MatchSquadMember[] = [
   sq("sl-t20i", 14, "Eshan Malinga", "Bowler"),
 ];
 
-export const IND_W_SA_SQUAD_2026: MatchSquadMember[] = [
-  sq("ind-w-sa", 0, "Harmanpreet Kaur", "All-Rounder", { isCaptain: true }),
-  sq("ind-w-sa", 1, "Smriti Mandhana", "Batter", { isViceCaptain: true }),
-  sq("ind-w-sa", 2, "Pratika Rawal", "Batter"),
-  sq("ind-w-sa", 3, "Shafali Verma", "Batter"),
-  sq("ind-w-sa", 4, "Jemimah Rodrigues", "Batter"),
-  sq("ind-w-sa", 5, "Richa Ghosh", "Wicketkeeper", { isWicketkeeper: true }),
-  sq("ind-w-sa", 6, "Deepti Sharma", "All-Rounder"),
-  sq("ind-w-sa", 7, "Sayali Satghare", "All-Rounder"),
-  sq("ind-w-sa", 8, "Kranti Gaud", "Bowler"),
-  sq("ind-w-sa", 9, "Prema Rawat", "Bowler"),
-  sq("ind-w-sa", 10, "Renuka Singh Thakur", "Bowler"),
-  sq("ind-w-sa", 11, "Arundhati Reddy", "All-Rounder"),
-  sq("ind-w-sa", 12, "Sneh Rana", "All-Rounder"),
-  sq("ind-w-sa", 13, "Yastika Bhatia", "Wicketkeeper", { isWicketkeeper: true }),
-  sq("ind-w-sa", 14, "Radha Yadav", "Bowler"),
+export const IND_W_ODI_SQUAD: MatchSquadMember[] = [
+  sq("ind-w-odi", 0, "Harmanpreet Kaur", "All-Rounder", { isCaptain: true }),
+  sq("ind-w-odi", 1, "Smriti Mandhana", "Batter", { isViceCaptain: true }),
+  sq("ind-w-odi", 2, "Pratika Rawal", "Batter"),
+  sq("ind-w-odi", 3, "Shafali Verma", "Batter"),
+  sq("ind-w-odi", 4, "Jemimah Rodrigues", "Batter"),
+  sq("ind-w-odi", 5, "Richa Ghosh", "Wicketkeeper", { isWicketkeeper: true }),
+  sq("ind-w-odi", 6, "Deepti Sharma", "All-Rounder"),
+  sq("ind-w-odi", 7, "Sayali Satghare", "All-Rounder"),
+  sq("ind-w-odi", 8, "Kranti Gaud", "Bowler"),
+  sq("ind-w-odi", 9, "Prema Rawat", "Bowler"),
+  sq("ind-w-odi", 10, "Renuka Singh Thakur", "Bowler"),
+  sq("ind-w-odi", 11, "Jintimani Kalita", "All-Rounder"),
+  sq("ind-w-odi", 12, "Arundhati Reddy", "All-Rounder"),
+  sq("ind-w-odi", 13, "Sneh Rana", "All-Rounder"),
+  sq("ind-w-odi", 14, "Yastika Bhatia", "Wicketkeeper", { isWicketkeeper: true }),
+  sq("ind-w-odi", 15, "Radha Yadav", "Bowler"),
 ];
 
-export const SA_W_SQUAD_2026: MatchSquadMember[] = [
-  sq("sa-w", 0, "Laura Wolvaardt", "Batter", { isCaptain: true }),
-  sq("sa-w", 1, "Tazmin Brits", "Batter"),
-  sq("sa-w", 2, "Anneke Bosch", "All-Rounder"),
-  sq("sa-w", 3, "Sune Luus", "All-Rounder"),
-  sq("sa-w", 4, "Marizanne Kapp", "All-Rounder"),
-  sq("sa-w", 5, "Sinalo Jafta", "Wicketkeeper", { isWicketkeeper: true }),
-  sq("sa-w", 6, "Annerie Dercksen", "All-Rounder"),
-  sq("sa-w", 7, "Nadine de Klerk", "All-Rounder"),
-  sq("sa-w", 8, "Wyngaard", "Bowler"),
-  sq("sa-w", 9, "Ayabonga Khaka", "Bowler"),
-  sq("sa-w", 10, "Nonkululeko Mlaba", "Bowler"),
-  sq("sa-w", 11, "Chloe Tryon", "All-Rounder"),
-  sq("sa-w", 12, "Masabata Klaas", "Bowler"),
-  sq("sa-w", 13, "Tumi Sekhukhune", "Bowler"),
-  sq("sa-w", 14, "Mieke de Ridder", "Wicketkeeper", { isWicketkeeper: true }),
+export const IND_W_T20I_SQUAD: MatchSquadMember[] = [
+  sq("ind-w-t20i", 0, "Harmanpreet Kaur", "All-Rounder", { isCaptain: true }),
+  sq("ind-w-t20i", 1, "Smriti Mandhana", "Batter", { isViceCaptain: true }),
+  sq("ind-w-t20i", 2, "Shafali Verma", "Batter"),
+  sq("ind-w-t20i", 3, "Jemimah Rodrigues", "Batter"),
+  sq("ind-w-t20i", 4, "Richa Ghosh", "Wicketkeeper", { isWicketkeeper: true }),
+  sq("ind-w-t20i", 5, "Deepti Sharma", "All-Rounder"),
+  sq("ind-w-t20i", 6, "Sayali Satghare", "All-Rounder"),
+  sq("ind-w-t20i", 7, "Renuka Singh Thakur", "Bowler"),
+  sq("ind-w-t20i", 8, "Arundhati Reddy", "All-Rounder"),
+  sq("ind-w-t20i", 9, "Sneh Rana", "All-Rounder"),
+  sq("ind-w-t20i", 10, "Yastika Bhatia", "Wicketkeeper", { isWicketkeeper: true }),
+  sq("ind-w-t20i", 11, "Radha Yadav", "Bowler"),
+  sq("ind-w-t20i", 12, "Kranti Gaud", "Bowler"),
+  sq("ind-w-t20i", 13, "Prema Rawat", "Bowler"),
+  sq("ind-w-t20i", 14, "Jintimani Kalita", "All-Rounder"),
 ];
+
+export const SA_W_ODI_SQUAD: MatchSquadMember[] = [
+  sq("sa-w-odi", 0, "Laura Wolvaardt", "Batter", { isCaptain: true }),
+  sq("sa-w-odi", 1, "Tazmin Brits", "Batter"),
+  sq("sa-w-odi", 2, "Anneke Bosch", "All-Rounder"),
+  sq("sa-w-odi", 3, "Sune Luus", "All-Rounder"),
+  sq("sa-w-odi", 4, "Marizanne Kapp", "All-Rounder"),
+  sq("sa-w-odi", 5, "Sinalo Jafta", "Wicketkeeper", { isWicketkeeper: true }),
+  sq("sa-w-odi", 6, "Yasmeen Khan", "Wicketkeeper", { isWicketkeeper: true }),
+  sq("sa-w-odi", 7, "Annerie Dercksen", "All-Rounder"),
+  sq("sa-w-odi", 8, "Nadine de Klerk", "All-Rounder"),
+  sq("sa-w-odi", 9, "Wyngaard", "Bowler"),
+  sq("sa-w-odi", 10, "Ayabonga Khaka", "Bowler"),
+  sq("sa-w-odi", 11, "Nonkululeko Mlaba", "Bowler"),
+  sq("sa-w-odi", 12, "Chloe Tryon", "All-Rounder"),
+  sq("sa-w-odi", 13, "Masabata Klaas", "Bowler"),
+  sq("sa-w-odi", 14, "Tumi Sekhukhune", "Bowler"),
+  sq("sa-w-odi", 15, "Mieke de Ridder", "Wicketkeeper", { isWicketkeeper: true }),
+];
+
+// Backward-compatible aliases
+export const IND_W_SA_SQUAD_2026: MatchSquadMember[] = IND_W_ODI_SQUAD;
+export const SA_W_SQUAD_2026: MatchSquadMember[] = SA_W_ODI_SQUAD;
 
 function bat(
   id: string,
@@ -3839,8 +3891,38 @@ export const OFFICIAL_SEEDED_CRICKET_MATCHES: CricketMatchDoc[] = [
     seriesLength: 3,
     isSeriesFinale: false,
     squadDeclared: true,
-    teamASquad: IND_W_SA_SQUAD_2026,
-    teamBSquad: SA_W_SQUAD_2026,
+    teamASquad: IND_W_ODI_SQUAD,
+    teamBSquad: SA_W_ODI_SQUAD,
+    playingXIA: [
+      "Pratika Rawal",
+      "Smriti Mandhana",
+      "Shafali Verma",
+      "Harmanpreet Kaur",
+      "Jemimah Rodrigues",
+      "Richa Ghosh",
+      "Deepti Sharma",
+      "Sayali Satghare",
+      "Kranti Gaud",
+      "Prema Rawat",
+      "Renuka Singh Thakur",
+    ],
+    playingXIB: [
+      "Laura Wolvaardt",
+      "Tazmin Brits",
+      "Anneke Bosch",
+      "Sune Luus",
+      "Marizanne Kapp",
+      "Sinalo Jafta",
+      "Annerie Dercksen",
+      "Nadine de Klerk",
+      "Wyngaard",
+      "Ayabonga Khaka",
+      "Nonkululeko Mlaba",
+    ],
+    playingXICaptainA: "Harmanpreet Kaur",
+    playingXIKeeperA: "Richa Ghosh",
+    playingXICaptainB: "Laura Wolvaardt",
+    playingXIKeeperB: "Sinalo Jafta",
     innings: [
       {
         id: "indw-saw-odi2-inn1",
@@ -3961,13 +4043,43 @@ export const OFFICIAL_SEEDED_CRICKET_MATCHES: CricketMatchDoc[] = [
     teamBName: "South Africa Women",
     venue: "Mangaung Oval, Bloemfontein",
     startTimeIsoInput: "2026-12-22T13:30:00+05:30",
-    status: "UPCOMING",
+    status: "LIVE",
     matchNumber: 3,
     seriesLength: 3,
     isSeriesFinale: true,
     squadDeclared: true,
-    teamASquad: IND_W_SA_SQUAD_2026,
-    teamBSquad: SA_W_SQUAD_2026,
+    teamASquad: IND_W_ODI_SQUAD,
+    teamBSquad: SA_W_ODI_SQUAD,
+    playingXIA: [
+      "Pratika Rawal",
+      "Smriti Mandhana",
+      "Shafali Verma",
+      "Harmanpreet Kaur",
+      "Jemimah Rodrigues",
+      "Richa Ghosh",
+      "Deepti Sharma",
+      "Sayali Satghare",
+      "Jintimani Kalita",
+      "Prema Rawat",
+      "Renuka Singh Thakur",
+    ],
+    playingXIB: [
+      "Laura Wolvaardt",
+      "Tazmin Brits",
+      "Anneke Bosch",
+      "Sune Luus",
+      "Marizanne Kapp",
+      "Yasmeen Khan",
+      "Annerie Dercksen",
+      "Nadine de Klerk",
+      "Wyngaard",
+      "Ayabonga Khaka",
+      "Nonkululeko Mlaba",
+    ],
+    playingXICaptainA: "Harmanpreet Kaur",
+    playingXIKeeperA: "Richa Ghosh",
+    playingXICaptainB: "Laura Wolvaardt",
+    playingXIKeeperB: "Yasmeen Khan",
   }),
   makeSeedMatch({
     id: "sa-w-ind-w-2026-t20i-1",
@@ -3987,8 +4099,8 @@ export const OFFICIAL_SEEDED_CRICKET_MATCHES: CricketMatchDoc[] = [
     seriesLength: 3,
     isSeriesFinale: false,
     squadDeclared: true,
-    teamASquad: IND_W_SA_SQUAD_2026,
-    teamBSquad: SA_W_SQUAD_2026,
+    teamASquad: IND_W_T20I_SQUAD,
+    teamBSquad: SA_W_ODI_SQUAD,
   }),
   makeSeedMatch({
     id: "sa-w-ind-w-2026-t20i-2",
@@ -4008,8 +4120,8 @@ export const OFFICIAL_SEEDED_CRICKET_MATCHES: CricketMatchDoc[] = [
     seriesLength: 3,
     isSeriesFinale: false,
     squadDeclared: true,
-    teamASquad: IND_W_SA_SQUAD_2026,
-    teamBSquad: SA_W_SQUAD_2026,
+    teamASquad: IND_W_T20I_SQUAD,
+    teamBSquad: SA_W_ODI_SQUAD,
   }),
   makeSeedMatch({
     id: "sa-w-ind-w-2026-t20i-3",
@@ -4029,8 +4141,8 @@ export const OFFICIAL_SEEDED_CRICKET_MATCHES: CricketMatchDoc[] = [
     seriesLength: 3,
     isSeriesFinale: true,
     squadDeclared: true,
-    teamASquad: IND_W_SA_SQUAD_2026,
-    teamBSquad: SA_W_SQUAD_2026,
+    teamASquad: IND_W_T20I_SQUAD,
+    teamBSquad: SA_W_ODI_SQUAD,
   }),
 
   // 4-6. Sri Lanka in India 2026 — Remaining T20Is
@@ -5389,6 +5501,14 @@ export async function saveMatchLiveCenter(
     activeCelebration?: MatchCelebrationEvent | null;
     celebrationHistory?: MatchCelebrationEvent[];
     thirdUmpireReview?: MatchThirdUmpireReview | null;
+    playingXIA?: string[];
+    playingXIB?: string[];
+    playingXICaptainA?: string;
+    playingXIKeeperA?: string;
+    playingXICaptainB?: string;
+    playingXIKeeperB?: string;
+    teamASquad?: MatchSquadMember[];
+    teamBSquad?: MatchSquadMember[];
   }
 ): Promise<void> {
   const payload: Record<string, unknown> = {
@@ -5677,6 +5797,31 @@ export async function saveMatchLiveCenter(
         updatedAt: cp.updatedAt || new Date().toISOString(),
       }))
       .sort((a, b) => a.inningsIndex - b.inningsIndex || a.over - b.over);
+  }
+
+  if (params.playingXIA) {
+    payload.playingXIA = params.playingXIA.filter(Boolean).slice(0, 11);
+  }
+  if (params.playingXIB) {
+    payload.playingXIB = params.playingXIB.filter(Boolean).slice(0, 11);
+  }
+  if (typeof params.playingXICaptainA === "string") {
+    payload.playingXICaptainA = params.playingXICaptainA.trim();
+  }
+  if (typeof params.playingXIKeeperA === "string") {
+    payload.playingXIKeeperA = params.playingXIKeeperA.trim();
+  }
+  if (typeof params.playingXICaptainB === "string") {
+    payload.playingXICaptainB = params.playingXICaptainB.trim();
+  }
+  if (typeof params.playingXIKeeperB === "string") {
+    payload.playingXIKeeperB = params.playingXIKeeperB.trim();
+  }
+  if (params.teamASquad) {
+    payload.teamASquad = params.teamASquad;
+  }
+  if (params.teamBSquad) {
+    payload.teamBSquad = params.teamBSquad;
   }
 
   await updateDoc(doc(db, "cricket_matches", matchId), payload);

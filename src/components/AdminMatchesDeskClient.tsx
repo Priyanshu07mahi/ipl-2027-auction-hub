@@ -1721,6 +1721,14 @@ export function AdminMatchesDeskClient() {
         activeSubstituteFielders,
         activeCelebration: celState.activeCelebration,
         celebrationHistory: celState.celebrationHistory,
+        playingXIA: playingXIA.slice(0, 11),
+        playingXIB: playingXIB.slice(0, 11),
+        playingXICaptainA,
+        playingXIKeeperA,
+        playingXICaptainB,
+        playingXIKeeperB,
+        teamASquad,
+        teamBSquad,
       });
       setNotice({
         kind: "success",
@@ -2999,25 +3007,37 @@ export function AdminMatchesDeskClient() {
 
   function togglePlayingXIMember(side: "A" | "B", playerId: string) {
     if (side === "A") {
+      const alreadyIn = playingXIA.includes(playerId);
+      if (!alreadyIn && playingXIA.length >= 11) {
+        setNotice({
+          kind: "error",
+          text: `${selectedMatch?.teamACode ?? "Team A"} Playing XI already has 11 starters. Remove a starter before adding another.`,
+        });
+        return;
+      }
       setPlayingXIA((prev) =>
-        prev.includes(playerId)
-          ? prev.filter((id) => id !== playerId)
-          : [...prev, playerId]
+        alreadyIn ? prev.filter((id) => id !== playerId) : [...prev, playerId]
       );
       setTeamASquad((prev) =>
         prev.map((p) =>
-          p.id === playerId ? { ...p, isPlayingXI: !p.isPlayingXI } : p
+          p.id === playerId ? { ...p, isPlayingXI: !alreadyIn } : p
         )
       );
     } else {
+      const alreadyIn = playingXIB.includes(playerId);
+      if (!alreadyIn && playingXIB.length >= 11) {
+        setNotice({
+          kind: "error",
+          text: `${selectedMatch?.teamBCode ?? "Team B"} Playing XI already has 11 starters. Remove a starter before adding another.`,
+        });
+        return;
+      }
       setPlayingXIB((prev) =>
-        prev.includes(playerId)
-          ? prev.filter((id) => id !== playerId)
-          : [...prev, playerId]
+        alreadyIn ? prev.filter((id) => id !== playerId) : [...prev, playerId]
       );
       setTeamBSquad((prev) =>
         prev.map((p) =>
-          p.id === playerId ? { ...p, isPlayingXI: !p.isPlayingXI } : p
+          p.id === playerId ? { ...p, isPlayingXI: !alreadyIn } : p
         )
       );
     }
