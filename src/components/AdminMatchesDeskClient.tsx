@@ -784,14 +784,38 @@ export function AdminMatchesDeskClient() {
         : []
     );
 
-    const poolA =
+    const isIndWSaFixture = (match: CricketMatchDoc): boolean => {
+      if (match.seriesSlug === "ind-w-in-sa-2026") return true;
+      const codes = `${match.teamACode} ${match.teamBCode}`.toUpperCase();
+      const names = `${match.teamAName} ${match.teamBName}`.toUpperCase();
+      return (
+        match.gender === "WOMEN" ||
+        /\b(IND-W|SA-W|INDIA-W|SOUTH AFRICA-W)\b/.test(codes) ||
+        /INDIA WOMEN|SOUTH AFRICA WOMEN/.test(names)
+      );
+    };
+    const isWomenMatchSelected = isIndWSaFixture(m);
+    const isThirdOdiWomen =
+      isWomenMatchSelected &&
+      (/3rd/i.test(m.matchTitle ?? "") || m.id === "sa-w-ind-w-2026-odi-3");
+
+    const rawPoolA =
       m.teamASquadPool && m.teamASquadPool.length > 0
         ? [...m.teamASquadPool]
         : [...(m.teamASquad ?? [])];
-    const poolB =
+    const rawPoolB =
       m.teamBSquadPool && m.teamBSquadPool.length > 0
         ? [...m.teamBSquadPool]
         : [...(m.teamBSquad ?? [])];
+
+    const poolA =
+      isThirdOdiWomen && rawPoolA.length === 0
+        ? IND_W_ODI_SQUAD.map((p) => ({ ...p }))
+        : rawPoolA;
+    const poolB =
+      isThirdOdiWomen && rawPoolB.length === 0
+        ? SA_W_ODI_SQUAD.map((p) => ({ ...p }))
+        : rawPoolB;
 
     const xiSetA = new Set(m.playingXIA ?? []);
     const xiSetB = new Set(m.playingXIB ?? []);
@@ -9595,35 +9619,77 @@ export function AdminMatchesDeskClient() {
                       },
                     ] as const
                   ).map((side) => {
+                    const matchCodes = `${selectedMatch.teamACode} ${selectedMatch.teamBCode}`.toUpperCase();
+                    const matchNames = `${selectedMatch.teamAName} ${selectedMatch.teamBName}`.toUpperCase();
+                    const isWomenFixture =
+                      selectedMatch.gender === "WOMEN" ||
+                      selectedMatch.seriesSlug === "ind-w-in-sa-2026" ||
+                      /\b(IND-W|SA-W|INDIA-W|SOUTH AFRICA-W)\b/.test(matchCodes) ||
+                      /INDIA WOMEN|SOUTH AFRICA WOMEN/.test(matchNames);
+
                     const isSLSide =
-                      side.teamCode.trim().toUpperCase() === "SL" ||
-                      side.teamName.toLowerCase().includes("sri lanka");
+                      !isWomenFixture &&
+                      (side.teamCode.trim().toUpperCase() === "SL" ||
+                        side.teamName.toLowerCase().includes("sri lanka"));
                     const isINDSide =
-                      side.teamCode.trim().toUpperCase() === "IND" ||
-                      side.teamName.toLowerCase().includes("india");
-                    const autoPreset = isSLSide
+                      !isWomenFixture &&
+                      (side.teamCode.trim().toUpperCase() === "IND" ||
+                        side.teamName.toLowerCase().includes("india"));
+                    const isINDWSide =
+                      isWomenFixture &&
+                      (["IND-W", "INDIA-W", "IND"].includes(
+                        side.teamCode.trim().toUpperCase()
+                      ) ||
+                        side.teamName.toLowerCase().includes("india"));
+                    const isSAWSide =
+                      isWomenFixture &&
+                      (["SA-W", "SOUTH AFRICA-W", "SA"].includes(
+                        side.teamCode.trim().toUpperCase()
+                      ) ||
+                        side.teamName.toLowerCase().includes("south africa"));
+                    const autoPreset = isINDWSide
                       ? selectedMatch.format === "T20I" ||
                         selectedMatch.format === "T20"
                         ? {
-                            template: SL_T20I_SQUAD_2026,
-                            label: "SL T20I 2026",
+                            template: IND_W_T20I_SQUAD,
+                            label: "IND-W T20I",
                           }
                         : {
-                            template: SL_ODI_SQUAD_2026,
-                            label: "SL ODI 2026",
+                            template: IND_W_ODI_SQUAD,
+                            label: "IND-W ODI",
                           }
-                      : isINDSide
-                        ? selectedMatch.format === "T20I" ||
-                          selectedMatch.format === "T20"
-                          ? {
-                              template: INDIA_T20I_SQUAD_TEMPLATE,
-                              label: "IND T20I",
-                            }
-                          : {
-                              template: INDIA_ODI_SQUAD_TEMPLATE,
-                              label: "IND ODI",
-                            }
-                        : null;
+                      : isSAWSide
+                        ? {
+                            template: SA_W_ODI_SQUAD,
+                            label:
+                              selectedMatch.format === "T20I" ||
+                              selectedMatch.format === "T20"
+                                ? "SA-W T20I"
+                                : "SA-W ODI",
+                          }
+                        : isSLSide
+                          ? selectedMatch.format === "T20I" ||
+                            selectedMatch.format === "T20"
+                            ? {
+                                template: SL_T20I_SQUAD_2026,
+                                label: "SL T20I 2026",
+                              }
+                            : {
+                                template: SL_ODI_SQUAD_2026,
+                                label: "SL ODI 2026",
+                              }
+                          : isINDSide
+                            ? selectedMatch.format === "T20I" ||
+                              selectedMatch.format === "T20"
+                              ? {
+                                  template: INDIA_T20I_SQUAD_TEMPLATE,
+                                  label: "IND T20I",
+                                }
+                              : {
+                                  template: INDIA_ODI_SQUAD_TEMPLATE,
+                                  label: "IND ODI",
+                                }
+                            : null;
 
                     return (
                     <div
@@ -9655,7 +9721,7 @@ export function AdminMatchesDeskClient() {
                           </div>
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5">
-                          {selectedMatch.seriesSlug === "ind-w-in-sa-2026" && (
+                          {isWomenFixture ? (
                             <>
                               <button
                                 type="button"
@@ -9666,9 +9732,13 @@ export function AdminMatchesDeskClient() {
                                     "IND-W ODI Squad"
                                   )
                                 }
-                                className="rounded-lg border border-sky-400/55 bg-sky-500/20 px-2 py-1 text-[10px] font-bold text-sky-100 transition hover:bg-sky-500/30"
+                                className={`rounded-lg border px-2 py-1 text-[10px] font-bold transition ${
+                                  isINDWSide
+                                    ? "border-sky-400/60 bg-sky-500/25 text-sky-100 hover:bg-sky-500/35"
+                                    : "border-sky-500/35 bg-sky-500/10 text-sky-200 hover:bg-sky-500/20"
+                                }`}
                               >
-                                Load IND-W ODI Squad
+                                Load IND-W ODI
                               </button>
                               <button
                                 type="button"
@@ -9679,9 +9749,13 @@ export function AdminMatchesDeskClient() {
                                     "IND-W T20I Squad"
                                   )
                                 }
-                                className="rounded-lg border border-sky-400/55 bg-sky-500/20 px-2 py-1 text-[10px] font-bold text-sky-100 transition hover:bg-sky-500/30"
+                                className={`rounded-lg border px-2 py-1 text-[10px] font-bold transition ${
+                                  isINDWSide
+                                    ? "border-sky-400/60 bg-sky-500/25 text-sky-100 hover:bg-sky-500/35"
+                                    : "border-sky-500/35 bg-sky-500/10 text-sky-200 hover:bg-sky-500/20"
+                                }`}
                               >
-                                Load IND-W T20I Squad
+                                Load IND-W T20I
                               </button>
                               <button
                                 type="button"
@@ -9692,9 +9766,13 @@ export function AdminMatchesDeskClient() {
                                     "SA-W ODI Squad"
                                   )
                                 }
-                                className="rounded-lg border border-emerald-400/55 bg-emerald-500/20 px-2 py-1 text-[10px] font-bold text-emerald-100 transition hover:bg-emerald-500/30"
+                                className={`rounded-lg border px-2 py-1 text-[10px] font-bold transition ${
+                                  isSAWSide
+                                    ? "border-emerald-400/60 bg-emerald-500/25 text-emerald-100 hover:bg-emerald-500/35"
+                                    : "border-emerald-500/35 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20"
+                                }`}
                               >
-                                Load SA-W ODI Squad
+                                Load SA-W ODI
                               </button>
                               <button
                                 type="button"
@@ -9705,81 +9783,103 @@ export function AdminMatchesDeskClient() {
                                     "SA-W T20I Squad"
                                   )
                                 }
-                                className="rounded-lg border border-emerald-400/55 bg-emerald-500/20 px-2 py-1 text-[10px] font-bold text-emerald-100 transition hover:bg-emerald-500/30"
+                                className={`rounded-lg border px-2 py-1 text-[10px] font-bold transition ${
+                                  isSAWSide
+                                    ? "border-emerald-400/60 bg-emerald-500/25 text-emerald-100 hover:bg-emerald-500/35"
+                                    : "border-emerald-500/35 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20"
+                                }`}
                               >
-                                Load SA-W T20I Squad
+                                Load SA-W T20I
+                              </button>
+                              <button
+                                type="button"
+                                disabled={savingSquads}
+                                onClick={() =>
+                                  void handleForceApplyPresetToFirestore(
+                                    side.sideKey,
+                                    IND_W_ODI_SQUAD,
+                                    "IND-W ODI"
+                                  )
+                                }
+                                title="Force-refresh Firestore squad pool with IND-W ODI without wiping scorecards"
+                                className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/45 bg-emerald-500/15 px-2 py-1 text-[10px] font-extrabold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
+                              >
+                                Force-Apply IND-W ODI
+                              </button>
+                            </>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  applySquadTemplate(
+                                    side.sideKey,
+                                    INDIA_ODI_SQUAD_TEMPLATE,
+                                    "ODI"
+                                  )
+                                }
+                                className={`rounded-lg border px-2 py-1 text-[10px] font-bold transition ${
+                                  isINDSide
+                                    ? "border-sky-400/50 bg-sky-500/20 text-sky-100 hover:bg-sky-500/30"
+                                    : "border-sky-500/35 bg-sky-500/10 text-sky-200 hover:bg-sky-500/20"
+                                }`}
+                              >
+                                Load IND ODI
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  applySquadTemplate(
+                                    side.sideKey,
+                                    INDIA_T20I_SQUAD_TEMPLATE,
+                                    "T20I"
+                                  )
+                                }
+                                className={`rounded-lg border px-2 py-1 text-[10px] font-bold transition ${
+                                  isINDSide
+                                    ? "border-sky-400/50 bg-sky-500/20 text-sky-100 hover:bg-sky-500/30"
+                                    : "border-sky-500/35 bg-sky-500/10 text-sky-200 hover:bg-sky-500/20"
+                                }`}
+                              >
+                                Load IND T20I
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  applySquadTemplate(
+                                    side.sideKey,
+                                    SL_ODI_SQUAD_2026,
+                                    "ODI"
+                                  )
+                                }
+                                className={`rounded-lg border px-2 py-1 text-[10px] font-bold transition ${
+                                  isSLSide
+                                    ? "border-amber-400/60 bg-amber-500/25 text-amber-100 hover:bg-amber-500/35"
+                                    : "border-amber-500/35 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20"
+                                }`}
+                              >
+                                Load SL ODI
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  applySquadTemplate(
+                                    side.sideKey,
+                                    SL_T20I_SQUAD_2026,
+                                    "T20I"
+                                  )
+                                }
+                                className={`rounded-lg border px-2 py-1 text-[10px] font-bold transition ${
+                                  isSLSide
+                                    ? "border-amber-400/60 bg-amber-500/25 text-amber-100 hover:bg-amber-500/35"
+                                    : "border-amber-500/35 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20"
+                                }`}
+                              >
+                                Load SL T20I
                               </button>
                             </>
                           )}
-                          <button
-                            type="button"
-                            onClick={() =>
-                              applySquadTemplate(
-                                side.sideKey,
-                                INDIA_ODI_SQUAD_TEMPLATE,
-                                "ODI"
-                              )
-                            }
-                            className={`rounded-lg border px-2 py-1 text-[10px] font-bold transition ${
-                              isINDSide
-                                ? "border-sky-400/50 bg-sky-500/20 text-sky-100 hover:bg-sky-500/30"
-                                : "border-sky-500/35 bg-sky-500/10 text-sky-200 hover:bg-sky-500/20"
-                            }`}
-                          >
-                            Load IND ODI
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              applySquadTemplate(
-                                side.sideKey,
-                                INDIA_T20I_SQUAD_TEMPLATE,
-                                "T20I"
-                              )
-                            }
-                            className={`rounded-lg border px-2 py-1 text-[10px] font-bold transition ${
-                              isINDSide
-                                ? "border-sky-400/50 bg-sky-500/20 text-sky-100 hover:bg-sky-500/30"
-                                : "border-sky-500/35 bg-sky-500/10 text-sky-200 hover:bg-sky-500/20"
-                            }`}
-                          >
-                            Load IND T20I
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              applySquadTemplate(
-                                side.sideKey,
-                                SL_ODI_SQUAD_2026,
-                                "ODI"
-                              )
-                            }
-                            className={`rounded-lg border px-2 py-1 text-[10px] font-bold transition ${
-                              isSLSide
-                                ? "border-amber-400/60 bg-amber-500/25 text-amber-100 hover:bg-amber-500/35"
-                                : "border-amber-500/35 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20"
-                            }`}
-                          >
-                            Load SL ODI
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              applySquadTemplate(
-                                side.sideKey,
-                                SL_T20I_SQUAD_2026,
-                                "T20I"
-                              )
-                            }
-                            className={`rounded-lg border px-2 py-1 text-[10px] font-bold transition ${
-                              isSLSide
-                                ? "border-amber-400/60 bg-amber-500/25 text-amber-100 hover:bg-amber-500/35"
-                                : "border-amber-500/35 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20"
-                            }`}
-                          >
-                            Load SL T20I
-                          </button>
-                          {autoPreset && (
+                          {!isWomenFixture && autoPreset && (
                             <button
                               type="button"
                               disabled={savingSquads}
