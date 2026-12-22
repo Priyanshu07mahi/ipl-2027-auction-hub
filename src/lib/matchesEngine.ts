@@ -5284,10 +5284,12 @@ export async function saveMatchScorecardSnapshot(
       const cleanBallLog: MatchOverBallLog[] = (inn.ballLog ?? []).map(
         (log, lIdx) => {
           const penalty = Math.max(0, Math.round(Number(log.penalty) || 0));
+          const cleanBatter = (log.batterName ?? "").trim();
           return {
             id: log.id?.trim() || `ball-${idx}-${lIdx}-${Date.now()}`,
             overNumber: Math.max(1, Math.round(Number(log.overNumber) || 1)),
             bowlerName: (log.bowlerName ?? "").trim() || "Bowler",
+            ...(cleanBatter ? { batterName: cleanBatter } : {}),
             deliveryKind: log.deliveryKind ?? "legal",
             isLegalBall: Boolean(log.isLegalBall),
             batRuns: Math.max(0, Math.round(Number(log.batRuns) || 0)),
@@ -7458,12 +7460,40 @@ export function applyLiveBallToMatchState(
     expiresAtMs: celNowMs + 180_000,
   }));
 
+  const seenKeysForStreaks = new Set<string>();
+  for (const item of lifecycleBeforeNew.celebrationHistory ?? []) {
+    if (item.key) seenKeysForStreaks.add(item.key);
+  }
+  if (lifecycleBeforeNew.activeCelebration?.key) {
+    seenKeysForStreaks.add(lifecycleBeforeNew.activeCelebration.key);
+  }
+  const directStreakEvents = detectStreakCelebrations(
+    list,
+    teamACodeResolved,
+    seenKeysForStreaks,
+    celNowMs
+  );
+  const existingDetectedKeys = new Set(detectedRaw.map((e) => e.key));
+  const combinedDetected = [
+    ...detectedRaw,
+    ...directStreakEvents.filter((e) => !existingDetectedKeys.has(e.key)),
+  ]
+    .sort((a, b) => CELEBRATION_PRIORITY[a.kind] - CELEBRATION_PRIORITY[b.kind])
+    .map((ev) => ({
+      ...ev,
+      over: inn.overs,
+      triggeredAtMs: celNowMs,
+      triggeredAtLegalBalls: nextLegalBalls,
+      dismissAfterBalls: input.celebrationDismissAfterBalls ?? 2,
+      expiresAtMs: celNowMs + 180_000,
+    }));
+
   const celAfter = reconcileCelebrationLifecycle({
     activeCelebration: lifecycleBeforeNew.activeCelebration,
     celebrationHistory: lifecycleBeforeNew.celebrationHistory,
     currentLegalBalls: nextLegalBalls,
     nowMs: celNowMs,
-    newEvents: detectedRaw,
+    newEvents: combinedDetected,
     activeDrs: input.activeDrs,
   });
 
