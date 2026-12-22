@@ -23,6 +23,7 @@ import {
   isIndiaCricketMatch,
   isMatchHidden,
   OFFICIAL_SEEDED_CRICKET_MATCHES,
+  resolveCanonicalTour,
   resolveEffectiveMatchStatus,
 } from "@/lib/matchesEngine";
 import { CricketMatchDoc, MatchSquadMember } from "@/types/matches";
@@ -164,35 +165,60 @@ export function SeriesDetailClient() {
     );
   }, [configured, hasLoadedMatches, firestoreMatches]);
 
+  const [formatFilter, setFormatFilter] = useState<
+    "ALL" | "Test" | "ODI" | "T20I"
+  >("ALL");
+
+  const activeTourKey = useMemo(() => {
+    const lower = slug.toLowerCase();
+    return lower === "bgt-2027" ? "aus-in-ind-2027" : lower;
+  }, [slug]);
+
   const seriesMatches = useMemo(
     () =>
       effectiveMatches
-        .filter((m) => getMatchSeriesSlug(m) === slug)
+        .filter((m) => {
+          const tour = resolveCanonicalTour(m);
+          return (
+            tour.tourKey === activeTourKey ||
+            getMatchSeriesSlug(m).toLowerCase() === slug.toLowerCase()
+          );
+        })
         .sort((a, b) => (a.startTimeMs || 0) - (b.startTimeMs || 0)),
-    [effectiveMatches, slug]
+    [effectiveMatches, activeTourKey, slug]
   );
+
+  const filteredSeriesMatches = useMemo(() => {
+    if (formatFilter === "ALL") return seriesMatches;
+    return seriesMatches.filter((m) => {
+      const fmt = (m.format ?? "").toUpperCase();
+      if (formatFilter === "Test") return fmt === "TEST";
+      if (formatFilter === "ODI") return fmt === "ODI";
+      return fmt === "T20I" || fmt === "T20";
+    });
+  }, [seriesMatches, formatFilter]);
 
   const groupedByFormat = useMemo(() => {
     const map = new Map<string, CricketMatchDoc[]>();
-    for (const m of seriesMatches) {
+    for (const m of filteredSeriesMatches) {
       const key = m.format || "ODI";
       const list = map.get(key) ?? [];
       list.push(m);
       map.set(key, list);
     }
     return Array.from(map.entries());
-  }, [seriesMatches]);
+  }, [filteredSeriesMatches]);
 
   const otherSeriesLinks = useMemo(() => {
     const seen = new Map<string, string>();
     for (const m of effectiveMatches) {
-      const s = getMatchSeriesSlug(m);
-      if (s && s !== slug && !seen.has(s)) {
-        seen.set(s, m.seriesName);
+      const tour = resolveCanonicalTour(m);
+      if (tour.tourKey && tour.tourKey !== activeTourKey && !seen.has(tour.tourKey)) {
+        seen.set(tour.tourKey, tour.tourLabel);
       }
     }
     return Array.from(seen.entries());
-  }, [effectiveMatches, slug]);
+  }, [effectiveMatches, activeTourKey]);
 
   const liveMatchesCount = useMemo(
     () =>
@@ -203,8 +229,16 @@ export function SeriesDetailClient() {
   );
 
   const seriesTitle =
-    seriesMatches[0]?.seriesName ||
-    (slug === "sl-in-ind-2026" ? "Sri Lanka in India 2026" : slug);
+    (seriesMatches[0] ? resolveCanonicalTour(seriesMatches[0]).tourLabel : "") ||
+    (activeTourKey === "sl-in-ind-2026"
+      ? "Sri Lanka in India 2026"
+      : activeTourKey === "ind-w-in-sa-2026"
+        ? "India Women in South Africa 2026"
+        : activeTourKey === "zim-in-ind-2027"
+          ? "Zimbabwe in India 2027"
+          : activeTourKey === "aus-in-ind-2027"
+            ? "Australia in India 2027"
+            : slug);
 
   return (
     <div className="mx-auto max-w-6xl px-3 py-4 pb-24 sm:px-6 sm:py-7 md:pb-10">
@@ -272,6 +306,25 @@ export function SeriesDetailClient() {
             </span>
           </div>
         </div>
+        {/* Format Filter Chips */}
+        {seriesMatches.length > 0 && (
+          <div className="mt-4 flex flex-wrap items-center gap-1.5 border-t border-slate-800/80 pt-3">
+            {(["ALL", "Test", "ODI", "T20I"] as const).map((fmt) => (
+              <button
+                key={fmt}
+                type="button"
+                onClick={() => setFormatFilter(fmt)}
+                className={`rounded-lg border px-3 py-1 text-[11px] font-bold transition ${
+                  formatFilter === fmt
+                    ? "border-sky-400 bg-sky-500/20 text-sky-100"
+                    : "border-slate-800 bg-slate-950/70 text-slate-400 hover:border-slate-700 hover:text-white"
+                }`}
+              >
+                {fmt === "ALL" ? "All" : fmt}
+              </button>
+            ))}
+          </div>
+        )}
       </section>
 
       {seriesMatches.length === 0 ? (

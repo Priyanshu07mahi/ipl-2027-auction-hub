@@ -836,9 +836,25 @@ export function enrichMatchesWithSeriesMediaAndDefaults(
         ? m.playingXIB
         : indWSaSeed?.playingXIB;
 
+    const canonicalTour = resolveCanonicalTour({
+      ...m,
+      seriesName,
+      seriesSlug,
+    });
+    const isUnverifiedT20 =
+      canonicalTour.tourKey === "ind-w-in-sa-2026" &&
+      (m.format === "T20I" || m.format === "T20");
+
     return {
       ...m,
       innings: hydratedInnings,
+      tourKey: m.tourKey?.trim() || canonicalTour.tourKey,
+      tourLabel: m.tourLabel?.trim() || canonicalTour.tourLabel,
+      ...(typeof m.isUnverified === "boolean"
+        ? { isUnverified: m.isUnverified }
+        : isUnverifiedT20
+          ? { isUnverified: true }
+          : {}),
       ...(isCompletedIndWOdi && indWSaSeed
         ? {
             status: "COMPLETED" as const,
@@ -1103,6 +1119,60 @@ export function getMatchSeriesSlug(
   match: Pick<CricketMatchDoc, "seriesSlug" | "seriesName">
 ): string {
   return match.seriesSlug?.trim() || slugifySeriesName(match.seriesName);
+}
+
+export function resolveCanonicalTour(
+  match: Pick<
+    CricketMatchDoc,
+    "tourKey" | "tourLabel" | "seriesSlug" | "seriesName" | "teamACode" | "teamBCode"
+  >
+): { tourKey: string; tourLabel: string } {
+  const rawKey = (match.tourKey || match.seriesSlug || "").trim().toLowerCase();
+  const rawName = (match.tourLabel || match.seriesName || "").trim();
+  const combined = `${rawKey} ${rawName}`.toLowerCase();
+
+  if (
+    rawKey === "ind-w-in-sa-2026" ||
+    /india women in south africa 2026|ind-w.*sa-w|sa-w.*ind-w/.test(combined)
+  ) {
+    return {
+      tourKey: "ind-w-in-sa-2026",
+      tourLabel: "India Women in South Africa 2026",
+    };
+  }
+  if (
+    rawKey === "sl-in-ind-2026" ||
+    /sri lanka in india 2026/.test(combined)
+  ) {
+    return {
+      tourKey: "sl-in-ind-2026",
+      tourLabel: "Sri Lanka in India 2026",
+    };
+  }
+  if (
+    rawKey === "zim-in-ind-2027" ||
+    /zimbabwe in india 2027/.test(combined)
+  ) {
+    return {
+      tourKey: "zim-in-ind-2027",
+      tourLabel: "Zimbabwe in India 2027",
+    };
+  }
+  if (
+    rawKey === "aus-in-ind-2027" ||
+    rawKey === "bgt-2027" ||
+    /border-gavaskar.*2027|australia in india.*2027/.test(combined)
+  ) {
+    return {
+      tourKey: "aus-in-ind-2027",
+      tourLabel: "Australia in India 2027",
+    };
+  }
+
+  return {
+    tourKey: rawKey || slugifySeriesName(rawName || "series"),
+    tourLabel: rawName || "Cricket Series",
+  };
 }
 
 export function isIndiaCricketMatch(
@@ -4770,6 +4840,22 @@ export async function syncOfficialCricketSchedules(
   ]);
   let updatedSquadsCount = 0;
   const backfillBatch = writeBatch(db);
+  let backfillOps = 0;
+
+  // Backfill tourKey and tourLabel on all existing Firestore docs without wiping scores or squads
+  for (const [docId, existing] of existingMap.entries()) {
+    const canonical = resolveCanonicalTour(existing);
+    if (
+      existing.tourKey !== canonical.tourKey ||
+      existing.tourLabel !== canonical.tourLabel
+    ) {
+      backfillBatch.update(doc(db, "cricket_matches", docId), {
+        tourKey: canonical.tourKey,
+        tourLabel: canonical.tourLabel,
+      });
+      backfillOps += 1;
+    }
+  }
 
   for (const seed of OFFICIAL_SEEDED_CRICKET_MATCHES) {
     if (!slBackfillIds.has(seed.id)) continue;
@@ -4801,7 +4887,7 @@ export async function syncOfficialCricketSchedules(
     }
   }
 
-  if (updatedSquadsCount > 0) {
+  if (updatedSquadsCount > 0 || backfillOps > 0) {
     await backfillBatch.commit();
   }
 

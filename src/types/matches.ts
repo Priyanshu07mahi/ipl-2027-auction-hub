@@ -382,6 +382,9 @@ export interface CricketMatchDoc {
   id: string;
   seriesName: string;
   seriesSlug?: string;
+  tourKey?: string;
+  tourLabel?: string;
+  isUnverified?: boolean;
   gender?: CricketGender;
   matchTitle: string;
   format: CricketFormat;
