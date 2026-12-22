@@ -76,6 +76,9 @@ import {
   hasBowlerReachedOverCap,
   INDIA_ODI_SQUAD_TEMPLATE,
   INDIA_T20I_SQUAD_TEMPLATE,
+  IND_W_ODI_SQUAD,
+  IND_W_T20I_SQUAD,
+  SA_W_ODI_SQUAD,
   isIndiaCricketMatch,
   isMatchHidden,
   isSeriesFinaleMatch,
@@ -3066,6 +3069,52 @@ export function AdminMatchesDeskClient() {
       setPlayingXICaptainB(cap);
       setPlayingXIKeeperB(wk);
     }
+  }
+
+  function applySquadPreservingXI(
+    side: "A" | "B",
+    template: MatchSquadMember[],
+    label: string
+  ) {
+    const existingPool = side === "A" ? teamASquad : teamBSquad;
+    const existingXI = side === "A" ? playingXIA : playingXIB;
+    const existingPhotoByName = new Map<string, string>();
+    for (const p of existingPool) {
+      if (p.avatarUrl?.trim()) {
+        existingPhotoByName.set(p.name.trim().toLowerCase(), p.avatarUrl.trim());
+      }
+    }
+    const existingXINames = new Set(
+      existingXI.map((entry) => {
+        const matched = existingPool.find((p) => p.id === entry);
+        return (matched?.name ?? entry).trim().toLowerCase();
+      })
+    );
+    const cloned = template.map((p) => {
+      const normName = p.name.trim().toLowerCase();
+      const preservedPhoto = existingPhotoByName.get(normName) ?? p.avatarUrl;
+      const inExistingXI =
+        existingXI.includes(p.id) ||
+        existingXI.includes(p.name) ||
+        existingXINames.has(normName);
+      return {
+        ...p,
+        ...(preservedPhoto ? { avatarUrl: preservedPhoto } : {}),
+        isPlayingXI: inExistingXI,
+      };
+    });
+    if (side === "A") {
+      setTeamASquad(cloned);
+      // Preserve existing playingXIA selections without clearing them
+    } else {
+      setTeamBSquad(cloned);
+      // Preserve existing playingXIB selections without clearing them
+    }
+    setSquadDeclared(true);
+    setNotice({
+      kind: "success",
+      text: `Loaded ${label} (${cloned.length} players). Existing Playing XI selections (${existingXI.length}/11) were preserved — click "Save Live" to persist.`,
+    });
   }
 
   async function handleForceApplyPresetToFirestore(
@@ -9606,6 +9655,62 @@ export function AdminMatchesDeskClient() {
                           </div>
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5">
+                          {selectedMatch.seriesSlug === "ind-w-in-sa-2026" && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  applySquadPreservingXI(
+                                    side.sideKey,
+                                    IND_W_ODI_SQUAD,
+                                    "IND-W ODI Squad"
+                                  )
+                                }
+                                className="rounded-lg border border-sky-400/55 bg-sky-500/20 px-2 py-1 text-[10px] font-bold text-sky-100 transition hover:bg-sky-500/30"
+                              >
+                                Load IND-W ODI Squad
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  applySquadPreservingXI(
+                                    side.sideKey,
+                                    IND_W_T20I_SQUAD,
+                                    "IND-W T20I Squad"
+                                  )
+                                }
+                                className="rounded-lg border border-sky-400/55 bg-sky-500/20 px-2 py-1 text-[10px] font-bold text-sky-100 transition hover:bg-sky-500/30"
+                              >
+                                Load IND-W T20I Squad
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  applySquadPreservingXI(
+                                    side.sideKey,
+                                    SA_W_ODI_SQUAD,
+                                    "SA-W ODI Squad"
+                                  )
+                                }
+                                className="rounded-lg border border-emerald-400/55 bg-emerald-500/20 px-2 py-1 text-[10px] font-bold text-emerald-100 transition hover:bg-emerald-500/30"
+                              >
+                                Load SA-W ODI Squad
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  applySquadPreservingXI(
+                                    side.sideKey,
+                                    SA_W_ODI_SQUAD,
+                                    "SA-W T20I Squad"
+                                  )
+                                }
+                                className="rounded-lg border border-emerald-400/55 bg-emerald-500/20 px-2 py-1 text-[10px] font-bold text-emerald-100 transition hover:bg-emerald-500/30"
+                              >
+                                Load SA-W T20I Squad
+                              </button>
+                            </>
+                          )}
                           <button
                             type="button"
                             onClick={() =>
