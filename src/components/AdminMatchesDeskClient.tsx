@@ -91,6 +91,8 @@ import {
   resolveLiveDrsReview,
   resolveTeamXINames,
   resolveThirdUmpireReview,
+  RunOutEnd,
+  RunOutExtraType,
   saveCricketFixture,
   saveMatchCheckpoints,
   saveMatchLiveCenter,
@@ -625,6 +627,12 @@ export function AdminMatchesDeskClient() {
   const [wicketDeliveryKind, setWicketDeliveryKind] = useState<
     "legal" | "wide" | "no_ball"
   >("legal");
+  const [runOutExtraType, setRunOutExtraType] =
+    useState<RunOutExtraType>("NONE");
+  const [runOutCompletedRuns, setRunOutCompletedRuns] = useState<
+    0 | 1 | 2 | 3 | 4
+  >(0);
+  const [runOutEnd, setRunOutEnd] = useState<RunOutEnd>("STRIKER");
   const [wicketFielderIsSub, setWicketFielderIsSub] = useState(false);
   const [activeSubstituteFielders, setActiveSubstituteFielders] = useState<
     string[]
@@ -1046,6 +1054,9 @@ export function AdminMatchesDeskClient() {
       bowler?: string;
       dismissedRole?: "striker" | "nonStriker";
       incomingBatter?: string;
+      runOutEnd?: RunOutEnd;
+      runOutExtraType?: RunOutExtraType;
+      runOutCompletedRuns?: number;
     },
     deliveryOptions?: {
       deliveryKind?: LiveDeliveryKind;
@@ -5649,33 +5660,141 @@ export function AdminMatchesDeskClient() {
                                     )}
 
                                     {wicketType === "run_out" && (
-                                      <div>
-                                        <label className="text-[10px] font-semibold text-rose-200">
-                                          Batter Out
-                                        </label>
-                                        <select
-                                          value={wicketOutRole}
-                                          onChange={(e) =>
-                                            setWicketOutRole(
-                                              e.target.value as
-                                                | "striker"
-                                                | "nonStriker"
-                                            )
-                                          }
-                                          className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-white"
-                                        >
-                                          <option value="striker">
-                                            Striker (
-                                            {liveStrip.strikerName || "Striker"})
-                                          </option>
-                                          <option value="nonStriker">
-                                            Non-Striker (
-                                            {liveStrip.nonStrikerName ||
-                                              "Non-Striker"}
-                                            )
-                                          </option>
-                                        </select>
-                                      </div>
+                                      <>
+                                        <div>
+                                          <label className="text-[10px] font-semibold text-rose-200">
+                                            Batter Out
+                                          </label>
+                                          <select
+                                            value={wicketOutRole}
+                                            onChange={(e) =>
+                                              setWicketOutRole(
+                                                e.target.value as
+                                                  | "striker"
+                                                  | "nonStriker"
+                                              )
+                                            }
+                                            className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-white"
+                                          >
+                                            <option value="striker">
+                                              Striker (
+                                              {liveStrip.strikerName || "Striker"})
+                                            </option>
+                                            <option value="nonStriker">
+                                              Non-Striker (
+                                              {liveStrip.nonStrikerName ||
+                                                "Non-Striker"}
+                                              )
+                                            </option>
+                                          </select>
+                                        </div>
+                                        <div>
+                                          <label className="text-[10px] font-semibold text-rose-200">
+                                            Run Out End
+                                          </label>
+                                          <select
+                                            value={runOutEnd}
+                                            onChange={(e) =>
+                                              setRunOutEnd(
+                                                e.target.value as RunOutEnd
+                                              )
+                                            }
+                                            className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-white"
+                                          >
+                                            <option value="STRIKER">
+                                              Striker&apos;s End
+                                            </option>
+                                            <option value="NON_STRIKER">
+                                              Non-Striker&apos;s End
+                                            </option>
+                                          </select>
+                                        </div>
+                                        <div>
+                                          <label className="text-[10px] font-semibold text-rose-200">
+                                            Runs / Extra Type (Combined)
+                                          </label>
+                                          <select
+                                            value={runOutExtraType}
+                                            onChange={(e) =>
+                                              setRunOutExtraType(
+                                                e.target.value as RunOutExtraType
+                                              )
+                                            }
+                                            className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-white"
+                                          >
+                                            <option value="NONE">
+                                              None (0 runs)
+                                            </option>
+                                            <option value="BAT">
+                                              Bat Runs (credits R &amp; B)
+                                            </option>
+                                            <option value="BYE">
+                                              Bye (extras b)
+                                            </option>
+                                            <option value="LEG_BYE">
+                                              Leg Bye (extras lb)
+                                            </option>
+                                            <option value="WIDE">
+                                              Wide (extras wd)
+                                            </option>
+                                            <option value="NO_BALL">
+                                              No Ball (extras nb)
+                                            </option>
+                                          </select>
+                                        </div>
+                                        <div className="sm:col-span-2">
+                                          <label className="text-[10px] font-semibold text-rose-200">
+                                            Completed Runs Before Run Out
+                                          </label>
+                                          <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                                            {([0, 1, 2, 3, 4] as const).map(
+                                              (r) => (
+                                                <button
+                                                  key={`ro-r-${r}`}
+                                                  type="button"
+                                                  onClick={() =>
+                                                    setRunOutCompletedRuns(r)
+                                                  }
+                                                  className={`rounded-lg border px-2.5 py-1 text-xs font-black transition ${
+                                                    runOutCompletedRuns === r
+                                                      ? "border-rose-400 bg-rose-500 text-white"
+                                                      : "border-slate-700 bg-slate-950 text-slate-300 hover:text-white"
+                                                  }`}
+                                                >
+                                                  {r}
+                                                </button>
+                                              )
+                                            )}
+                                            <span className="ml-2 text-[10px] font-semibold text-amber-200">
+                                              {runOutCompletedRuns > 0 &&
+                                              runOutExtraType !== "NONE"
+                                                ? `${runOutCompletedRuns} ${
+                                                    runOutExtraType === "BYE"
+                                                      ? "bye"
+                                                      : runOutExtraType ===
+                                                          "LEG_BYE"
+                                                        ? "leg bye"
+                                                        : runOutExtraType ===
+                                                            "WIDE"
+                                                          ? "wide +"
+                                                          : runOutExtraType ===
+                                                              "NO_BALL"
+                                                            ? "no ball +"
+                                                            : "run"
+                                                  } completed, run out (${
+                                                    runOutEnd === "NON_STRIKER"
+                                                      ? "non-striker's end"
+                                                      : "striker's end"
+                                                  })`
+                                                : `Run out (${
+                                                    runOutEnd === "NON_STRIKER"
+                                                      ? "non-striker's end"
+                                                      : "striker's end"
+                                                  })`}
+                                            </span>
+                                          </div>
+                                        </div>
+                                      </>
                                     )}
 
                                     <div>
@@ -5734,7 +5853,59 @@ export function AdminMatchesDeskClient() {
                                     <button
                                       type="button"
                                       disabled={savingLiveCenter}
-                                      onClick={() =>
+                                      onClick={() => {
+                                        if (wicketType === "run_out") {
+                                          const deliveryKind =
+                                            runOutExtraType === "BYE" &&
+                                            runOutCompletedRuns > 0
+                                              ? "bye"
+                                              : runOutExtraType === "LEG_BYE" &&
+                                                  runOutCompletedRuns > 0
+                                                ? "leg_bye"
+                                                : runOutExtraType === "WIDE"
+                                                  ? "wide"
+                                                  : runOutExtraType ===
+                                                      "NO_BALL"
+                                                    ? "no_ball"
+                                                    : wicketDeliveryKind;
+                                          const batRuns =
+                                            runOutExtraType === "BAT" ||
+                                            runOutExtraType === "NO_BALL"
+                                              ? runOutCompletedRuns
+                                              : 0;
+                                          const extraRuns =
+                                            runOutExtraType === "BYE" ||
+                                            runOutExtraType === "LEG_BYE" ||
+                                            runOutExtraType === "WIDE"
+                                              ? runOutCompletedRuns
+                                              : undefined;
+                                          void commitLiveBallAction(
+                                            "W",
+                                            {
+                                              dismissalType: "run_out",
+                                              fielder: wicketFielder,
+                                              fielderIsSubstitute:
+                                                wicketFielderIsSub,
+                                              bowler:
+                                                wicketBowler ||
+                                                liveStrip.bowlerName ||
+                                                "",
+                                              dismissedRole: wicketOutRole,
+                                              incomingBatter:
+                                                wicketIncomingBatter,
+                                              runOutEnd,
+                                              runOutExtraType,
+                                              runOutCompletedRuns,
+                                            },
+                                            {
+                                              deliveryKind,
+                                              batRuns,
+                                              extraRuns,
+                                              isWicket: true,
+                                            }
+                                          );
+                                          return;
+                                        }
                                         void commitLiveBallAction(
                                           "W",
                                           {
@@ -5754,8 +5925,8 @@ export function AdminMatchesDeskClient() {
                                             deliveryKind: wicketDeliveryKind,
                                             isWicket: true,
                                           }
-                                        )
-                                      }
+                                        );
+                                      }}
                                       className="rounded-lg bg-rose-500 px-3.5 py-1.5 text-xs font-black text-white hover:bg-rose-400 disabled:opacity-50"
                                     >
                                       Confirm Wicket &amp; Update FOW

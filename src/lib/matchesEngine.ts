@@ -5977,6 +5977,15 @@ export type BallOutcomeToken =
   | "B"
   | "LB";
 
+export type RunOutExtraType =
+  | "NONE"
+  | "BAT"
+  | "BYE"
+  | "LEG_BYE"
+  | "WIDE"
+  | "NO_BALL";
+export type RunOutEnd = "STRIKER" | "NON_STRIKER";
+
 export interface ApplyBallWicketDetails {
   dismissalType: DismissalType;
   fielder?: string;
@@ -5984,6 +5993,9 @@ export interface ApplyBallWicketDetails {
   bowler?: string;
   dismissedRole?: "striker" | "nonStriker";
   incomingBatter?: string;
+  runOutEnd?: RunOutEnd;
+  runOutExtraType?: RunOutExtraType;
+  runOutCompletedRuns?: number;
 }
 
 export interface ApplyLiveBallInput {
@@ -6679,19 +6691,60 @@ export function applyLiveBallToMatchState(
       roleOut === "nonStriker" ? nonStriker || striker : striker || nonStriker;
     const outRow = ensureBatterRow(dismissedName);
 
-    const dismissalText = formatDismissalLine({
+    const baseDismissalText = formatDismissalLine({
       dismissalType: dType,
       dismissedByFielder: wicketDetails?.fielder,
       fielderIsSubstitute: wicketDetails?.fielderIsSubstitute,
       dismissedByBowler: bowlerName,
       status: "",
     });
+    const runOutEndLabel =
+      dType === "run_out" && wicketDetails?.runOutEnd
+        ? wicketDetails.runOutEnd === "NON_STRIKER"
+          ? "non-striker's end"
+          : "striker's end"
+        : "";
+    const runOutCompleted = Math.max(
+      0,
+      Math.round(wicketDetails?.runOutCompletedRuns ?? 0)
+    );
+    const runOutExtra = wicketDetails?.runOutExtraType ?? "NONE";
+    const runOutRunsPhrase =
+      dType === "run_out" && runOutCompleted > 0
+        ? runOutExtra === "BYE"
+          ? `${runOutCompleted} bye${runOutCompleted === 1 ? "" : "s"} completed`
+          : runOutExtra === "LEG_BYE"
+            ? `${runOutCompleted} leg bye${runOutCompleted === 1 ? "" : "s"} completed`
+            : runOutExtra === "BAT"
+              ? `${runOutCompleted} run${runOutCompleted === 1 ? "" : "s"} completed`
+              : runOutExtra === "WIDE"
+                ? `wide + ${runOutCompleted} completed`
+                : runOutExtra === "NO_BALL"
+                  ? `no ball + ${runOutCompleted} completed`
+                  : ""
+        : dType === "run_out" && runOutExtra === "WIDE"
+          ? "wide"
+          : dType === "run_out" && runOutExtra === "NO_BALL"
+            ? "no ball"
+            : "";
+    const dismissalText =
+      dType === "run_out" && runOutEndLabel
+        ? wicketDetails?.fielder?.trim()
+          ? `${baseDismissalText.replace(/\)$/, `, ${runOutEndLabel})`)}`
+          : `run out (${runOutEndLabel})`
+        : baseDismissalText;
 
     if (dType !== "retired_hurt") {
       inn.wickets = Math.min(10, inn.wickets + 1);
       if (bowlerRow && dType !== "run_out" && deliveryKind !== "no_ball") {
         bowlerRow.wickets += 1;
       }
+      const fowNote =
+        dType === "run_out" && (runOutRunsPhrase || runOutEndLabel)
+          ? [runOutRunsPhrase, `run out${runOutEndLabel ? ` (${runOutEndLabel})` : ""}`]
+              .filter(Boolean)
+              .join(", ")
+          : "";
       const fowEntry = {
         player: dismissedName || "Batter",
         score: `${inn.runs}-${inn.wickets}`,
@@ -6702,8 +6755,10 @@ export function applyLiveBallToMatchState(
         fowEntry,
       ]);
       inn.fallOfWicketsList = sortedFow;
-      inn.fallOfWickets = sortedFow.map(
-        (f) => `${f.score} (${f.player}, ${f.over})`
+      inn.fallOfWickets = sortedFow.map((f) =>
+        fowNote && f.score === fowEntry.score && f.player === fowEntry.player
+          ? `${f.score} (${f.player}, ${f.over}) — ${fowNote}`
+          : `${f.score} (${f.player}, ${f.over})`
       );
     }
 
@@ -6750,10 +6805,12 @@ export function applyLiveBallToMatchState(
     const outScoreStr = outRow ? ` ${outRow.runs}(${outRow.balls})` : "";
     const extraPrefix =
       deliveryKind !== "legal" ? `[${recentChip.replace(/\+W$/, "")}] ` : "";
+    const combinedRunOutPrefix =
+      dType === "run_out" && runOutRunsPhrase ? `${runOutRunsPhrase}, ` : "";
     commText =
       dType === "retired_hurt"
         ? `${dismissedName || "Batter"} retires hurt${outScoreStr}.`
-        : `${extraPrefix}WICKET! ${dismissedName || "Batter"} ${dismissalText}${outScoreStr}! ${inn.battingTeamCode} ${inn.runs}/${inn.wickets} (${inn.overs} ov)`;
+        : `${extraPrefix}WICKET! ${combinedRunOutPrefix}${dismissedName || "Batter"} ${dismissalText}${outScoreStr}! ${inn.battingTeamCode} ${inn.runs}/${inn.wickets} (${inn.overs} ov)`;
   }
 
   extras.total = deriveInningsExtrasTotal(extras);
