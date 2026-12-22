@@ -807,24 +807,18 @@ export function enrichMatchesWithSeriesMediaAndDefaults(
         ? media.resolvePlayerPhoto(m.manOfTheSeries.name)
         : undefined);
 
-    // Ensure IND-W vs SA-W fixtures have format-appropriate squads and default XIs if empty
+    // Force-hydrate verified screenshot scorecards for completed IND-W vs SA-W 1st & 2nd ODIs
+    // (clearing any stale cached/Firestore snapshots for these two IDs)
     const indWSaSeed =
       m.seriesSlug === "ind-w-in-sa-2026"
         ? indWSaSeeds.find((s) => s.id === m.id)
         : undefined;
     const isCompletedIndWOdi =
       m.id === "sa-w-ind-w-2026-odi-1" || m.id === "sa-w-ind-w-2026-odi-2";
-    const needsIndWOdiInningsHydration =
-      isCompletedIndWOdi &&
-      indWSaSeed?.innings &&
-      indWSaSeed.innings.length >= 2 &&
-      (!m.innings ||
-        m.innings.length < 2 ||
-        (m.innings[0]?.batting?.length ?? 0) === 0 ||
-        (m.innings[1]?.bowling?.length ?? 0) === 0);
-    const hydratedInnings = needsIndWOdiInningsHydration
-      ? indWSaSeed!.innings
-      : normalizedInnings;
+    const hydratedInnings =
+      isCompletedIndWOdi && indWSaSeed?.innings && indWSaSeed.innings.length >= 2
+        ? indWSaSeed.innings
+        : normalizedInnings;
     const baseTeamASquad =
       m.teamASquad && m.teamASquad.length > 0
         ? m.teamASquad
@@ -3875,21 +3869,58 @@ export const OFFICIAL_SEEDED_CRICKET_MATCHES: CricketMatchDoc[] = [
         note: "Innings Complete",
         extras: {
           byes: 0,
-          legByes: 0,
-          wides: 11,
-          noBalls: 0,
+          legByes: 2,
+          wides: 8,
+          noBalls: 1,
           penalty: 0,
           total: 11,
         },
-        fallOfWickets: ["0-1", "286-10"],
+        fallOfWickets: [
+          "0-1 (Pratika Rawal, 0.1)",
+          "69-2 (Shafali Verma, 11.5)",
+          "75-3 (Smriti Mandhana, 14.1)",
+          "149-4 (Jemimah Rodrigues, 25.2)",
+          "227-5 (Harmanpreet Kaur, 40.5)",
+          "251-6 (Richa Ghosh, 44.4)",
+          "254-7 (Prema Rawat, 45.2)",
+          "270-8 (Sayali Satghare, 46.2)",
+          "275-9 (Shree Charani, 46.6)",
+          "286-10 (Deepti Sharma, 48.2)",
+        ],
         fallOfWicketsList: [
-          { player: "Wicket 1", score: "0-1", over: "" },
-          { player: "Wicket 10", score: "286-10", over: "48.2" },
+          { player: "Pratika Rawal", score: "0-1", over: "0.1" },
+          { player: "Shafali Verma", score: "69-2", over: "11.5" },
+          { player: "Smriti Mandhana", score: "75-3", over: "14.1" },
+          { player: "Jemimah Rodrigues", score: "149-4", over: "25.2" },
+          { player: "Harmanpreet Kaur", score: "227-5", over: "40.5" },
+          { player: "Richa Ghosh", score: "251-6", over: "44.4" },
+          { player: "Prema Rawat", score: "254-7", over: "45.2" },
+          { player: "Sayali Satghare", score: "270-8", over: "46.2" },
+          { player: "Shree Charani", score: "275-9", over: "46.6" },
+          { player: "Deepti Sharma", score: "286-10", over: "48.2" },
         ],
         batting: [
-          bat("iw-o1-b1", "Harmanpreet Kaur", "out", 110, 103),
+          bat("iw-o1-b1", "Pratika Rawal", "b Marizanne Kapp", 0, 1, 0, 0),
+          bat("iw-o1-b2", "Smriti Mandhana", "c Anneke Bosch b Caitlin Wyngaard", 40, 40, 7, 0),
+          bat("iw-o1-b3", "Shafali Verma", "b Ayabonga Khaka", 31, 36, 6, 0),
+          bat("iw-o1-b4", "Harmanpreet Kaur", "c Annerie Dercksen b Nadine de Klerk", 110, 103, 9, 2),
+          bat("iw-o1-b5", "Jemimah Rodrigues", "c Sinalo Jafta b Sune Luus", 48, 45, 6, 0),
+          bat("iw-o1-b6", "Deepti Sharma", "b Caitlin Wyngaard", 32, 48, 3, 0),
+          bat("iw-o1-b7", "Richa Ghosh", "c Anneke Bosch b Marizanne Kapp", 3, 8, 0, 0),
+          bat("iw-o1-b8", "Prema Rawat", "b Nadine de Klerk", 1, 2, 0, 0),
+          bat("iw-o1-b9", "Sayali Satghare", "run out (Marizanne Kapp)", 5, 4, 1, 0),
+          bat("iw-o1-b10", "Shree Charani", "c Annerie Dercksen b Marizanne Kapp", 4, 3, 1, 0),
+          bat("iw-o1-b11", "Kranti Gaud", "not out", 1, 1, 0, 0),
         ],
-        bowling: [],
+        bowling: [
+          bowl("sw-o1-bw1", "Marizanne Kapp", "10.0", 46, 3, 2, 0, 0),
+          bowl("sw-o1-bw2", "Caitlin Wyngaard", "9.0", 42, 2, 0, 0, 0),
+          bowl("sw-o1-bw3", "Ayabonga Khaka", "7.0", 47, 1, 0, 0, 0),
+          bowl("sw-o1-bw4", "Nonkululeko Mlaba", "6.0", 48, 0, 0, 0, 0),
+          bowl("sw-o1-bw5", "Nadine de Klerk", "6.2", 47, 2, 0, 0, 0),
+          bowl("sw-o1-bw6", "Sune Luus", "6.0", 34, 1, 0, 0, 0),
+          bowl("sw-o1-bw7", "Anneke Bosch", "4.0", 20, 0, 0, 0, 0),
+        ],
       },
       {
         id: "indw-saw-odi1-inn2",
@@ -3902,24 +3933,56 @@ export const OFFICIAL_SEEDED_CRICKET_MATCHES: CricketMatchDoc[] = [
         note: "Target 287",
         extras: {
           byes: 0,
-          legByes: 0,
-          wides: 8,
+          legByes: 2,
+          wides: 6,
           noBalls: 0,
           penalty: 0,
           total: 8,
         },
-        fallOfWickets: ["8-1", "206-10"],
-        fallOfWicketsList: [
-          { player: "Wicket 1", score: "8-1", over: "" },
-          { player: "Wicket 10", score: "206-10", over: "44.5" },
+        fallOfWickets: [
+          "8-1 (Laura Wolvaardt, 0.6)",
+          "57-2 (Tazmin Brits, 11.2)",
+          "76-3 (Anneke Bosch, 15.2)",
+          "83-4 (Marizanne Kapp, 16.4)",
+          "102-5 (Sinalo Jafta, 20.6)",
+          "103-6 (Annerie Dercksen, 21.4)",
+          "112-7 (Nadine de Klerk, 22.6)",
+          "179-8 (Caitlin Wyngaard, 37.5)",
+          "201-9 (Sune Luus, 43.3)",
+          "206-10 (Nonkululeko Mlaba, 44.5)",
         ],
-        batting: [],
+        fallOfWicketsList: [
+          { player: "Laura Wolvaardt", score: "8-1", over: "0.6" },
+          { player: "Tazmin Brits", score: "57-2", over: "11.2" },
+          { player: "Anneke Bosch", score: "76-3", over: "15.2" },
+          { player: "Marizanne Kapp", score: "83-4", over: "16.4" },
+          { player: "Sinalo Jafta", score: "102-5", over: "20.6" },
+          { player: "Annerie Dercksen", score: "103-6", over: "21.4" },
+          { player: "Nadine de Klerk", score: "112-7", over: "22.6" },
+          { player: "Caitlin Wyngaard", score: "179-8", over: "37.5" },
+          { player: "Sune Luus", score: "201-9", over: "43.3" },
+          { player: "Nonkululeko Mlaba", score: "206-10", over: "44.5" },
+        ],
+        batting: [
+          bat("sw-o1-b1", "Laura Wolvaardt", "b Sayali Satghare", 8, 6, 2, 0),
+          bat("sw-o1-b2", "Tazmin Brits", "lbw b Shree Charani", 15, 28, 2, 0),
+          bat("sw-o1-b3", "Anneke Bosch", "lbw b Shree Charani", 42, 45, 5, 2),
+          bat("sw-o1-b4", "Sune Luus", "c Kranti Gaud b Shafali Verma", 55, 62, 4, 1),
+          bat("sw-o1-b5", "Marizanne Kapp", "c Harleen Deol b Kranti Gaud", 7, 8, 0, 1),
+          bat("sw-o1-b6", "Sinalo Jafta", "c Harmanpreet Kaur b Sayali Satghare", 9, 17, 1, 0),
+          bat("sw-o1-b7", "Annerie Dercksen", "c Harleen Deol b Prema Rawat", 0, 3, 0, 0),
+          bat("sw-o1-b8", "Nadine de Klerk", "b Sayali Satghare", 4, 4, 0, 0),
+          bat("sw-o1-b9", "Caitlin Wyngaard", "c Kranti Gaud b Shree Charani", 44, 68, 7, 0),
+          bat("sw-o1-b10", "Ayabonga Khaka", "not out", 10, 21, 1, 0),
+          bat("sw-o1-b11", "Nonkululeko Mlaba", "run out (Sayali Satghare)", 4, 7, 1, 0),
+        ],
         bowling: [
-          bowl("iw-o1-bw1", "Sayali Satghare", "9.0", 52, 3, 0, 0, 0),
-          bowl("iw-o1-bw2", "Shree Charani", "9.0", 27, 3, 0, 0, 0),
-          bowl("iw-o1-bw3", "Kranti Gaud", "9.0", 44, 1, 0, 0, 0),
-          bowl("iw-o1-bw4", "Prema Rawat", "8.0", 30, 1, 0, 0, 0),
-          bowl("iw-o1-bw5", "Shafali Verma", "3.0", 14, 1, 0, 0, 0),
+          bowl("iw-o1-bw1", "Sayali Satghare", "10.0", 52, 3, 0, 0, 0),
+          bowl("iw-o1-bw2", "Kranti Gaud", "9.0", 44, 1, 0, 0, 0),
+          bowl("iw-o1-bw3", "Shree Charani", "9.0", 27, 3, 2, 0, 0),
+          bowl("iw-o1-bw4", "Deepti Sharma", "5.0", 37, 0, 0, 0, 0),
+          bowl("iw-o1-bw5", "Prema Rawat", "8.5", 30, 1, 0, 0, 0),
+          bowl("iw-o1-bw6", "Shafali Verma", "3.0", 14, 1, 0, 0, 0),
         ],
       },
     ],
@@ -4014,16 +4077,30 @@ export const OFFICIAL_SEEDED_CRICKET_MATCHES: CricketMatchDoc[] = [
           { player: "Jemimah Rodrigues", score: "242-4", over: "36.2" },
           { player: "Harmanpreet Kaur", score: "357-5", over: "48.6" },
         ],
-        batting: [
-          bat("iw-o2-b1", "Pratika Rawal", "out", 24, 41),
-          bat("iw-o2-b2", "Smriti Mandhana", "out", 66, 46),
-          bat("iw-o2-b3", "Shafali Verma", "out", 75, 56),
-          bat("iw-o2-b4", "Harmanpreet Kaur", "out", 98, 98),
-          bat("iw-o2-b5", "Jemimah Rodrigues", "out", 9, 11),
-          bat("iw-o2-b6", "Richa Ghosh", "not out", 79, 47),
-          bat("iw-o2-b7", "Deepti Sharma", "not out", 1, 1),
+        didNotBat: [
+          "Prema Rawat",
+          "Sayali Satghare",
+          "Shree Charani",
+          "Kranti Gaud",
         ],
-        bowling: [],
+        batting: [
+          bat("iw-o2-b1", "Pratika Rawal", "c Sinalo Jafta b Nonkululeko Mlaba", 24, 41, 2, 0),
+          bat("iw-o2-b2", "Smriti Mandhana", "c Tazmin Brits b Nonkululeko Mlaba", 66, 46, 12, 1),
+          bat("iw-o2-b3", "Shafali Verma", "b Nonkululeko Mlaba", 75, 56, 5, 4),
+          bat("iw-o2-b4", "Harmanpreet Kaur", "c & b Marizanne Kapp", 98, 98, 8, 0),
+          bat("iw-o2-b5", "Jemimah Rodrigues", "c Marizanne Kapp b Caitlin Wyngaard", 9, 11, 1, 0),
+          bat("iw-o2-b6", "Richa Ghosh", "not out", 79, 47, 7, 5),
+          bat("iw-o2-b7", "Deepti Sharma", "not out", 1, 1, 0, 0),
+        ],
+        bowling: [
+          bowl("sw-o2-bw1", "Marizanne Kapp", "9.0", 67, 1, 1, 0, 0),
+          bowl("sw-o2-bw2", "Caitlin Wyngaard", "8.0", 58, 1, 0, 0, 0),
+          bowl("sw-o2-bw3", "Ayabonga Khaka", "7.0", 62, 0, 0, 0, 0),
+          bowl("sw-o2-bw4", "Nonkululeko Mlaba", "10.0", 54, 3, 0, 0, 0),
+          bowl("sw-o2-bw5", "Nadine de Klerk", "7.0", 55, 0, 0, 0, 0),
+          bowl("sw-o2-bw6", "Annerie Dercksen", "6.0", 47, 0, 0, 0, 0),
+          bowl("sw-o2-bw7", "Sune Luus", "3.0", 23, 0, 0, 0, 0),
+        ],
       },
       {
         id: "indw-saw-odi2-inn2",
@@ -4050,7 +4127,7 @@ export const OFFICIAL_SEEDED_CRICKET_MATCHES: CricketMatchDoc[] = [
           "97-5 (Sinalo Jafta, 16.6)",
           "113-6 (Sune Luus, 21.4)",
           "171-7 (Annerie Dercksen, 31.6)",
-          "185-8 (Mieke de Klerk / Wyngaard, 34.5)",
+          "185-8 (Caitlin Wyngaard, 34.5)",
           "225-9 (Nadine de Klerk, 44.3)",
           "236-10 (Nonkululeko Mlaba, 45.6)",
         ],
@@ -4062,29 +4139,30 @@ export const OFFICIAL_SEEDED_CRICKET_MATCHES: CricketMatchDoc[] = [
           { player: "Sinalo Jafta", score: "97-5", over: "16.6" },
           { player: "Sune Luus", score: "113-6", over: "21.4" },
           { player: "Annerie Dercksen", score: "171-7", over: "31.6" },
-          { player: "Wyngaard", score: "185-8", over: "34.5" },
+          { player: "Caitlin Wyngaard", score: "185-8", over: "34.5" },
           { player: "Nadine de Klerk", score: "225-9", over: "44.3" },
           { player: "Nonkululeko Mlaba", score: "236-10", over: "45.6" },
         ],
         batting: [
-          bat("sw-o2-b1", "Laura Wolvaardt", "out", 0, 1),
-          bat("sw-o2-b2", "Tazmin Brits", "out", 9, 10),
-          bat("sw-o2-b3", "Anneke Bosch", "out", 10, 16),
-          bat("sw-o2-b4", "Sune Luus", "out", 33, 51),
-          bat("sw-o2-b5", "Marizanne Kapp", "out", 21, 19),
-          bat("sw-o2-b6", "Sinalo Jafta", "out", 22, 15),
-          bat("sw-o2-b7", "Annerie Dercksen", "out", 43, 48),
-          bat("sw-o2-b8", "Nadine de Klerk", "out", 56, 68),
-          bat("sw-o2-b9", "Wyngaard", "out", 6, 8),
-          bat("sw-o2-b10", "Ayabonga Khaka", "not out", 18, 33),
-          bat("sw-o2-b11", "Nonkululeko Mlaba", "out", 9, 7),
+          bat("sw-o2-b1", "Laura Wolvaardt", "st Richa Ghosh b Sayali Satghare", 0, 1, 0, 0),
+          bat("sw-o2-b2", "Tazmin Brits", "b Sayali Satghare", 9, 10, 1, 0),
+          bat("sw-o2-b3", "Anneke Bosch", "b Sayali Satghare", 10, 16, 2, 0),
+          bat("sw-o2-b4", "Sune Luus", "b Kranti Gaud", 33, 51, 4, 0),
+          bat("sw-o2-b5", "Marizanne Kapp", "lbw b Prema Rawat", 21, 19, 2, 1),
+          bat("sw-o2-b6", "Sinalo Jafta", "c Prema Rawat b Sayali Satghare", 22, 15, 2, 2),
+          bat("sw-o2-b7", "Annerie Dercksen", "c Kranti Gaud b Shafali Verma", 43, 48, 4, 1),
+          bat("sw-o2-b8", "Nadine de Klerk", "b Kranti Gaud", 56, 68, 7, 1),
+          bat("sw-o2-b9", "Caitlin Wyngaard", "run out (Prema Rawat)", 6, 8, 0, 0),
+          bat("sw-o2-b10", "Ayabonga Khaka", "not out", 18, 33, 3, 0),
+          bat("sw-o2-b11", "Nonkululeko Mlaba", "c Kranti Gaud b Deepti Sharma", 9, 7, 2, 0),
         ],
         bowling: [
-          bowl("iw-o2-bw1", "Sayali Satghare", "9.0", 43, 4, 0, 0, 0),
-          bowl("iw-o2-bw2", "Kranti Gaud", "9.0", 53, 2, 0, 0, 0),
-          bowl("iw-o2-bw3", "Prema Rawat", "8.0", 35, 1, 0, 0, 0),
-          bowl("iw-o2-bw4", "Deepti Sharma", "10.0", 43, 1, 0, 0, 0),
-          bowl("iw-o2-bw5", "Shafali Verma", "2.0", 10, 1, 0, 0, 0),
+          bowl("iw-o2-bw1", "Sayali Satghare", "10.0", 43, 4, 1, 0, 0),
+          bowl("iw-o2-bw2", "Kranti Gaud", "8.0", 53, 2, 0, 0, 0),
+          bowl("iw-o2-bw3", "Shree Charani", "8.0", 48, 0, 1, 0, 0),
+          bowl("iw-o2-bw4", "Prema Rawat", "10.0", 35, 1, 1, 0, 0),
+          bowl("iw-o2-bw5", "Deepti Sharma", "8.0", 43, 1, 0, 0, 0),
+          bowl("iw-o2-bw6", "Shafali Verma", "2.0", 10, 1, 0, 0, 0),
         ],
       },
     ],
