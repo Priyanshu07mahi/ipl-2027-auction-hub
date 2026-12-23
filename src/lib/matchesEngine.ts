@@ -807,17 +807,27 @@ export function enrichMatchesWithSeriesMediaAndDefaults(
         ? media.resolvePlayerPhoto(m.manOfTheSeries.name)
         : undefined);
 
-    // Force-hydrate verified screenshot scorecards for completed IND-W vs SA-W 1st & 2nd ODIs
-    // (clearing any stale cached/Firestore snapshots for these two IDs)
+    // Force-hydrate verified screenshot scorecards for completed IND-W vs SA-W Test & 1st/2nd ODIs
+    // (clearing any stale cached/Firestore snapshots for these IDs)
     const indWSaSeed =
       m.seriesSlug === "ind-w-in-sa-2026"
         ? indWSaSeeds.find((s) => s.id === m.id)
         : undefined;
     const isCompletedIndWOdi =
       m.id === "sa-w-ind-w-2026-odi-1" || m.id === "sa-w-ind-w-2026-odi-2";
+    const isEmptyIndWTest =
+      m.id === "sa-w-ind-w-2026-test-1" &&
+      (!m.innings ||
+        m.innings.length < 4 ||
+        (m.innings[0]?.batting?.length ?? 0) === 0);
     const hydratedInnings =
-      isCompletedIndWOdi && indWSaSeed?.innings && indWSaSeed.innings.length >= 2
-        ? indWSaSeed.innings
+      (isCompletedIndWOdi &&
+        indWSaSeed?.innings &&
+        indWSaSeed.innings.length >= 2) ||
+      (isEmptyIndWTest &&
+        indWSaSeed?.innings &&
+        indWSaSeed.innings.length >= 4)
+        ? indWSaSeed!.innings
         : normalizedInnings;
     const baseTeamASquad =
       m.teamASquad && m.teamASquad.length > 0
@@ -1075,8 +1085,15 @@ export const MATCH_WINNER_BANNER_TTL_MS = 12 * 60 * 60 * 1000;
 export const SERIES_WINNER_BANNER_TTL_MS = 24 * 60 * 60 * 1000;
 
 export function isMatchWinnerBannerVisible(
-  match: Pick<CricketMatchDoc, "status" | "completedAt" | "resultSummary" | "liveStrip"> | null | undefined,
-  nowMs: number | null
+  match:
+    | Pick<
+        CricketMatchDoc,
+        "status" | "completedAt" | "resultSummary" | "liveStrip"
+      >
+    | null
+    | undefined,
+  nowMs: number | null,
+  allMatches?: CricketMatchDoc[]
 ): boolean {
   if (!match) return false;
   const hasWinnerText = Boolean(
@@ -1087,10 +1104,24 @@ export function isMatchWinnerBannerVisible(
     return false;
   }
   if (nowMs === null) return false;
+  // Strictly require a valid completedAt within the last 24 hours (metadata/POTM edits never re-surface old matches)
   if (typeof match.completedAt !== "number" || match.completedAt <= 0) {
-    return true;
+    return false;
   }
-  return nowMs - match.completedAt <= MATCH_WINNER_BANNER_TTL_MS;
+  const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
+  if (nowMs - match.completedAt > TWENTY_FOUR_HOURS_MS) {
+    return false;
+  }
+  // Suppress concluded banner once any subsequent live match (Men's or Women's) has started
+  if (allMatches && allMatches.length > 0) {
+    const hasSubsequentLive = allMatches.some((other) => {
+      const otherStatus = resolveEffectiveMatchStatus(other, nowMs);
+      if (otherStatus !== "LIVE") return false;
+      return (other.startTimeMs || 0) >= (match.completedAt ?? 0);
+    });
+    if (hasSubsequentLive) return false;
+  }
+  return true;
 }
 
 export function isSeriesWinnerBannerVisible(
@@ -1103,9 +1134,23 @@ export function isSeriesWinnerBannerVisible(
   if (!state.isSeriesCompleted) return false;
   if (nowMs === null) return false;
   if (typeof match.completedAt !== "number" || match.completedAt <= 0) {
-    return true;
+    return false;
   }
-  return nowMs - match.completedAt <= SERIES_WINNER_BANNER_TTL_MS;
+  if (nowMs - match.completedAt > SERIES_WINNER_BANNER_TTL_MS) {
+    return false;
+  }
+  if (seriesMatches && seriesMatches.length > 0) {
+    const hasSubsequentLive = seriesMatches.some((other) => {
+      if (other.id === match.id) return false;
+      const otherStatus = resolveEffectiveMatchStatus(other, nowMs);
+      return (
+        otherStatus === "LIVE" &&
+        (other.startTimeMs || 0) >= (match.completedAt ?? 0)
+      );
+    });
+    if (hasSubsequentLive) return false;
+  }
+  return true;
 }
 
 export function slugifySeriesName(name: string): string {
@@ -3820,13 +3865,13 @@ export const OFFICIAL_SEEDED_CRICKET_MATCHES: CricketMatchDoc[] = [
     ],
   }),
 
-  // 3B. India Women in South Africa 2026 — Only Test, ODIs & T20Is
+  // 3B. India Women in South Africa 2026 — Only Test (Women's Test No. 154)
   makeSeedMatch({
     id: "sa-w-ind-w-2026-test-1",
-    seriesName: "India Women in South Africa 2026",
+    seriesName: "India Women tour of South Africa (2026/27)",
     seriesSlug: "ind-w-in-sa-2026",
     gender: "WOMEN",
-    matchTitle: "Only Test",
+    matchTitle: "Only Test (Women's Test No. 154)",
     format: "Test",
     teamACode: "IND-W",
     teamAName: "India Women",
@@ -3836,42 +3881,135 @@ export const OFFICIAL_SEEDED_CRICKET_MATCHES: CricketMatchDoc[] = [
     startTimeIsoInput: "2026-12-09T13:30:00+05:30",
     status: "COMPLETED",
     isLocked: true,
+    tossSummary: "South Africa Women elected to bat first",
     resultSummary: "Match drawn",
     playerOfTheMatch: "Harmanpreet Kaur",
     manOfTheMatch: {
       name: "Harmanpreet Kaur",
       teamCode: "IND-W",
+      matchContribution: "131 (209) & 11* (40)",
     },
     matchNumber: 1,
     seriesLength: 1,
     isSeriesFinale: true,
     squadDeclared: true,
-    teamASquad: IND_W_SA_SQUAD_2026,
-    teamBSquad: SA_W_SQUAD_2026,
+    teamASquad: IND_W_ODI_SQUAD,
+    teamBSquad: SA_W_ODI_SQUAD,
     innings: [
       {
         id: "indw-saw-test-inn1",
         inningsNumber: 1,
-        battingTeamCode: "IND-W",
-        battingTeamName: "India Women",
-        runs: 457,
-        wickets: 10,
-        overs: "120.0",
-        note: "1st Innings",
-        batting: [],
-        bowling: [],
-      },
-      {
-        id: "indw-saw-test-inn2",
-        inningsNumber: 2,
         battingTeamCode: "SA-W",
         battingTeamName: "South Africa Women",
         runs: 276,
         wickets: 10,
-        overs: "92.0",
+        overs: "98.5",
         note: "1st Innings",
-        batting: [],
-        bowling: [],
+        extras: { byes: 8, legByes: 6, wides: 0, noBalls: 1, penalty: 0, total: 15 },
+        fallOfWickets: [
+          "38-1 (L Wolvaardt, 10.1)",
+          "38-2 (N Shangase, 10.3)",
+          "101-3 (AC Candler, 35.6)",
+          "139-4 (S Luus, 48.2)",
+          "197-5 (M Kapp, 76.1)",
+          "228-6 (A Dercksen, 83.3)",
+          "229-7 (K Meso, 83.6)",
+          "230-8 (E Marx, 85.5)",
+          "246-9 (C Wyngaard, 90.3)",
+          "276-10 (N Mlaba, 98.5)",
+        ],
+        fallOfWicketsList: [
+          { player: "L Wolvaardt", score: "38-1", over: "10.1" },
+          { player: "N Shangase", score: "38-2", over: "10.3" },
+          { player: "AC Candler", score: "101-3", over: "35.6" },
+          { player: "S Luus", score: "139-4", over: "48.2" },
+          { player: "M Kapp", score: "197-5", over: "76.1" },
+          { player: "A Dercksen", score: "228-6", over: "83.3" },
+          { player: "K Meso", score: "229-7", over: "83.6" },
+          { player: "E Marx", score: "230-8", over: "85.5" },
+          { player: "C Wyngaard", score: "246-9", over: "90.3" },
+          { player: "N Mlaba", score: "276-10", over: "98.5" },
+        ],
+        batting: [
+          bat("wt-i1-b1", "L Wolvaardt", "c Sharma b Rana", 23, 32, 5, 0),
+          bat("wt-i1-b2", "AC Candler", "lbw b Satghare", 41, 102, 7, 0),
+          bat("wt-i1-b3", "N Shangase", "c Shafali Verma b Rana", 0, 2, 0, 0),
+          bat("wt-i1-b4", "S Luus", "c Shafali Verma b Sharma", 51, 120, 6, 0),
+          bat("wt-i1-b5", "M Kapp", "c Gaud b Satghare", 60, 133, 7, 1),
+          bat("wt-i1-b6", "A Dercksen", "lbw b Kalita", 29, 90, 2, 1),
+          bat("wt-i1-b7", "K Meso", "b Satghare", 10, 24, 2, 0),
+          bat("wt-i1-b8", "E Marx", "c & b Satghare", 1, 12, 0, 0),
+          bat("wt-i1-b9", "C Wyngaard", "b Rana", 13, 16, 1, 0),
+          bat("wt-i1-b10", "O Siyo", "not out", 14, 31, 1, 0),
+          bat("wt-i1-b11", "N Mlaba", "c Ghosh b Sharma", 19, 32, 1, 0),
+        ],
+        bowling: [
+          bowl("wt-i1-bw1", "SG Satghare", "18.0", 52, 4, 4, 0, 0),
+          bowl("wt-i1-bw2", "K Gaud", "19.0", 53, 0, 3, 0, 0),
+          bowl("wt-i1-bw3", "S Rana", "29.0", 75, 3, 6, 0, 0),
+          bowl("wt-i1-bw4", "JN Kalita", "14.0", 36, 1, 3, 1, 0),
+          bowl("wt-i1-bw5", "DB Sharma", "17.5", 46, 2, 5, 0, 0),
+          bowl("wt-i1-bw6", "Shafali Verma", "1.0", 0, 0, 1, 0, 0),
+        ],
+      },
+      {
+        id: "indw-saw-test-inn2",
+        inningsNumber: 2,
+        battingTeamCode: "IND-W",
+        battingTeamName: "India Women",
+        runs: 457,
+        wickets: 10,
+        overs: "117.0",
+        note: "1st Innings",
+        extras: { byes: 15, legByes: 3, wides: 3, noBalls: 3, penalty: 0, total: 24 },
+        fallOfWickets: [
+          "9-1 (Shafali Verma, 4.3)",
+          "109-2 (YH Bhatia, 29.2)",
+          "129-3 (JI Rodrigues, 33.4)",
+          "185-4 (S Mandhana, 50.2)",
+          "204-5 (DB Sharma, 55.6)",
+          "364-6 (H Kaur, 91.5)",
+          "389-7 (S Rana, 95.3)",
+          "402-8 (RM Ghosh, 101.4)",
+          "452-9 (JN Kalita, 115.1)",
+          "457-10 (K Gaud, 116.6)",
+        ],
+        fallOfWicketsList: [
+          { player: "Shafali Verma", score: "9-1", over: "4.3" },
+          { player: "YH Bhatia", score: "109-2", over: "29.2" },
+          { player: "JI Rodrigues", score: "129-3", over: "33.4" },
+          { player: "S Mandhana", score: "185-4", over: "50.2" },
+          { player: "DB Sharma", score: "204-5", over: "55.6" },
+          { player: "H Kaur", score: "364-6", over: "91.5" },
+          { player: "S Rana", score: "389-7", over: "95.3" },
+          { player: "RM Ghosh", score: "402-8", over: "101.4" },
+          { player: "JN Kalita", score: "452-9", over: "115.1" },
+          { player: "K Gaud", score: "457-10", over: "116.6" },
+        ],
+        batting: [
+          bat("wt-i2-b1", "S Mandhana", "b Luus", 95, 145, 15, 0),
+          bat("wt-i2-b2", "Shafali Verma", "lbw b Kapp", 7, 12, 1, 0),
+          bat("wt-i2-b3", "YH Bhatia", "lbw b Wyngaard", 46, 80, 7, 0),
+          bat("wt-i2-b4", "JI Rodrigues", "c Meso b Wyngaard", 1, 12, 0, 0),
+          bat("wt-i2-b5", "H Kaur", "lbw b Wyngaard", 131, 209, 16, 1),
+          bat("wt-i2-b6", "DB Sharma", "lbw b Wyngaard", 5, 13, 0, 0),
+          bat("wt-i2-b7", "RM Ghosh", "c Wolvaardt b Dercksen", 88, 110, 15, 0),
+          bat("wt-i2-b8", "S Rana", "lbw b Wyngaard", 3, 13, 0, 0),
+          bat("wt-i2-b9", "SG Satghare", "not out", 35, 66, 6, 0),
+          bat("wt-i2-b10", "JN Kalita", "c Wolvaardt b Luus", 20, 40, 3, 0),
+          bat("wt-i2-b11", "K Gaud", "st Meso b Mlaba", 2, 5, 0, 0),
+        ],
+        bowling: [
+          bowl("wt-i2-bw1", "M Kapp", "16.0", 36, 1, 4, 0, 0),
+          bowl("wt-i2-bw2", "E Marx", "5.1", 14, 0, 1, 0, 0),
+          bowl("wt-i2-bw3", "C Wyngaard", "25.0", 77, 5, 7, 1, 0),
+          bowl("wt-i2-bw4", "O Siyo", "10.5", 51, 0, 1, 0, 2),
+          bowl("wt-i2-bw5", "N Mlaba", "28.0", 112, 1, 2, 0, 1),
+          bowl("wt-i2-bw6", "A Dercksen", "9.0", 51, 1, 1, 2, 0),
+          bowl("wt-i2-bw7", "AC Candler", "7.0", 31, 0, 1, 0, 0),
+          bowl("wt-i2-bw8", "S Luus", "11.0", 45, 2, 0, 0, 0),
+          bowl("wt-i2-bw9", "N Shangase", "5.0", 22, 0, 1, 0, 0),
+        ],
       },
       {
         id: "indw-saw-test-inn3",
@@ -3880,10 +4018,44 @@ export const OFFICIAL_SEEDED_CRICKET_MATCHES: CricketMatchDoc[] = [
         battingTeamName: "South Africa Women",
         runs: 358,
         wickets: 6,
-        overs: "104.0",
+        overs: "142.0",
         note: "2nd Innings (declared)",
-        batting: [],
-        bowling: [],
+        extras: { byes: 1, legByes: 6, wides: 1, noBalls: 2, penalty: 0, total: 10 },
+        didNotBat: ["E Marx", "O Siyo", "N Mlaba"],
+        fallOfWickets: [
+          "119-1 (L Wolvaardt, 43.3)",
+          "132-2 (AC Candler, 53.2)",
+          "192-3 (N Shangase, 78.1)",
+          "223-4 (S Luus, 88.2)",
+          "288-5 (M Kapp, 114.4)",
+          "352-6 (A Dercksen, 139.1)",
+        ],
+        fallOfWicketsList: [
+          { player: "L Wolvaardt", score: "119-1", over: "43.3" },
+          { player: "AC Candler", score: "132-2", over: "53.2" },
+          { player: "N Shangase", score: "192-3", over: "78.1" },
+          { player: "S Luus", score: "223-4", over: "88.2" },
+          { player: "M Kapp", score: "288-5", over: "114.4" },
+          { player: "A Dercksen", score: "352-6", over: "139.1" },
+        ],
+        batting: [
+          bat("wt-i3-b1", "L Wolvaardt", "c Bhatia b Sharma", 70, 140, 13, 0),
+          bat("wt-i3-b2", "AC Candler", "c sub (NSS Sharma) b Rana", 54, 145, 6, 0),
+          bat("wt-i3-b3", "N Shangase", "lbw b Gaud", 37, 121, 5, 0),
+          bat("wt-i3-b4", "S Luus", "lbw b Kalita", 71, 167, 9, 0),
+          bat("wt-i3-b5", "M Kapp", "lbw b Satghare", 20, 34, 3, 0),
+          bat("wt-i3-b6", "A Dercksen", "lbw b Sharma", 60, 161, 4, 1),
+          bat("wt-i3-b7", "K Meso", "not out", 34, 75, 5, 0),
+          bat("wt-i3-b8", "C Wyngaard", "not out", 2, 11, 0, 0),
+        ],
+        bowling: [
+          bowl("wt-i3-bw1", "S Rana", "45.0", 112, 1, 9, 1, 0),
+          bowl("wt-i3-bw2", "K Gaud", "15.0", 61, 1, 1, 0, 0),
+          bowl("wt-i3-bw3", "SG Satghare", "21.0", 50, 1, 3, 0, 0),
+          bowl("wt-i3-bw4", "JN Kalita", "18.0", 49, 1, 5, 1, 1),
+          bowl("wt-i3-bw5", "DB Sharma", "41.0", 26, 2, 11, 1, 0),
+          bowl("wt-i3-bw6", "Shafali Verma", "2.0", 11, 0, 0, 0, 0),
+        ],
       },
       {
         id: "indw-saw-test-inn4",
@@ -3892,10 +4064,42 @@ export const OFFICIAL_SEEDED_CRICKET_MATCHES: CricketMatchDoc[] = [
         battingTeamName: "India Women",
         runs: 103,
         wickets: 6,
-        overs: "38.0",
-        note: "2nd Innings",
-        batting: [],
-        bowling: [],
+        overs: "27.3",
+        note: "Target 178",
+        extras: { byes: 1, legByes: 0, wides: 1, noBalls: 0, penalty: 0, total: 2 },
+        didNotBat: ["SG Satghare", "JN Kalita", "K Gaud"],
+        fallOfWickets: [
+          "23-1 (Shafali Verma, 2.6)",
+          "66-2 (S Mandhana, 11.2)",
+          "80-3 (RM Ghosh, 13.4)",
+          "81-4 (JI Rodrigues, 14.1)",
+          "85-5 (YH Bhatia, 15.4)",
+          "88-6 (DB Sharma, 19.2)",
+        ],
+        fallOfWicketsList: [
+          { player: "Shafali Verma", score: "23-1", over: "2.6" },
+          { player: "S Mandhana", score: "66-2", over: "11.2" },
+          { player: "RM Ghosh", score: "80-3", over: "13.4" },
+          { player: "JI Rodrigues", score: "81-4", over: "14.1" },
+          { player: "YH Bhatia", score: "85-5", over: "15.4" },
+          { player: "DB Sharma", score: "88-6", over: "19.2" },
+        ],
+        batting: [
+          bat("wt-i4-b1", "S Mandhana", "c & b Mlaba", 34, 36, 3, 1),
+          bat("wt-i4-b2", "Shafali Verma", "c Meso b Kapp", 8, 7, 0, 0),
+          bat("wt-i4-b3", "YH Bhatia", "c Dercksen b Wyngaard", 27, 32, 4, 1),
+          bat("wt-i4-b4", "RM Ghosh", "c Siyo b Mlaba", 10, 9, 2, 0),
+          bat("wt-i4-b5", "JI Rodrigues", "c Meso b Siyo", 1, 2, 0, 0),
+          bat("wt-i4-b6", "H Kaur", "not out", 11, 40, 1, 0),
+          bat("wt-i4-b7", "DB Sharma", "c Candler b Mlaba", 0, 12, 0, 0),
+          bat("wt-i4-b8", "S Rana", "not out", 10, 27, 2, 0),
+        ],
+        bowling: [
+          bowl("wt-i4-bw1", "M Kapp", "5.0", 27, 1, 1, 0, 0),
+          bowl("wt-i4-bw2", "C Wyngaard", "10.0", 35, 1, 1, 0, 0),
+          bowl("wt-i4-bw3", "O Siyo", "5.0", 24, 1, 0, 0, 1),
+          bowl("wt-i4-bw4", "N Mlaba", "7.3", 16, 3, 3, 0, 0),
+        ],
       },
     ],
   }),
@@ -5655,6 +5859,43 @@ export async function saveMatchSquads(
     supportStaffB: cleanStaff(params.supportStaffB),
     updatedAt: Date.now(),
   });
+
+  // Sync uploaded/saved player portraits into the global canonical Firestore photo registry
+  await syncPlayerPhotosToRegistry(db, [...poolA, ...poolB]);
+}
+
+export async function syncPlayerPhotosToRegistry(
+  db: Firestore,
+  members: Array<Pick<MatchSquadMember, "name" | "avatarUrl">>
+): Promise<number> {
+  const withPhotos = members.filter(
+    (m) => m.name?.trim() && m.avatarUrl?.trim()
+  );
+  if (withPhotos.length === 0) return 0;
+  const batch = writeBatch(db);
+  const now = Date.now();
+  const seen = new Set<string>();
+  let count = 0;
+  for (const m of withPhotos) {
+    const norm = m.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-");
+    if (!norm || seen.has(norm)) continue;
+    seen.add(norm);
+    batch.set(
+      doc(db, "player_photos", norm),
+      {
+        name: m.name.trim(),
+        normalizedName: norm,
+        avatarUrl: m.avatarUrl!.trim(),
+        updatedAt: now,
+      },
+      { merge: true }
+    );
+    count += 1;
+  }
+  if (count > 0) {
+    await batch.commit();
+  }
+  return count;
 }
 
 export async function saveMatchCheckpoints(

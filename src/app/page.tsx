@@ -433,7 +433,7 @@ export default function HomePage() {
         const matchWinnerMatches = effectiveMatches.filter(
           (m) =>
             !seriesWinnerIds.has(m.id) &&
-            isMatchWinnerBannerVisible(m, nowMs)
+            isMatchWinnerBannerVisible(m, nowMs, effectiveMatches)
         );
 
         if (

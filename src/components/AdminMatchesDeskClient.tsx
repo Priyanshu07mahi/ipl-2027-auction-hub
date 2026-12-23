@@ -11103,6 +11103,43 @@ export function AdminMatchesDeskClient() {
           )}
         </div>
       )}
+
+      {/* Mobile-First Sticky Compact Action Bar (<768px, 44px+ tap targets) */}
+      {selectedMatch && (
+        <div className="fixed inset-x-0 bottom-0 z-40 flex items-center gap-2 overflow-x-hidden border-t border-slate-800/90 bg-slate-950/95 px-3 py-2.5 shadow-[0_-8px_24px_rgba(0,0,0,0.55)] backdrop-blur-xl md:hidden">
+          <button
+            type="button"
+            disabled={savingLiveCenter}
+            onClick={() => void handleSaveLiveCenter()}
+            className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-amber-500 px-3 text-xs font-black text-slate-950 transition hover:bg-amber-400 disabled:opacity-50"
+          >
+            <Save className="h-4 w-4 shrink-0" />
+            <span className="truncate">
+              {savingLiveCenter ? "Saving..." : "Save Live"}
+            </span>
+          </button>
+          <button
+            type="button"
+            disabled={savingSquads}
+            onClick={(e) => void handleSaveSquads(e)}
+            className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-sky-400/50 bg-sky-500/20 px-3 text-xs font-black text-sky-100 transition hover:bg-sky-500/30 disabled:opacity-50"
+          >
+            <Users className="h-4 w-4 shrink-0" />
+            <span className="truncate">
+              {savingSquads ? "Saving..." : "Save Squads"}
+            </span>
+          </button>
+          <button
+            type="button"
+            disabled={ballUndoStack.length === 0 || savingLiveCenter}
+            onClick={() => void handleUndoLastBall()}
+            className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1 rounded-xl border border-slate-700 bg-slate-900 px-3 text-xs font-bold text-slate-200 transition hover:border-slate-500 hover:text-white disabled:opacity-40"
+          >
+            <RotateCcw className="h-4 w-4 shrink-0" />
+            <span>Undo</span>
+          </button>
+        </div>
+      )}
     </div>
   );
 }
