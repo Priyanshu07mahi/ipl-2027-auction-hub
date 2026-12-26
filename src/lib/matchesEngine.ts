@@ -839,14 +839,6 @@ export function enrichMatchesWithSeriesMediaAndDefaults(
         indWSaSeed.innings.length >= 4)
         ? indWSaSeed!.innings
         : normalizedInnings;
-    const baseTeamASquad =
-      m.teamASquad && m.teamASquad.length > 0
-        ? m.teamASquad
-        : indWSaSeed?.teamASquad ?? m.teamASquad;
-    const baseTeamBSquad =
-      m.teamBSquad && m.teamBSquad.length > 0
-        ? m.teamBSquad
-        : indWSaSeed?.teamBSquad ?? m.teamBSquad;
     const resolvedPlayingXIA =
       m.playingXIA && m.playingXIA.length > 0
         ? m.playingXIA
@@ -885,9 +877,32 @@ export function enrichMatchesWithSeriesMediaAndDefaults(
         normalizedStartTimeMs = Date.parse(normalizedStartTimeIso);
       }
     }
+    const isZimOdi3 =
+      isZimInd2027Odi &&
+      (m.id === "zim-ind-2027-odi-3" ||
+        /3rd/i.test(m.matchTitle ?? "") ||
+        (normalizedStartTimeIso ?? "").startsWith("2027-01-09"));
     const isUnverifiedT20 =
       normalizedTourKey === "ind-w-in-sa-2026" &&
       (m.format === "T20I" || m.format === "T20");
+
+    // Hydrate empty ZIM 2027 ODI squads non-destructively without overwriting manual admin edits
+    const zimFallbackSquadA = isZimInd2027Odi
+      ? isZimOdi3
+        ? ZIM_IN_IND_2027_ODI_SQUADS.indiaOdi3
+        : ZIM_IN_IND_2027_ODI_SQUADS.indiaOdi1And2
+      : undefined;
+    const zimFallbackSquadB = isZimInd2027Odi
+      ? ZIM_IN_IND_2027_ODI_SQUADS.zimbabweOdi
+      : undefined;
+    const baseTeamASquad =
+      m.teamASquad && m.teamASquad.length > 0
+        ? m.teamASquad
+        : indWSaSeed?.teamASquad ?? zimFallbackSquadA ?? m.teamASquad;
+    const baseTeamBSquad =
+      m.teamBSquad && m.teamBSquad.length > 0
+        ? m.teamBSquad
+        : indWSaSeed?.teamBSquad ?? zimFallbackSquadB ?? m.teamBSquad;
 
     return {
       ...m,
@@ -900,6 +915,7 @@ export function enrichMatchesWithSeriesMediaAndDefaults(
             seriesName: "Zimbabwe in India 2027",
             startTimeIso: normalizedStartTimeIso,
             startTimeMs: normalizedStartTimeMs,
+            squadDeclared: true,
           }
         : {}),
       ...(typeof m.isUnverified === "boolean"
@@ -3020,6 +3036,63 @@ export const SA_W_ODI_SQUAD: MatchSquadMember[] = [
 export const IND_W_SA_SQUAD_2026: MatchSquadMember[] = IND_W_ODI_SQUAD;
 export const SA_W_SQUAD_2026: MatchSquadMember[] = SA_W_ODI_SQUAD;
 
+const ZIM_IND_2027_IND_BASE: MatchSquadMember[] = [
+  sq("zim27-ind", 0, "Shreyas Iyer", "Batter", { isCaptain: true }),
+  sq("zim27-ind", 1, "Ishan Kishan", "Wicketkeeper", {
+    isViceCaptain: true,
+    isWicketkeeper: true,
+  }),
+  sq("zim27-ind", 2, "Virat Kohli", "Batter"),
+  sq("zim27-ind", 3, "Rohit Sharma", "Batter"),
+  sq("zim27-ind", 4, "Ruturaj Gaikwad", "Batter"),
+  sq("zim27-ind", 5, "Tilak Varma", "Batter"),
+  sq("zim27-ind", 6, "Naman Dhir", "Batter"),
+  sq("zim27-ind", 7, "Kumar Kushagra", "Wicketkeeper", { isWicketkeeper: true }),
+  sq("zim27-ind", 8, "Axar Patel", "All-Rounder"),
+  sq("zim27-ind", 9, "Nitish Kumar Reddy", "All-Rounder"),
+  sq("zim27-ind", 10, "Prasidh Krishna", "Bowler"),
+  sq("zim27-ind", 11, "Arshdeep Singh", "Bowler"),
+  sq("zim27-ind", 12, "Mohammed Siraj", "Bowler"),
+  sq("zim27-ind", 13, "Kuldeep Yadav", "Bowler"),
+  sq("zim27-ind", 14, "Gurnoor Brar", "Bowler"),
+];
+
+const ZIM_IND_2027_IND_ODI3: MatchSquadMember[] = [
+  ...ZIM_IND_2027_IND_BASE.filter(
+    (p) => p.name !== "Kuldeep Yadav" && p.name !== "Mohammed Siraj"
+  ),
+  sq("zim27-ind3", 12, "Harsh Dubey", "All-Rounder"),
+  sq("zim27-ind3", 13, "Anshul Kamboj", "Bowler"),
+];
+
+const ZIM_IND_2027_ZIM_ODI: MatchSquadMember[] = [
+  sq("zim27-zim", 0, "Sikandar Raza", "All-Rounder", { isCaptain: true }),
+  sq("zim27-zim", 1, "Tadiwanashe Marumani", "Wicketkeeper", {
+    isWicketkeeper: true,
+  }),
+  sq("zim27-zim", 2, "Tafadzwa Tsiga", "Wicketkeeper", { isWicketkeeper: true }),
+  sq("zim27-zim", 3, "Brian Bennett", "All-Rounder"),
+  sq("zim27-zim", 4, "Ryan Burl", "All-Rounder"),
+  sq("zim27-zim", 5, "Ben Curran", "Batter"),
+  sq("zim27-zim", 6, "Brad Evans", "Bowler"),
+  sq("zim27-zim", 7, "Innocent Kaia", "Batter"),
+  sq("zim27-zim", 8, "Wessly Madhevere", "All-Rounder"),
+  sq("zim27-zim", 9, "Wellington Masakadza", "Bowler"),
+  sq("zim27-zim", 10, "Ernest Masuku", "Bowler"),
+  sq("zim27-zim", 11, "Blessing Muzarabani", "Bowler"),
+  sq("zim27-zim", 12, "Antum Naqvi", "All-Rounder"),
+  sq("zim27-zim", 13, "Newman Nyamhuri", "Bowler"),
+  sq("zim27-zim", 14, "Brendan Taylor", "Batter"),
+];
+
+export const ZIM_IN_IND_2027_ODI_SQUADS = {
+  indiaOdi1And2: ZIM_IND_2027_IND_BASE,
+  indiaOdi3: ZIM_IND_2027_IND_ODI3,
+  zimbabweOdi: ZIM_IND_2027_ZIM_ODI,
+  odi3ReplacementNote:
+    "Harsh Dubey and Anshul Kamboj replace Kuldeep Yadav and Mohammed Siraj (BGT preparatory camp at BCCI Centre of Excellence, Bengaluru).",
+};
+
 function bat(
   id: string,
   name: string,
@@ -4682,6 +4755,13 @@ export const OFFICIAL_SEEDED_CRICKET_MATCHES: CricketMatchDoc[] = [
     venue: "Eden Gardens, Kolkata",
     startTimeIsoInput: "2027-01-03T14:00:00+05:30",
     status: "UPCOMING",
+    squadDeclared: true,
+    teamASquad: ZIM_IN_IND_2027_ODI_SQUADS.indiaOdi1And2,
+    teamBSquad: ZIM_IN_IND_2027_ODI_SQUADS.zimbabweOdi,
+    playingXICaptainA: "Shreyas Iyer",
+    playingXIKeeperA: "Ishan Kishan",
+    playingXICaptainB: "Sikandar Raza",
+    playingXIKeeperB: "Tadiwanashe Marumani",
   }),
   makeSeedMatch({
     id: "zim-ind-2027-odi-2",
@@ -4697,6 +4777,13 @@ export const OFFICIAL_SEEDED_CRICKET_MATCHES: CricketMatchDoc[] = [
     venue: "Rajiv Gandhi International Cricket Stadium, Hyderabad",
     startTimeIsoInput: "2027-01-06T14:00:00+05:30",
     status: "UPCOMING",
+    squadDeclared: true,
+    teamASquad: ZIM_IN_IND_2027_ODI_SQUADS.indiaOdi1And2,
+    teamBSquad: ZIM_IN_IND_2027_ODI_SQUADS.zimbabweOdi,
+    playingXICaptainA: "Shreyas Iyer",
+    playingXIKeeperA: "Ishan Kishan",
+    playingXICaptainB: "Sikandar Raza",
+    playingXIKeeperB: "Tadiwanashe Marumani",
   }),
   makeSeedMatch({
     id: "zim-ind-2027-odi-3",
@@ -4712,6 +4799,13 @@ export const OFFICIAL_SEEDED_CRICKET_MATCHES: CricketMatchDoc[] = [
     venue: "Wankhede Stadium, Mumbai",
     startTimeIsoInput: "2027-01-09T14:00:00+05:30",
     status: "UPCOMING",
+    squadDeclared: true,
+    teamASquad: ZIM_IN_IND_2027_ODI_SQUADS.indiaOdi3,
+    teamBSquad: ZIM_IN_IND_2027_ODI_SQUADS.zimbabweOdi,
+    playingXICaptainA: "Shreyas Iyer",
+    playingXIKeeperA: "Ishan Kishan",
+    playingXICaptainB: "Sikandar Raza",
+    playingXIKeeperB: "Tadiwanashe Marumani",
   }),
 
   // 10-14. Border-Gavaskar Trophy 2027 (5 Tests)

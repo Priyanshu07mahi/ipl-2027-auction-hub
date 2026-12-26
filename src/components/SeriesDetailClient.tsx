@@ -24,6 +24,7 @@ import {
   OFFICIAL_SEEDED_CRICKET_MATCHES,
   resolveCanonicalTour,
   resolveEffectiveMatchStatus,
+  ZIM_IN_IND_2027_ODI_SQUADS,
 } from "@/lib/matchesEngine";
 import { CricketMatchDoc, MatchSquadMember } from "@/types/matches";
 import { PortalNavMenu } from "@/components/PortalNavMenu";
@@ -465,6 +466,34 @@ export function SeriesDetailClient() {
             </section>
           ))}
         </div>
+      )}
+
+      {/* Announced Squads for Zimbabwe in India 2027 */}
+      {activeTourKey === "zim-in-ind-2027" && (
+        <section className="mt-8 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-base font-black text-white sm:text-lg">
+              Series Squads — Zimbabwe in India 2027
+            </h2>
+            <span className="rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-[10px] font-black uppercase text-amber-200">
+              3rd ODI Replacements
+            </span>
+          </div>
+          <div className="rounded-xl border border-amber-500/30 bg-amber-950/20 px-3.5 py-2.5 text-xs text-amber-100">
+            <strong className="font-black text-amber-300">
+              3rd ODI Update:
+            </strong>{" "}
+            {ZIM_IN_IND_2027_ODI_SQUADS.odi3ReplacementNote}
+          </div>
+          <SquadTemplateBlock
+            title="India ODI Squad (1st & 2nd ODIs)"
+            members={ZIM_IN_IND_2027_ODI_SQUADS.indiaOdi1And2}
+          />
+          <SquadTemplateBlock
+            title="Zimbabwe ODI Squad"
+            members={ZIM_IN_IND_2027_ODI_SQUADS.zimbabweOdi}
+          />
+        </section>
       )}
 
       {/* India Squad Templates for SL in IND 2026 */}
