@@ -4280,100 +4280,114 @@ export function MatchDetailClient() {
                     </div>
                   )}
 
-                  {/* Playing XI (2-column grid) */}
+                  {/* Playing XI (mirrored 2-column side-by-side table on mobile & desktop) */}
                   {maxXiLen > 0 && (
-                    <div>
-                      <h3 className="mb-3 text-center text-xs font-black uppercase tracking-wider text-emerald-300">
+                    <div className="overflow-x-hidden rounded-2xl border border-slate-800/90 bg-slate-950/60">
+                      <h3 className="border-b border-white/10 bg-emerald-950/35 py-2 text-center text-[11px] font-black uppercase tracking-wider text-emerald-300">
                         Playing XI
                       </h3>
-                      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                        <div className="space-y-2">
-                          {splitA.playingXI.length === 0 ? (
-                            <p className="rounded-xl border border-dashed border-slate-800 p-4 text-center text-xs text-slate-500">
-                              {match.teamACode} Playing XI TBA
-                            </p>
-                          ) : (
-                            splitA.playingXI.map((player, idx) =>
-                              renderSquadPlayerRow(
-                                player,
-                                idx,
-                                false,
-                                "sky",
-                                inASet.has(player.name.toLowerCase())
-                                  ? "in"
-                                  : undefined
-                              )
-                            )
-                          )}
-                        </div>
-                        <div className="space-y-2">
-                          {splitB.playingXI.length === 0 ? (
-                            <p className="rounded-xl border border-dashed border-slate-800 p-4 text-center text-xs text-slate-500">
-                              {match.teamBCode} Playing XI TBA
-                            </p>
-                          ) : (
-                            splitB.playingXI.map((player, idx) =>
-                              renderSquadPlayerRow(
-                                player,
-                                idx,
-                                true,
-                                "emerald",
-                                inBSet.has(player.name.toLowerCase())
-                                  ? "in"
-                                  : undefined
-                              )
-                            )
-                          )}
-                        </div>
+                      <div className="divide-y divide-white/10">
+                        {Array.from({ length: maxXiLen }).map((_, idx) => {
+                          const left = splitA.playingXI[idx];
+                          const right = splitB.playingXI[idx];
+                          return (
+                            <div
+                              key={`xi-pair-${idx}`}
+                              className="grid grid-cols-2 divide-x divide-white/10"
+                            >
+                              <div className="min-w-0 px-2 py-2 sm:px-3 sm:py-2.5">
+                                {left ? (
+                                  renderSquadPlayerRow(
+                                    left,
+                                    idx,
+                                    false,
+                                    "sky",
+                                    inASet.has(left.name.toLowerCase())
+                                      ? "in"
+                                      : undefined
+                                  )
+                                ) : (
+                                  <div className="flex h-full min-h-[40px] items-center px-2 text-[11px] text-slate-600">
+                                    —
+                                  </div>
+                                )}
+                              </div>
+                              <div className="min-w-0 px-2 py-2 sm:px-3 sm:py-2.5">
+                                {right ? (
+                                  renderSquadPlayerRow(
+                                    right,
+                                    idx,
+                                    true,
+                                    "emerald",
+                                    inBSet.has(right.name.toLowerCase())
+                                      ? "in"
+                                      : undefined
+                                  )
+                                ) : (
+                                  <div className="flex h-full min-h-[40px] items-center justify-end px-2 text-[11px] text-slate-600">
+                                    —
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
                       </div>
                     </div>
                   )}
 
-                  {/* Bench Section (2-column grid) */}
+                  {/* Bench / Declared Squad Section (mirrored 2-column side-by-side table on mobile & desktop) */}
                   {maxBenchLen > 0 && (
-                    <div>
-                      <h3 className="mb-3 text-center text-xs font-black uppercase tracking-wider text-slate-400">
+                    <div className="overflow-x-hidden rounded-2xl border border-slate-800/90 bg-slate-950/60">
+                      <h3 className="border-b border-white/10 bg-slate-900/80 py-2 text-center text-[11px] font-black uppercase tracking-wider text-slate-300">
                         {maxXiLen > 0 ? "Bench" : "Declared Squad"}
                       </h3>
-                      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                        <div className="space-y-2">
-                          {benchAWithOut.length === 0 ? (
-                            <p className="rounded-xl border border-dashed border-slate-800 p-4 text-center text-xs text-slate-500">
-                              No bench players listed for {match.teamACode}
-                            </p>
-                          ) : (
-                            benchAWithOut.map((player, idx) =>
-                              renderSquadPlayerRow(
-                                player,
-                                idx,
-                                false,
-                                "sky",
-                                outASet.has(player.name.toLowerCase())
-                                  ? "out"
-                                  : undefined
-                              )
-                            )
-                          )}
-                        </div>
-                        <div className="space-y-2">
-                          {benchBWithOut.length === 0 ? (
-                            <p className="rounded-xl border border-dashed border-slate-800 p-4 text-center text-xs text-slate-500">
-                              {match.teamBCode} squad TBA
-                            </p>
-                          ) : (
-                            benchBWithOut.map((player, idx) =>
-                              renderSquadPlayerRow(
-                                player,
-                                idx,
-                                true,
-                                "emerald",
-                                outBSet.has(player.name.toLowerCase())
-                                  ? "out"
-                                  : undefined
-                              )
-                            )
-                          )}
-                        </div>
+                      <div className="divide-y divide-white/10">
+                        {Array.from({ length: maxBenchLen }).map((_, idx) => {
+                          const left = benchAWithOut[idx];
+                          const right = benchBWithOut[idx];
+                          return (
+                            <div
+                              key={`bench-pair-${idx}`}
+                              className="grid grid-cols-2 divide-x divide-white/10"
+                            >
+                              <div className="min-w-0 px-2 py-2 sm:px-3 sm:py-2.5">
+                                {left ? (
+                                  renderSquadPlayerRow(
+                                    left,
+                                    idx,
+                                    false,
+                                    "sky",
+                                    outASet.has(left.name.toLowerCase())
+                                      ? "out"
+                                      : undefined
+                                  )
+                                ) : (
+                                  <div className="flex h-full min-h-[40px] items-center px-2 text-[11px] text-slate-600">
+                                    —
+                                  </div>
+                                )}
+                              </div>
+                              <div className="min-w-0 px-2 py-2 sm:px-3 sm:py-2.5">
+                                {right ? (
+                                  renderSquadPlayerRow(
+                                    right,
+                                    idx,
+                                    true,
+                                    "emerald",
+                                    outBSet.has(right.name.toLowerCase())
+                                      ? "out"
+                                      : undefined
+                                  )
+                                ) : (
+                                  <div className="flex h-full min-h-[40px] items-center justify-end px-2 text-[11px] text-slate-600">
+                                    —
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
                       </div>
                     </div>
                   )}
