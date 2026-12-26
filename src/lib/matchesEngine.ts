@@ -861,15 +861,47 @@ export function enrichMatchesWithSeriesMediaAndDefaults(
       seriesName,
       seriesSlug,
     });
+    const isZimInd2027Odi =
+      canonicalTour.tourKey === "zim-in-ind-2027" ||
+      (/zim/i.test(`${m.teamACode} ${m.teamBCode}`) &&
+        /ind/i.test(`${m.teamACode} ${m.teamBCode}`) &&
+        (m.startTimeIso ?? "").startsWith("2027-01"));
+    const normalizedTourKey = isZimInd2027Odi
+      ? "zim-in-ind-2027"
+      : canonicalTour.tourKey;
+    const normalizedTourLabel = isZimInd2027Odi
+      ? "Zimbabwe in India 2027"
+      : canonicalTour.tourLabel;
+    let normalizedStartTimeIso = m.startTimeIso;
+    let normalizedStartTimeMs = m.startTimeMs;
+    if (isZimInd2027Odi) {
+      const dStr = (m.startTimeIso ?? "").slice(0, 10);
+      if (
+        dStr === "2027-01-03" ||
+        dStr === "2027-01-06" ||
+        dStr === "2027-01-09"
+      ) {
+        normalizedStartTimeIso = `${dStr}T14:00:00+05:30`;
+        normalizedStartTimeMs = Date.parse(normalizedStartTimeIso);
+      }
+    }
     const isUnverifiedT20 =
-      canonicalTour.tourKey === "ind-w-in-sa-2026" &&
+      normalizedTourKey === "ind-w-in-sa-2026" &&
       (m.format === "T20I" || m.format === "T20");
 
     return {
       ...m,
       innings: hydratedInnings,
-      tourKey: m.tourKey?.trim() || canonicalTour.tourKey,
-      tourLabel: m.tourLabel?.trim() || canonicalTour.tourLabel,
+      tourKey: normalizedTourKey,
+      tourLabel: normalizedTourLabel,
+      ...(isZimInd2027Odi
+        ? {
+            seriesSlug: "zim-in-ind-2027",
+            seriesName: "Zimbabwe in India 2027",
+            startTimeIso: normalizedStartTimeIso,
+            startTimeMs: normalizedStartTimeMs,
+          }
+        : {}),
       ...(typeof m.isUnverified === "boolean"
         ? { isUnverified: m.isUnverified }
         : isUnverifiedT20
@@ -1206,7 +1238,8 @@ export function resolveCanonicalTour(
   }
   if (
     rawKey === "zim-in-ind-2027" ||
-    /zimbabwe in india 2027/.test(combined)
+    rawKey === "zim-ind-2027" ||
+    /zimbabwe.*india.*2027|zim-in-ind-2027|zim-ind-2027/.test(combined)
   ) {
     return {
       tourKey: "zim-in-ind-2027",

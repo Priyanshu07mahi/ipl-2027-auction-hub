@@ -23,6 +23,7 @@ import {
   isIndiaCricketMatch,
   isMatchHidden,
   OFFICIAL_SEEDED_CRICKET_MATCHES,
+  resolveCanonicalTour,
   resolveEffectiveMatchStatus,
 } from "@/lib/matchesEngine";
 import { CricketGender, CricketMatchDoc } from "@/types/matches";
@@ -501,7 +502,7 @@ export default function MatchesHubPage() {
 
                     <div className="flex items-center gap-2">
                       <Link
-                        href={`/series/${getMatchSeriesSlug(match)}`}
+                        href={`/series/${resolveCanonicalTour(match).tourKey}`}
                         className="inline-flex items-center gap-1 rounded-lg border border-sky-500/35 bg-sky-500/10 px-2.5 py-1 font-bold text-sky-200 hover:bg-sky-500/20"
                       >
                         <Calendar className="h-3 w-3" />

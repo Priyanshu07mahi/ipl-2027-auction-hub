@@ -50,6 +50,7 @@ import {
   formatPowerplayOversRange,
   getFormatProjectionConfig,
   getMatchSeriesSlug,
+  resolveCanonicalTour,
   getMaxInningsOvers,
   getPlayerInitials,
   isIndiaCricketMatch,
@@ -2114,7 +2115,7 @@ export function MatchDetailClient() {
           </Link>
           {match && (
             <Link
-              href={`/series/${getMatchSeriesSlug(match)}`}
+              href={`/series/${resolveCanonicalTour(match).tourKey}`}
               className="inline-flex items-center gap-1.5 rounded-xl border border-sky-500/35 bg-sky-500/10 px-3 py-1.5 text-xs font-bold text-sky-200 transition hover:bg-sky-500/20"
             >
               <Calendar className="h-3.5 w-3.5" />

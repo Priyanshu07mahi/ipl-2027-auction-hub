@@ -17,7 +17,6 @@ import { collection, onSnapshot, orderBy, query } from "firebase/firestore";
 import { db, isFirebaseConfigured } from "@/lib/firebase";
 import {
   enrichMatchesWithSeriesMediaAndDefaults,
-  getMatchSeriesSlug,
   INDIA_ODI_SQUAD_TEMPLATE,
   INDIA_T20I_SQUAD_TEMPLATE,
   isIndiaCricketMatch,
@@ -170,25 +169,27 @@ export function SeriesDetailClient() {
   >("ALL");
 
   const activeTourKey = useMemo(() => {
-    const lower = slug.toLowerCase();
-    return lower === "bgt-2027" ? "aus-in-ind-2027" : lower;
+    const resolved = resolveCanonicalTour({
+      seriesSlug: slug,
+      seriesName: slug,
+      teamACode: "",
+      teamBCode: "",
+    });
+    return resolved.tourKey;
   }, [slug]);
 
   const seriesMatches = useMemo(() => {
     const byId = new Map<string, CricketMatchDoc>();
     for (const m of effectiveMatches) {
       const tour = resolveCanonicalTour(m);
-      if (
-        tour.tourKey === activeTourKey ||
-        getMatchSeriesSlug(m).toLowerCase() === slug.toLowerCase()
-      ) {
+      if (tour.tourKey === activeTourKey) {
         if (!byId.has(m.id)) byId.set(m.id, m);
       }
     }
     return Array.from(byId.values()).sort(
       (a, b) => (a.startTimeMs || 0) - (b.startTimeMs || 0)
     );
-  }, [effectiveMatches, activeTourKey, slug]);
+  }, [effectiveMatches, activeTourKey]);
 
   const filteredSeriesMatches = useMemo(() => {
     if (formatFilter === "ALL") return seriesMatches;
