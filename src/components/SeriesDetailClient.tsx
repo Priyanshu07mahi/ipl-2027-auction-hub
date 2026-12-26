@@ -174,19 +174,21 @@ export function SeriesDetailClient() {
     return lower === "bgt-2027" ? "aus-in-ind-2027" : lower;
   }, [slug]);
 
-  const seriesMatches = useMemo(
-    () =>
-      effectiveMatches
-        .filter((m) => {
-          const tour = resolveCanonicalTour(m);
-          return (
-            tour.tourKey === activeTourKey ||
-            getMatchSeriesSlug(m).toLowerCase() === slug.toLowerCase()
-          );
-        })
-        .sort((a, b) => (a.startTimeMs || 0) - (b.startTimeMs || 0)),
-    [effectiveMatches, activeTourKey, slug]
-  );
+  const seriesMatches = useMemo(() => {
+    const byId = new Map<string, CricketMatchDoc>();
+    for (const m of effectiveMatches) {
+      const tour = resolveCanonicalTour(m);
+      if (
+        tour.tourKey === activeTourKey ||
+        getMatchSeriesSlug(m).toLowerCase() === slug.toLowerCase()
+      ) {
+        if (!byId.has(m.id)) byId.set(m.id, m);
+      }
+    }
+    return Array.from(byId.values()).sort(
+      (a, b) => (a.startTimeMs || 0) - (b.startTimeMs || 0)
+    );
+  }, [effectiveMatches, activeTourKey, slug]);
 
   const filteredSeriesMatches = useMemo(() => {
     if (formatFilter === "ALL") return seriesMatches;

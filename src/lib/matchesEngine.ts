@@ -692,7 +692,15 @@ export function dedupeMatches(matches: CricketMatchDoc[]): CricketMatchDoc[] {
 export function enrichMatchesWithSeriesMediaAndDefaults(
   rawMatches: CricketMatchDoc[]
 ): CricketMatchDoc[] {
-  const list = dedupeMatches(rawMatches);
+  const list = dedupeMatches(rawMatches).filter((m) => {
+    // Filter out synthetic/bogus default form bleed ("India International Series 2027" IND vs AUS 1st T20I)
+    const isSyntheticCatchAll =
+      /india international series 2027/i.test(m.seriesName ?? "") &&
+      m.format === "T20I" &&
+      m.status === "UPCOMING" &&
+      (m.innings?.length ?? 0) === 0;
+    return !isSyntheticCatchAll;
+  });
   const hasSlIndOdi1Or2 = list.some(isSlIndDec2026Odi);
   const hasSlIndOdi3 = list.some(
     (m) =>
@@ -4639,7 +4647,7 @@ export const OFFICIAL_SEEDED_CRICKET_MATCHES: CricketMatchDoc[] = [
     teamBCode: "ZIM",
     teamBName: "Zimbabwe",
     venue: "Eden Gardens, Kolkata",
-    startTimeIsoInput: "2027-01-03T13:30:00+05:30",
+    startTimeIsoInput: "2027-01-03T14:00:00+05:30",
     status: "UPCOMING",
   }),
   makeSeedMatch({
@@ -4653,8 +4661,8 @@ export const OFFICIAL_SEEDED_CRICKET_MATCHES: CricketMatchDoc[] = [
     teamAName: "India",
     teamBCode: "ZIM",
     teamBName: "Zimbabwe",
-    venue: "Rajiv Gandhi Int'l Stadium, Hyderabad",
-    startTimeIsoInput: "2027-01-06T13:30:00+05:30",
+    venue: "Rajiv Gandhi International Cricket Stadium, Hyderabad",
+    startTimeIsoInput: "2027-01-06T14:00:00+05:30",
     status: "UPCOMING",
   }),
   makeSeedMatch({
@@ -4669,7 +4677,7 @@ export const OFFICIAL_SEEDED_CRICKET_MATCHES: CricketMatchDoc[] = [
     teamBCode: "ZIM",
     teamBName: "Zimbabwe",
     venue: "Wankhede Stadium, Mumbai",
-    startTimeIsoInput: "2027-01-09T13:30:00+05:30",
+    startTimeIsoInput: "2027-01-09T14:00:00+05:30",
     status: "UPCOMING",
   }),
 

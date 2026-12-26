@@ -34,6 +34,7 @@ import {
   isSeriesFinaleMatch,
   isSeriesWinnerBannerVisible,
   OFFICIAL_SEEDED_CRICKET_MATCHES,
+  resolveCanonicalTour,
   resolveEffectiveMatchStatus,
 } from "@/lib/matchesEngine";
 import { CricketMatchDoc } from "@/types/matches";
@@ -87,7 +88,8 @@ function HomeMatchCard({
 }) {
   const effectiveStatus = resolveEffectiveMatchStatus(match, nowMs);
   const isInd = isIndiaCricketMatch(match);
-  const seriesSlug = getMatchSeriesSlug(match);
+  const seriesSlug =
+    resolveCanonicalTour(match).tourKey || getMatchSeriesSlug(match);
   const inn1 = match.innings[0] ?? null;
   const inn2 = match.innings[1] ?? null;
 
