@@ -74,6 +74,26 @@ export function Navbar({ isConnected }: NavbarProps) {
                 <span>Matches</span>
               </Link>
               <Link
+                href="/teams/india-men"
+                className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-bold transition ${
+                  pathname?.startsWith("/teams/india-men")
+                    ? "border-sky-400/60 bg-sky-500/15 text-sky-100"
+                    : "border-slate-800 bg-slate-900/75 text-slate-300 hover:border-slate-700 hover:text-white"
+                }`}
+              >
+                <span>India Men</span>
+              </Link>
+              <Link
+                href="/teams/india-women"
+                className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-bold transition ${
+                  pathname?.startsWith("/teams/india-women")
+                    ? "border-indigo-400/60 bg-indigo-500/15 text-indigo-100"
+                    : "border-slate-800 bg-slate-900/75 text-slate-300 hover:border-slate-700 hover:text-white"
+                }`}
+              >
+                <span>India Women</span>
+              </Link>
+              <Link
                 href="/auction"
                 className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
                   onAuction

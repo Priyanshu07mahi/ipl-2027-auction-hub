@@ -378,6 +378,37 @@ export interface MatchAwardDetails {
   seriesContribution?: string;
 }
 
+export type ConcussionRoleCategory =
+  | "BATTER"
+  | "BOWLER"
+  | "ALL_ROUNDER"
+  | "WICKET_KEEPER";
+
+export interface MatchConcussionSubstitute {
+  id: string;
+  teamSide: "A" | "B";
+  replacedPlayerId: string;
+  replacedPlayerName: string;
+  replacementPlayerId: string;
+  replacementPlayerName: string;
+  roleCategory: ConcussionRoleCategory;
+  refereeApproved: boolean;
+  allowBowling: boolean;
+  inheritedWarningsOrPenaltyTime?: string;
+  incidentNote?: string;
+  timestamp: number;
+}
+
+export interface TeamNewsDoc {
+  id: string;
+  teamSlug: "india-men" | "india-women";
+  headline: string;
+  summary: string;
+  category: "SQUAD" | "MATCH" | "INJURY" | "MILESTONE" | "GENERAL";
+  author?: string;
+  publishedAt: number;
+}
+
 export interface CricketMatchDoc {
   id: string;
   seriesName: string;
@@ -444,6 +475,7 @@ export interface CricketMatchDoc {
   celebrationHistory?: MatchCelebrationEvent[];
   activeSubstituteFielders?: string[];
   droppedCatches?: MatchDroppedCatchEvent[];
+  concussionSubstitutes?: MatchConcussionSubstitute[];
   matchOfficials?: MatchOfficialsInfo;
   createdAt: number;
   updatedAt: number;

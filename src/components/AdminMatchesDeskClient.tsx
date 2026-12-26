@@ -98,6 +98,7 @@ import {
   saveMatchLiveCenter,
   saveMatchScorecardSnapshot,
   saveMatchSquads,
+  saveTeamNewsItem,
   setMatchVisibility,
   SL_ODI_SQUAD_2026,
   SL_T20I_SQUAD_2026,
@@ -111,6 +112,7 @@ import {
   validatePartnershipsIntegrity,
 } from "@/lib/matchesEngine";
 import {
+  ConcussionRoleCategory,
   CricketFormat,
   CricketGender,
   CricketMatchDoc,
@@ -118,6 +120,7 @@ import {
   DismissalType,
   LiveDeliveryKind,
   LiveScoringMode,
+  MatchConcussionSubstitute,
   MatchBatterLine,
   MatchBowlerLine,
   MatchCelebrationEvent,
@@ -637,6 +640,26 @@ export function AdminMatchesDeskClient() {
   const [activeSubstituteFielders, setActiveSubstituteFielders] = useState<
     string[]
   >([]);
+  const [concussionSubs, setConcussionSubs] = useState<
+    MatchConcussionSubstitute[]
+  >([]);
+  const [concTeamSide, setConcTeamSide] = useState<"A" | "B">("A");
+  const [concReplacedName, setConcReplacedName] = useState("");
+  const [concReplacementName, setConcReplacementName] = useState("");
+  const [concRole, setConcRole] = useState<ConcussionRoleCategory>("BATTER");
+  const [concRefereeApproved, setConcRefereeApproved] = useState(true);
+  const [concAllowBowling, setConcAllowBowling] = useState(true);
+  const [concPenaltyNote, setConcPenaltyNote] = useState("");
+  const [concIncidentNote, setConcIncidentNote] = useState("");
+  const [tnewsTeam, setTnewsTeam] = useState<"india-men" | "india-women">(
+    "india-men"
+  );
+  const [tnewsHeadline, setTnewsHeadline] = useState("");
+  const [tnewsSummary, setTnewsSummary] = useState("");
+  const [tnewsCategory, setTnewsCategory] = useState<
+    "SQUAD" | "MATCH" | "INJURY" | "MILESTONE" | "GENERAL"
+  >("GENERAL");
+  const [savingTnews, setSavingTnews] = useState(false);
   const [subCustomInput, setSubCustomInput] = useState("");
   const [droppedCatches, setDroppedCatches] = useState<
     MatchDroppedCatchEvent[]
@@ -846,6 +869,7 @@ export function AdminMatchesDeskClient() {
     setTeamBSquad(poolB);
     setPlayingXIA(xiA);
     setPlayingXIB(xiB);
+    setConcussionSubs(m.concussionSubstitutes ?? []);
     const capA = m.playingXICaptainA ?? "";
     const wkA = m.playingXIKeeperA ?? "";
     const capB = m.playingXICaptainB ?? "";
@@ -1757,6 +1781,7 @@ export function AdminMatchesDeskClient() {
           scoreForceFinale || isSeriesFinaleMatch(selectedMatch, matches),
         innings: scoreInnings,
         activeSubstituteFielders,
+        concussionSubstitutes: concussionSubs,
         activeCelebration: celState.activeCelebration,
         celebrationHistory: celState.celebrationHistory,
         playingXIA: playingXIA.slice(0, 11),
@@ -11140,6 +11165,239 @@ export function AdminMatchesDeskClient() {
           </button>
         </div>
       )}
+
+      {/* Concussion Substitute (ICC 1.2.7) & Team News Quick Tools */}
+      <div className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-2">
+        {selectedMatch && (
+          <div className="space-y-3 rounded-2xl border border-amber-500/35 bg-slate-900/75 p-4">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-xs font-black uppercase tracking-wider text-amber-300">
+                Concussion Substitute (ICC Clause 1.2.7)
+              </h3>
+              <span className="text-[10px] font-bold text-slate-400">
+                {concussionSubs.length} logged
+              </span>
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <select
+                value={concTeamSide}
+                onChange={(e) => setConcTeamSide(e.target.value as "A" | "B")}
+                className="min-h-[40px] rounded-xl border border-slate-700 bg-slate-950 px-2.5 text-xs text-white"
+              >
+                <option value="A">Team A ({selectedMatch.teamACode})</option>
+                <option value="B">Team B ({selectedMatch.teamBCode})</option>
+              </select>
+              <select
+                value={concRole}
+                onChange={(e) =>
+                  setConcRole(e.target.value as ConcussionRoleCategory)
+                }
+                className="min-h-[40px] rounded-xl border border-slate-700 bg-slate-950 px-2.5 text-xs text-white"
+              >
+                <option value="BATTER">Batter</option>
+                <option value="BOWLER">Bowler</option>
+                <option value="ALL_ROUNDER">All-Rounder</option>
+                <option value="WICKET_KEEPER">Wicket-Keeper</option>
+              </select>
+              <input
+                type="text"
+                value={concReplacedName}
+                onChange={(e) => setConcReplacedName(e.target.value)}
+                placeholder="Replaced player (ineligible)"
+                className="min-h-[40px] rounded-xl border border-slate-700 bg-slate-950 px-2.5 text-xs text-white"
+              />
+              <input
+                type="text"
+                value={concReplacementName}
+                onChange={(e) => setConcReplacementName(e.target.value)}
+                placeholder="Replacement player (active)"
+                className="min-h-[40px] rounded-xl border border-slate-700 bg-slate-950 px-2.5 text-xs text-white"
+              />
+              <input
+                type="text"
+                value={concPenaltyNote}
+                onChange={(e) => setConcPenaltyNote(e.target.value)}
+                placeholder="Inherited warnings / penalty time (optional)"
+                className="min-h-[40px] rounded-xl border border-slate-700 bg-slate-950 px-2.5 text-xs text-white"
+              />
+              <input
+                type="text"
+                value={concIncidentNote}
+                onChange={(e) => setConcIncidentNote(e.target.value)}
+                placeholder="Incident note (optional)"
+                className="min-h-[40px] rounded-xl border border-slate-700 bg-slate-950 px-2.5 text-xs text-white"
+              />
+            </div>
+            <div className="flex flex-wrap items-center gap-4 text-xs text-slate-300">
+              <label className="inline-flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={concRefereeApproved}
+                  onChange={(e) => setConcRefereeApproved(e.target.checked)}
+                />
+                Referee Approved
+              </label>
+              <label className="inline-flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={concAllowBowling}
+                  onChange={(e) => setConcAllowBowling(e.target.checked)}
+                />
+                Allow Bowling
+              </label>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                const repOut = concReplacedName.trim();
+                const repIn = concReplacementName.trim();
+                if (!repOut || !repIn) {
+                  setNotice({
+                    kind: "error",
+                    text: "Enter both replaced and replacement player names.",
+                  });
+                  return;
+                }
+                const nowMs = Date.now();
+                const nextEntry: MatchConcussionSubstitute = {
+                  id: `conc-${nowMs}`,
+                  teamSide: concTeamSide,
+                  replacedPlayerId: repOut.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
+                  replacedPlayerName: repOut,
+                  replacementPlayerId: repIn.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
+                  replacementPlayerName: repIn,
+                  roleCategory: concRole,
+                  refereeApproved: concRefereeApproved,
+                  allowBowling: concAllowBowling,
+                  ...(concPenaltyNote.trim()
+                    ? { inheritedWarningsOrPenaltyTime: concPenaltyNote.trim() }
+                    : {}),
+                  ...(concIncidentNote.trim()
+                    ? { incidentNote: concIncidentNote.trim() }
+                    : {}),
+                  timestamp: nowMs,
+                };
+                setConcussionSubs((prev) => [...prev, nextEntry]);
+                setCommentaryFeed((prev) => [
+                  {
+                    id: buildCommentaryId(new Date(nowMs).toISOString()),
+                    over: scoreInnings[liveInningsIndex]?.overs || "0.0",
+                    kind: "note",
+                    text: `CONCUSSION SUB (ICC 1.2.7): ${repIn} replaces ${repOut} (${concRole}, ${concAllowBowling ? "bowling allowed" : "batting & fielding only"}).`,
+                    createdAt: new Date(nowMs).toISOString(),
+                    inningsIndex: liveInningsIndex,
+                  },
+                  ...prev,
+                ]);
+                setConcReplacedName("");
+                setConcReplacementName("");
+                setConcPenaltyNote("");
+                setConcIncidentNote("");
+                setNotice({
+                  kind: "success",
+                  text: `Logged concussion substitute ${repIn} for ${repOut}. Click "Save Live" to persist.`,
+                });
+              }}
+              className="min-h-[42px] rounded-xl bg-amber-500 px-3.5 text-xs font-black text-slate-950 hover:bg-amber-400"
+            >
+              Log Concussion Substitute
+            </button>
+          </div>
+        )}
+
+        <div className="space-y-3 rounded-2xl border border-sky-500/35 bg-slate-900/75 p-4">
+          <h3 className="text-xs font-black uppercase tracking-wider text-sky-300">
+            Team News Desk (/teams/india-men &amp; /teams/india-women)
+          </h3>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <select
+              value={tnewsTeam}
+              onChange={(e) =>
+                setTnewsTeam(e.target.value as "india-men" | "india-women")
+              }
+              className="min-h-[40px] rounded-xl border border-slate-700 bg-slate-950 px-2.5 text-xs text-white"
+            >
+              <option value="india-men">India Men</option>
+              <option value="india-women">India Women</option>
+            </select>
+            <select
+              value={tnewsCategory}
+              onChange={(e) =>
+                setTnewsCategory(
+                  e.target.value as
+                    | "SQUAD"
+                    | "MATCH"
+                    | "INJURY"
+                    | "MILESTONE"
+                    | "GENERAL"
+                )
+              }
+              className="min-h-[40px] rounded-xl border border-slate-700 bg-slate-950 px-2.5 text-xs text-white"
+            >
+              <option value="GENERAL">General</option>
+              <option value="SQUAD">Squad</option>
+              <option value="MATCH">Match</option>
+              <option value="INJURY">Injury</option>
+              <option value="MILESTONE">Milestone</option>
+            </select>
+          </div>
+          <input
+            type="text"
+            value={tnewsHeadline}
+            onChange={(e) => setTnewsHeadline(e.target.value)}
+            placeholder="Headline"
+            className="min-h-[40px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-xs text-white"
+          />
+          <textarea
+            value={tnewsSummary}
+            onChange={(e) => setTnewsSummary(e.target.value)}
+            rows={2}
+            placeholder="Brief update summary..."
+            className="w-full rounded-xl border border-slate-700 bg-slate-950 p-2.5 text-xs text-white"
+          />
+          <button
+            type="button"
+            disabled={savingTnews}
+            onClick={() => {
+              if (!db || !tnewsHeadline.trim() || !tnewsSummary.trim()) {
+                setNotice({
+                  kind: "error",
+                  text: "Enter both a headline and summary for Team News.",
+                });
+                return;
+              }
+              setSavingTnews(true);
+              void saveTeamNewsItem(db, {
+                teamSlug: tnewsTeam,
+                headline: tnewsHeadline,
+                summary: tnewsSummary,
+                category: tnewsCategory,
+              })
+                .then(() => {
+                  setTnewsHeadline("");
+                  setTnewsSummary("");
+                  setNotice({
+                    kind: "success",
+                    text: `Published team news to /teams/${tnewsTeam}.`,
+                  });
+                })
+                .catch((err) => {
+                  setNotice({
+                    kind: "error",
+                    text:
+                      err instanceof Error
+                        ? err.message
+                        : "Failed to publish team news.",
+                  });
+                })
+                .finally(() => setSavingTnews(false));
+            }}
+            className="min-h-[42px] rounded-xl bg-sky-500 px-3.5 text-xs font-black text-slate-950 hover:bg-sky-400 disabled:opacity-50"
+          >
+            {savingTnews ? "Publishing..." : "Publish Team News"}
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

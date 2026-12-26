@@ -2714,6 +2714,50 @@ export function MatchDetailClient() {
                   drsNowMs={drsNowMs}
                 />
                 <ThirdUmpireBroadcastBanner review={match.thirdUmpireReview} />
+                {(match.concussionSubstitutes?.length ?? 0) > 0 && (
+                  <div className="space-y-1.5 rounded-2xl border border-amber-500/40 bg-amber-950/25 p-3">
+                    <div className="text-[10px] font-black uppercase tracking-wider text-amber-300">
+                      Concussion Substitute (ICC Clause 1.2.7)
+                    </div>
+                    {match.concussionSubstitutes!.map((cs) => (
+                      <div
+                        key={cs.id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/25 bg-slate-950/70 px-3 py-2 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <span className="font-bold text-rose-300 line-through">
+                            {cs.replacedPlayerName}
+                          </span>
+                          <span className="mx-1.5 text-slate-400">→</span>
+                          <span className="font-bold text-emerald-300">
+                            {cs.replacementPlayerName}
+                          </span>
+                          <span className="ml-2 text-[10px] text-slate-400">
+                            ({cs.roleCategory})
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-bold">
+                          <span
+                            className={`rounded border px-1.5 py-0.5 ${
+                              cs.allowBowling
+                                ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-200"
+                                : "border-amber-500/40 bg-amber-500/15 text-amber-200"
+                            }`}
+                          >
+                            {cs.allowBowling
+                              ? "Bowling Allowed"
+                              : "Batting & Fielding Only"}
+                          </span>
+                          {cs.refereeApproved && (
+                            <span className="rounded border border-sky-500/40 bg-sky-500/15 px-1.5 py-0.5 text-sky-200">
+                              Referee Approved
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 {activeCelebrationDisplay && (
                   <ActiveCelebrationBanner
                     event={activeCelebrationDisplay.event}

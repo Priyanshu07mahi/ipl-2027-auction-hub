@@ -26,6 +26,7 @@ import {
   MatchCheckpoint,
   MatchCommentaryEntry,
   MatchCommentaryKind,
+  MatchConcussionSubstitute,
   MatchCustomPhaseRange,
   MatchDrsDecision,
   MatchDrsReviewEvent,
@@ -33,6 +34,7 @@ import {
   MatchDrsReviewType,
   MatchDrsStatus,
   MatchDroppedCatchEvent,
+  TeamNewsDoc,
   MatchExternalCommentaryItem,
   MatchExtras,
   MatchFallOfWicketEntry,
@@ -5975,6 +5977,7 @@ export async function saveMatchLiveCenter(
     playingXIKeeperB?: string;
     teamASquad?: MatchSquadMember[];
     teamBSquad?: MatchSquadMember[];
+    concussionSubstitutes?: MatchConcussionSubstitute[];
   }
 ): Promise<void> {
   const payload: Record<string, unknown> = {
@@ -6289,8 +6292,59 @@ export async function saveMatchLiveCenter(
   if (params.teamBSquad) {
     payload.teamBSquad = params.teamBSquad;
   }
+  if (params.concussionSubstitutes !== undefined) {
+    payload.concussionSubstitutes = params.concussionSubstitutes.map((cs) => ({
+      id: cs.id.trim() || `conc-${Date.now()}`,
+      teamSide: cs.teamSide === "B" ? "B" : "A",
+      replacedPlayerId: cs.replacedPlayerId.trim(),
+      replacedPlayerName: cs.replacedPlayerName.trim(),
+      replacementPlayerId: cs.replacementPlayerId.trim(),
+      replacementPlayerName: cs.replacementPlayerName.trim(),
+      roleCategory: cs.roleCategory,
+      refereeApproved: Boolean(cs.refereeApproved),
+      allowBowling: Boolean(cs.allowBowling),
+      ...(cs.inheritedWarningsOrPenaltyTime?.trim()
+        ? {
+            inheritedWarningsOrPenaltyTime:
+              cs.inheritedWarningsOrPenaltyTime.trim(),
+          }
+        : {}),
+      ...(cs.incidentNote?.trim()
+        ? { incidentNote: cs.incidentNote.trim() }
+        : {}),
+      timestamp: Number(cs.timestamp) || Date.now(),
+    }));
+  }
 
   await updateDoc(doc(db, "cricket_matches", matchId), payload);
+}
+
+export async function saveTeamNewsItem(
+  db: Firestore,
+  item: Omit<TeamNewsDoc, "id" | "publishedAt"> & {
+    id?: string;
+    publishedAt?: number;
+  }
+): Promise<string> {
+  const id = item.id?.trim() || `tnews-${Date.now()}`;
+  const docPayload: TeamNewsDoc = {
+    id,
+    teamSlug: item.teamSlug,
+    headline: item.headline.trim(),
+    summary: item.summary.trim(),
+    category: item.category,
+    ...(item.author?.trim() ? { author: item.author.trim() } : {}),
+    publishedAt: item.publishedAt ?? Date.now(),
+  };
+  await setDoc(doc(db, "team_news", id), docPayload, { merge: true });
+  return id;
+}
+
+export async function deleteTeamNewsItem(
+  db: Firestore,
+  id: string
+): Promise<void> {
+  await deleteDoc(doc(db, "team_news", id));
 }
 
 export type BallOutcomeToken =
