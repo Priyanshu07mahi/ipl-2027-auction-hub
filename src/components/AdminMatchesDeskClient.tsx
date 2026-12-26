@@ -88,6 +88,7 @@ import {
   recomputeInningsBowlingMaidens,
   reconcileCelebrationLifecycle,
   recordDroppedCatchEvent,
+  resolveCanonicalTour,
   resolveLiveDrsReview,
   resolveTeamXINames,
   resolveThirdUmpireReview,
@@ -102,6 +103,7 @@ import {
   setMatchVisibility,
   SL_ODI_SQUAD_2026,
   SL_T20I_SQUAD_2026,
+  ZIM_IN_IND_2027_ODI_SQUADS,
   sortFallOfWicketsEntries,
   startThirdUmpireReview,
   syncExternalCommentaryToMatch,
@@ -9850,7 +9852,38 @@ export function AdminMatchesDeskClient() {
                         side.teamCode.trim().toUpperCase()
                       ) ||
                         side.teamName.toLowerCase().includes("south africa"));
-                    const autoPreset = isINDWSide
+                    const canonicalTourKey =
+                      resolveCanonicalTour(selectedMatch).tourKey;
+                    const isZim2027Tour =
+                      canonicalTourKey === "zim-in-ind-2027";
+                    const isZimOdi3 =
+                      isZim2027Tour &&
+                      (selectedMatch.id === "zim-ind-2027-odi-3" ||
+                        /3rd/i.test(selectedMatch.matchTitle ?? "") ||
+                        (selectedMatch.startTimeIso ?? "").startsWith(
+                          "2027-01-09"
+                        ));
+                    const isZIMSide =
+                      isZim2027Tour &&
+                      (side.teamCode.trim().toUpperCase() === "ZIM" ||
+                        side.teamName.toLowerCase().includes("zimbabwe"));
+                    const autoPreset = isZim2027Tour
+                      ? isZIMSide
+                        ? {
+                            template: ZIM_IN_IND_2027_ODI_SQUADS.zimbabweOdi,
+                            label: "Zimbabwe ODI 2027",
+                          }
+                        : isZimOdi3
+                          ? {
+                              template: ZIM_IN_IND_2027_ODI_SQUADS.indiaOdi3,
+                              label: "India 3rd ODI 2027",
+                            }
+                          : {
+                              template:
+                                ZIM_IN_IND_2027_ODI_SQUADS.indiaOdi1And2,
+                              label: "India ODI 2027",
+                            }
+                      : isINDWSide
                       ? selectedMatch.format === "T20I" ||
                         selectedMatch.format === "T20"
                         ? {
@@ -9924,7 +9957,61 @@ export function AdminMatchesDeskClient() {
                           </div>
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5">
-                          {isWomenFixture ? (
+                          {isZim2027Tour ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const tpl = isZimOdi3
+                                    ? ZIM_IN_IND_2027_ODI_SQUADS.indiaOdi3
+                                    : ZIM_IN_IND_2027_ODI_SQUADS.indiaOdi1And2;
+                                  const lbl = isZimOdi3
+                                    ? "India 3rd ODI Squad (2027)"
+                                    : "India ODI Squad (2027)";
+                                  applySquadPreservingXI(
+                                    side.sideKey,
+                                    tpl,
+                                    lbl
+                                  );
+                                  if (isZimOdi3) {
+                                    setNotice({
+                                      kind: "success",
+                                      text: `Loaded India 3rd ODI Squad — ${ZIM_IN_IND_2027_ODI_SQUADS.odi3ReplacementNote}`,
+                                    });
+                                  }
+                                }}
+                                className={`rounded-lg border px-2 py-1 text-[10px] font-bold transition ${
+                                  !isZIMSide
+                                    ? "border-sky-400/60 bg-sky-500/25 text-sky-100 hover:bg-sky-500/35"
+                                    : "border-sky-500/35 bg-sky-500/10 text-sky-200 hover:bg-sky-500/20"
+                                }`}
+                              >
+                                Load India ODI
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  applySquadPreservingXI(
+                                    side.sideKey,
+                                    ZIM_IN_IND_2027_ODI_SQUADS.zimbabweOdi,
+                                    "Zimbabwe ODI Squad (2027)"
+                                  )
+                                }
+                                className={`rounded-lg border px-2 py-1 text-[10px] font-bold transition ${
+                                  isZIMSide
+                                    ? "border-emerald-400/60 bg-emerald-500/25 text-emerald-100 hover:bg-emerald-500/35"
+                                    : "border-emerald-500/35 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20"
+                                }`}
+                              >
+                                Load Zimbabwe ODI
+                              </button>
+                              {isZimOdi3 && !isZIMSide && (
+                                <span className="rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-black uppercase text-amber-200">
+                                  3rd ODI Replacements
+                                </span>
+                              )}
+                            </>
+                          ) : isWomenFixture ? (
                             <>
                               <button
                                 type="button"
